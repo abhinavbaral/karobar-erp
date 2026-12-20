@@ -30,8 +30,8 @@ export default function Partners() {
         : <tr><th>Supplier</th><th>Location</th><th className="r">Payable (Rs)</th><th className="r">Open imports</th></tr>}</thead>
       <tbody>{rows.map(({ p, bal, ag }) => tab === 'C'
         ? <tr key={p.id} className="click" onClick={() => setOpen(p.id)}><td><b>{p.name}</b><br /><small className="muted">{p.town}</small></td><td>{userName(s, p.salesmanId) || <span className="muted">Unassigned</span>}</td>
-          <td className="r">{short(p.creditLimit)}</td><td className="r">{rs(bal)}</td>
-          <td><span className="meter"><i style={{ width: Math.min(100, bal / p.creditLimit * 100) + '%' }} className={bal > p.creditLimit ? 'over' : ''} /></span></td>
+          <td className="r">{p.creditLimit ? short(p.creditLimit) : <span className="muted">Not set</span>}</td><td className="r">{rs(bal)}</td>
+          <td>{p.creditLimit > 0 && <span className="meter"><i style={{ width: Math.min(100, bal / p.creditLimit * 100) + '%' }} className={bal > p.creditLimit ? 'over' : ''} /></span>}</td>
           {B.map(k => <td key={k} className={'r ' + ((k === '90+' || k === '61-90') && ag[k] ? 'red' : '')}>{ag[k] ? short(ag[k]) : '—'}</td>)}</tr>
         : <tr key={p.id}><td><b>{p.name}</b></td><td>{p.town}</td><td className="r">{rs(bal)}</td><td className="r">{s.imports.filter(i => i.supplierId === p.id && i.stage !== 'Received').length || '—'}</td></tr>)}</tbody>
     </table></div>
@@ -49,7 +49,7 @@ function Statement({ id, onClose }) {
   let run = 0; entries.forEach(e => { run += e.dr - e.cr; e.bal = run })
   const orders = s.docs.filter(d => d.kind === 'SO' && d.partnerId === id && d.status !== 'Invoiced' && d.status !== 'Rejected')
   return <Drawer wide title={p.name} sub={`${p.town} · PAN ${p.pan} · ${p.phone} · ${p.terms}-day terms`} onClose={onClose}>
-    <div className="stats"><Stat label="Balance" value={rs(run)} /><Stat label="Credit limit" value={rs(p.creditLimit)} /><Stat label="Over 60 days" value={rs(ag['61-90'] + ag['90+'])} tone={ag['61-90'] + ag['90+'] ? 'down' : ''} /></div>
+    <div className="stats"><Stat label="Balance" value={rs(run)} /><Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'Not set'} /><Stat label="Over 60 days" value={rs(ag['61-90'] + ag['90+'])} tone={ag['61-90'] + ag['90+'] ? 'down' : ''} /></div>
     <Bars rows={B.map(k => ({ label: k + ' days', value: ag[k] }))} fmt={rs} accent />
     {orders.length > 0 && <p>Open orders: {orders.map(o => <span key={o.id}> <b>{o.no}</b> <Badge>{o.status}</Badge></span>)}</p>}
     <h4>Statement of account</h4>

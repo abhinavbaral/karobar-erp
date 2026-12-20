@@ -23,9 +23,10 @@ export function customerBalance(s, pid) {
 }
 
 export function supplierBalance(s, pid) {
+  const opening = s.partners.find(p => p.id === pid)?.openingPayable || 0
   const bought = sum(s.imports.filter(i => i.supplierId === pid && i.stage === 'Received'), i => i.lc.amountInr * s.company.inrRate)
   const paid = sum(s.payments.filter(p => p.kind === 'out' && p.partnerId === pid), p => p.amount)
-  return bought - paid
+  return opening + bought - paid
 }
 
 // FIFO: receipts settle the oldest invoices first

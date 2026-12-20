@@ -35,7 +35,8 @@ export function StoreProvider({ children }) {
   }, [user])
 
   const actions = useMemo(() => makeActions(run, user), [run, user])
-  const value = { state, user, setUserId, actions, toast, reset: () => { setState(makeSeed()); setToast({ ok: true, text: 'Demo data reset' }) } }
+  const replaceState = (next, msg) => { next.log = [{ at: todayISO() + ' ' + nowHM(), who: user.name + ' (' + user.role + ')', text: msg }, ...(next.log || [])]; ref.current = next; setState(next); setToast({ ok: true, text: msg }) }
+  const value = { state, user, setUserId, actions, toast, replaceState, reset: () => { setState(makeSeed()); setToast({ ok: true, text: 'Demo data reset' }) } }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 

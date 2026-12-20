@@ -19,7 +19,7 @@ export function Attention({ go }) {
     if (ownerQ.length) push(3, `${ownerQ.length} order${ownerQ.length > 1 ? 's' : ''} need owner approval`, ownerQ.map(d => `${d.no} ${P[d.partnerId]?.name}`).join(' · '), user.role === 'Owner' ? 'Review' : 'View', 'transactions', 'pending-owner')
     const lc = s.imports.filter(i => i.stage !== 'Received' && i.lc.expiry && daysBetween(t, i.lc.expiry) <= 30)
     lc.forEach(i => push(daysBetween(t, i.lc.expiry) <= 15 ? 3 : 2, `LC ${i.lc.no} expires in ${daysBetween(t, i.lc.expiry)} days`, `${i.no} is still "${i.stage}" — ship and present documents before expiry or ask ${i.lc.bank} to extend`, 'Open import', 'imports'))
-    const over = s.partners.filter(p => p.type === 'C' && customerBalance(s, p.id) > p.creditLimit)
+    const over = s.partners.filter(p => p.type === 'C' && p.creditLimit > 0 && customerBalance(s, p.id) > p.creditLimit)
     if (over.length) push(2, `${over.length} customer${over.length > 1 ? 's' : ''} over credit limit`, over.map(p => `${p.name} (${short(customerBalance(s, p.id) - p.creditLimit)} over)`).join(' · '), 'See balances', 'partners')
     const old = s.partners.filter(p => p.type === 'C').map(p => ({ p, v: aging(s, p.id)['90+'] })).filter(x => x.v > 0).sort((a, b) => b.v - a.v)
     if (old.length) push(3, `${short(sum(old, x => x.v))} unpaid for 90+ days`, old.slice(0, 3).map(x => `${x.p.name} ${short(x.v)}`).join(' · ') + (old.length > 3 ? ` +${old.length - 3} more` : ''), 'Aging report', 'reports', 'report:AR Aging Details')

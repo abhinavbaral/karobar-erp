@@ -14,6 +14,7 @@ import Finance from './modules/Finance.jsx'
 import Reports from './modules/Reports.jsx'
 import Settings from './modules/Settings.jsx'
 import Salesmen, { SalesmanForm } from './modules/Salesmen.jsx'
+import Tally from './modules/Tally.jsx'
 
 const ALL = ['Owner']
 export const NAV = [
@@ -27,6 +28,7 @@ export const NAV = [
   { id: 'field', label: 'Field sales', icon: 'M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: FieldSales, roles: [...ALL, 'Supervisor', 'Salesman'] },
   { id: 'accounts', label: 'Accounts', icon: 'M4 4h16v16H4zM4 9h16M9 9v11', C: Finance, roles: [...ALL, 'Billing', 'Accountant'] },
   { id: 'reports', label: 'Reports', icon: 'M4 20V10m6 10V4m6 16v-7m4 7H2', C: Reports, roles: [...ALL, 'Supervisor', 'Accountant'] },
+  { id: 'tally', label: 'Tally', icon: 'M4 7h16M4 12h10M4 17h7M17 14l3 3-3 3M20 17h-6', C: Tally, roles: [...ALL, 'Accountant'] },
   { id: 'settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z', C: Settings, roles: ALL },
 ]
 
@@ -59,8 +61,9 @@ export default function App() {
   return (
     <div className={`shell ${menu ? 'menu-open' : ''}`}>
       <nav className="side">
-        <div className="brand"><span className="mark">EAD</span><div><b>Karobar ERP</b><small>Eastern Auto Distributors</small></div></div>
+        <div className="brand"><span className="mark">EAD</span><div><b>Karobar Khata</b><small>Eastern Auto Distributors</small></div></div>
         <ul>{allowed.filter(n => !n.hidden).map(n => <li key={n.id}><a href={'#' + n.id} className={page === n.id || NAV.find(x => x.id === page)?.parent === n.id ? 'on' : ''} onClick={e => { e.preventDefault(); go(n.id) }}><Icon d={n.icon} />{n.label}</a></li>)}</ul>
+        <div className={'src ' + (state.source?.kind === 'tally' ? 'live' : '')}>{state.source?.kind === 'tally' ? <>Tally data · {state.source.company}</> : 'Sample data'}</div>
         <div className="who">
           <label htmlFor="role">Viewing as</label>
           <select id="role" value={user.id} onChange={e => setUserId(e.target.value)}>
