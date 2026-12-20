@@ -172,3 +172,20 @@ main { padding: 24px; max-width: 1360px; width: 100% }
   main { padding: 16px } .hero { margin: -16px -16px 0; padding: 22px 16px } .top { padding: 8px 12px }
   .pipe-row { grid-template-columns: minmax(0, 1fr) } .inbox { grid-template-columns: 140px 26px minmax(0, 1fr) }
 }
+
+/* reports centre */
+.rc { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 20px; align-items: start }
+.rc-cats { position: sticky; top: 74px; max-height: calc(100vh - 90px); overflow-y: auto; display: flex; flex-direction: column; gap: 1px; padding-right: 4px }
+.rc-cats .lab { margin: 0 0 6px 10px }
+.rc-cats button { display: flex; justify-content: space-between; gap: 8px; text-align: left; background: none; border: 0; padding: 7px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; min-height: 36px }
+.rc-cats button:hover { background: var(--panel) } .rc-cats button.on { background: var(--hi); color: var(--accent); font-weight: 600 }
+.rc-cats button.dim { color: var(--mute) } .rc-cats i { font-style: normal; font-size: 12px; color: var(--mute) }
+.rc-list { display: flex; flex-direction: column; gap: 12px } .rc-catsel { display: none }
+.tog { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--mute) } .tog input { width: 18px; height: 18px; min-height: 0 }
+.tbl tr.na td { color: var(--mute) } .tbl tr.na b { font-weight: 500 }
+.back { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 0 6px; font-size: 14px }
+.tbl.report th button { background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap }
+.tbl.report tr.strong td { font-weight: 700 } .tbl.report tr.warnrow td { color: var(--alert) }
+.na-box { background: var(--panel); border-radius: var(--r); padding: 24px; max-width: 640px } .na-box p { margin: 8px 0 16px }
+p.info { margin: 0 }
+@media (max-width: 960px) { .rc { grid-template-columns: minmax(0, 1fr) } .rc-cats { display: none } .rc-catsel { display: block; width: auto } }

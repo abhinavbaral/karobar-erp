@@ -93,7 +93,35 @@ export function journal(s) {
     const L = landed(s, i)
     rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Import received — ' + P[i.supplierId]?.name, lines: [['Inventory', L.total, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors (Import)', 0, L.goods], ['Clearing & Duty Payable', 0, L.capitalised + L.vatPaid]] })
   })
+  // opening stock, so Inventory never runs negative and the balance sheet balances
+  const cogsAll = sum(rows.flatMap(r => r.lines.filter(l => l[0] === 'Cost of Goods Sold')), l => l[1])
+  const grnAll = sum(rows.flatMap(r => r.ref.startsWith('GRN') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[1])
+  const openStock = Math.round(stockValue(s) + cogsAll - grnAll)
+  const first = rows.reduce((m, r) => r.date < m ? r.date : m, '9999')
+  if (openStock > 0) rows.push({ date: first, ref: 'OPEN-STOCK', text: 'Opening stock', lines: [['Inventory', openStock, 0], ['Opening Balance Equity', 0, openStock]] })
   return rows.sort((a, b) => b.date.localeCompare(a.date))
+}
+
+export const ACCOUNT_TYPE = {
+  'Sundry Debtors': 'Asset', Inventory: 'Asset', 'Cash in Hand': 'Asset', 'Bank — NIC Asia': 'Asset', 'VAT Receivable (Input)': 'Asset',
+  'Sundry Creditors (Import)': 'Liability', 'VAT Payable (Output)': 'Liability', 'Clearing & Duty Payable': 'Liability', 'Bank — LC Margin / TR Loan': 'Liability',
+  'Opening Balance Equity': 'Equity', 'Sales — Spare Parts': 'Income', 'Cost of Goods Sold': 'Expense',
+}
+
+// FIFO settlement: when (if ever) each invoice of a customer was fully paid
+export function settle(s, pid) {
+  const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
+    .map(d => ({ d, amt: docTotals(d, s.company.vat).total, open: docTotals(d, s.company.vat).total, paidOn: null }))
+  const rcs = s.payments.filter(p => p.kind === 'in' && p.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
+  let k = 0
+  rcs.forEach(r => {
+    let left = r.amount
+    while (left > 0.5 && k < invs.length) {
+      const use = Math.min(left, invs[k].open); invs[k].open -= use; left -= use
+      if (invs[k].open <= 0.5) { invs[k].paidOn = r.date; k++ }
+    }
+  })
+  return invs
 }
 
 export function trialBalance(s) {
