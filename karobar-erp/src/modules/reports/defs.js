@@ -2,7 +2,8 @@
 // or { na } when the demo has no data behind it. Columns: [label, key, type]; types: text, money, num, pct, date, days.
 import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, settle, stockValue } from '../../store/calc.js'
 import { sum, daysBetween, todayISO, addDays, fmtDate } from '../../lib/format.js'
-import { USERS, GODOWNS, TOWNS } from '../../store/seed.js'
+import { GODOWNS, TOWNS } from '../../store/seed.js'
+import { userName } from '../../store/calc.js'
 
 export const CATEGORIES = [
   ['business_overview', 'Business Overview'], ['sales', 'Sales'], ['inventory', 'Inventory'], ['inventory_valuation', 'Inventory Valuation'],
@@ -23,7 +24,8 @@ const inR = (d, r) => d && d >= r.from && d <= r.to
 const sales = (s, r) => s.docs.filter(d => d.kind === 'INV' && d.opening == null && inR(d.date, r))
 const salesLines = (s, r) => { const I = itemMap(s), v = s.company.vat; return sales(s, r).flatMap(d => d.lines.map(l => ({ d, l, it: I[l.itemId], qty: l.qty, gross: l.qty * l.price, net: lineNet(l), tax: lineNet(l) * v, cogs: l.qty * (I[l.itemId]?.cost || 0) }))) }
 const group = (arr, key, agg) => { const m = new Map(); arr.forEach(x => { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x) }); return [...m].map(([k, xs]) => ({ key: k, ...agg(xs, k) })) }
-const sm = id => USERS.find(u => u.id === id)?.name || 'Counter'
+let S = null
+const sm = id => userName(S, id) || 'Counter'
 const custs = s => s.partners.filter(p => p.type === 'C')
 const openSO = s => s.docs.filter(d => d.kind === 'SO' && ['Pending Supervisor', 'Pending Owner', 'To Pick', 'To Bill'].includes(d.status))
 const BK = ['0-30', '31-60', '61-90', '90+']
@@ -48,7 +50,7 @@ function balances(s) { // as of today, signed natural balance per account
 
 // ---------- report definitions ----------
 const R = []
-const add = (cat, name, run, tags = {}) => R.push({ id: cat + ':' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), cat, name, run, ...tags })
+const add = (cat, name, run, tags = {}) => R.push({ id: cat + ':' + name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), cat, name, run: Object.assign((s, r) => { S = s; return run(s, r) }, { isNA: run.isNA }), ...tags })
 
 // Business Overview
 const plReport = (s, r) => {

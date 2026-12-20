@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react'
-import { makeSeed, USERS } from './seed.js'
-import { needsOwner, landed, totalStock } from './calc.js'
+import { makeSeed, USERS, seedSalesmen } from './seed.js'
+import { needsOwner, landed, totalStock, users } from './calc.js'
 import { todayISO, nowHM } from '../lib/format.js'
 
 const KEY = 'karobar-erp-v1'
 const Ctx = createContext(null)
 
 function load() {
-  try { const raw = localStorage.getItem(KEY); if (raw) return JSON.parse(raw) } catch { /* storage blocked */ }
+  try { const raw = localStorage.getItem(KEY); if (raw) { const st = JSON.parse(raw); if (!st.salesmen) st.salesmen = seedSalesmen(); return st } } catch { /* storage blocked */ }
   return makeSeed()
 }
 
@@ -15,7 +15,7 @@ export function StoreProvider({ children }) {
   const [state, setState] = useState(load)
   const [userId, setUserId] = useState(() => { try { return localStorage.getItem(KEY + ':user') || 'u1' } catch { return 'u1' } })
   const [toast, setToast] = useState(null)
-  const user = USERS.find(u => u.id === userId)
+  const user = users(state).find(u => u.id === userId) || USERS[0]
 
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* ignore */ } }, [state])
   useEffect(() => { try { localStorage.setItem(KEY + ':user', userId) } catch { /* ignore */ } }, [userId])
@@ -50,9 +50,16 @@ function makeActions(run, user) {
       if (!doc.partnerId) throw new Error('Pick a customer first')
       if (!doc.lines.length) throw new Error('Add at least one item')
       if (doc.id) { const i = s.docs.findIndex(d => d.id === doc.id); s.docs[i] = doc; return 'Updated ' + doc.no }
-      const no = nextNo(s, doc.kind)
-      s.docs.push({ ...doc, id: doc.kind.toLowerCase() + Date.now(), no, date: todayISO(), status: doc.kind === 'QT' ? 'Open' : 'Pending Supervisor', approvals: [] })
-      return (doc.kind === 'QT' ? 'Quotation ' : 'Sales order ') + no + ' created'
+      const no = nextNo(s, doc.kind), sm = s.salesmen?.find(m => m.id === doc.salesmanId)
+      const d = { ...doc, id: doc.kind.toLowerCase() + Date.now(), no, date: todayISO(), status: doc.kind === 'QT' ? 'Open' : 'Pending Supervisor', approvals: [] }
+      // salesman set to skip "approval before Tally": order goes straight to the store, unless it breaks a limit
+      if (d.kind === 'SO' && sm && sm.approvalBeforeTally === false) {
+        const why = needsOwner(s, d)
+        if (why.length) { d.status = 'Pending Owner'; d.note = why.join('; ') }
+        else { d.status = 'To Pick'; d.approvals.push({ step: 'Supervisor', by: 'Auto (no approval needed for ' + sm.name + ')', at: todayISO() + ' ' + nowHM(), action: 'Approved' }) }
+      }
+      s.docs.push(d)
+      return (doc.kind === 'QT' ? 'Quotation ' : 'Sales order ') + no + ' created' + (d.status === 'To Pick' ? ' and sent straight to store' : '')
     }),
     quoteToOrder: (id) => run('Converted', s => {
       const q = s.docs.find(d => d.id === id); q.status = 'Converted'
@@ -136,6 +143,21 @@ function makeActions(run, user) {
       const i = s.routes.findIndex(r => r.id === route.id)
       if (i >= 0) s.routes[i] = route; else s.routes.push({ ...route, id: 'r' + Date.now() })
       return 'Route "' + route.name + '" saved'
+    }),
+    saveSalesman: (m, customerIds) => run('Salesman saved', s => {
+      const name = m.name.trim(), code = m.code.trim().toUpperCase(), phone = m.phone.replace(/\D/g, '')
+      if (!name) throw new Error('Salesman name is required')
+      if (!code) throw new Error('Code is required')
+      if (s.salesmen.some(x => x.code.toUpperCase() === code && x.id !== m.id)) throw new Error('Code ' + code + ' is already used')
+      if (phone && !/^9[78]\d{8}$/.test(phone)) throw new Error('Phone should be a 10-digit mobile number starting 97 or 98')
+      const rec = { ...m, name, code, phone, territory: m.territory.trim() }
+      const id = m.id || 'sm' + Date.now()
+      if (m.id) Object.assign(s.salesmen.find(x => x.id === m.id), rec); else s.salesmen.push({ ...rec, id })
+      s.partners.forEach(p => {
+        if (customerIds.includes(p.id)) p.salesmanId = id
+        else if (p.salesmanId === id) p.salesmanId = ''
+      })
+      return `${m.id ? 'Updated' : 'Added'} ${name} (${code}) with ${customerIds.length} customer${customerIds.length === 1 ? '' : 's'}`
     }),
     setCompany: (patch) => run('Settings', s => { Object.assign(s.company, patch); return 'Settings saved' }),
   }

@@ -3,7 +3,8 @@ import { useStore } from '../store/store.jsx'
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW } from '../store/calc.js'
 import { rs, rs2, fmtDate, sum } from '../lib/format.js'
 import { Tabs, Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
-import { GODOWNS, USERS } from '../store/seed.js'
+import { GODOWNS } from '../store/seed.js'
+import { userName } from '../store/calc.js'
 import { takeIntent } from '../lib/intent.js'
 
 const ACT = { 'Pending Supervisor': ['Supervisor', 'Approve'], 'Pending Owner': ['Owner', 'Approve as owner'], 'To Pick': ['Store', 'Mark picked'], 'To Bill': ['Billing', 'Raise invoice'] }
@@ -50,7 +51,7 @@ export default function Sales() {
           <thead><tr><th>No.</th><th>Date</th><th>Customer</th><th>Salesman</th><th className="r">Amount</th><th>Status</th><th></th></tr></thead>
           <tbody>{docs.slice(0, 80).map(d => <tr key={d.id} onClick={() => setView(d.id)} className="click">
             <td><b>{d.no}</b></td><td>{fmtDate(d.date)}</td><td>{P[d.partnerId]?.name}<br /><small className="muted">{P[d.partnerId]?.town}</small></td>
-            <td>{USERS.find(u => u.id === d.salesmanId)?.name || '—'}</td><td className="r">{rs(docTotals(d, v).total)}</td>
+            <td>{userName(s, d.salesmanId) || '—'}</td><td className="r">{rs(docTotals(d, v).total)}</td>
             <td><Badge>{d.status}</Badge></td>
             <td className="r">{tab === 'SO' && canAct(user.role, d.status) && <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); actions.approve(d.id) }}>{ACT[d.status][1]}</Btn>}</td>
           </tr>)}</tbody>

@@ -210,7 +210,10 @@ export function makeSeed() {
     })
   })
 
+  const salesmen = seedSalesmen()
+
   return {
+    salesmen,
     company: { name: 'Eastern Auto Distributors Pvt. Ltd.', short: 'EAD', pan: '6xxxxxxxx', vat: 0.13, inrRate: 1.6, ownerDiscount: 10 },
     items, partners, routes, docs, payments, imports, visits, moves,
     seq: { QT: qn, SO: sn, INV: inv, RC: rc, PV: 2, IMP: 48 },
@@ -219,3 +222,11 @@ export function makeSeed() {
 }
 
 function hm(h) { const H = Math.floor(h), M = Math.round((h - H) * 60); return String(H).padStart(2, '0') + ':' + String(M).padStart(2, '0') }
+
+export function seedSalesmen() {
+  return [
+    { id: 'u3', name: 'Ramesh Limbu', code: 'SM-001', territory: 'Damak – Urlabari – Itahari', phone: '9842012345', approvalBeforeTally: true, active: true },
+    { id: 'u4', name: 'Bikash Rai', code: 'SM-002', territory: 'Birtamode – Kakarbhitta – Bhadrapur', phone: '9852034567', approvalBeforeTally: true, active: true },
+    { id: 'u5', name: 'Anil Shrestha', code: 'SM-003', territory: 'Ilam & Gauradaha', phone: '9817045678', approvalBeforeTally: false, active: true },
+  ]
+}

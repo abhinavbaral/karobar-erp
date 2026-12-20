@@ -1,5 +1,6 @@
 // Derived numbers. Nothing here mutates state; the UI and actions both read from these.
 import { sum, daysBetween, todayISO } from '../lib/format.js'
+import { USERS } from './seed.js'
 
 export const lineNet = l => l.qty * l.price * (1 - (l.disc || 0) / 100)
 
@@ -129,3 +130,10 @@ export function trialBalance(s) {
   journal(s).forEach(j => j.lines.forEach(([a, dr, cr]) => { acc[a] = acc[a] || { dr: 0, cr: 0 }; acc[a].dr += dr; acc[a].cr += cr }))
   return Object.entries(acc).map(([name, { dr, cr }]) => ({ name, dr: dr > cr ? dr - cr : 0, cr: cr > dr ? cr - dr : 0 })).sort((a, b) => a.name.localeCompare(b.name))
 }
+
+// people: fixed staff logins + the salesman master (which the owner can add to)
+export const users = s => [...USERS.filter(u => u.role !== 'Salesman'), ...(s.salesmen || []).map(m => ({ id: m.id, name: m.name, role: 'Salesman', active: m.active }))]
+export const salesmen = (s, activeOnly) => (s.salesmen || []).filter(m => !activeOnly || m.active)
+export const userName = (s, id) => users(s).find(u => u.id === id)?.name
+const SM_COLORS = ['#C41C24', '#1f6feb', '#d97706', '#14946a', '#7a4bd1', '#d4477a', '#0891b2', '#65a30d']
+export const smColor = (s, id) => SM_COLORS[Math.max(0, (s.salesmen || []).findIndex(m => m.id === id)) % SM_COLORS.length]

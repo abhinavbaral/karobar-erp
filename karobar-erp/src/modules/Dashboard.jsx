@@ -3,7 +3,7 @@ import { useStore } from '../store/store.jsx'
 import { docTotals, aging, stockValue, totalStock, IMPORT_STAGES, partnerMap, itemMap, landed } from '../store/calc.js'
 import { short, rs, sum, addDays, todayISO, daysBetween, fmtDate } from '../lib/format.js'
 import { Card, Stat, Columns, Badge, Steps, Bars, Btn } from '../components/ui.jsx'
-import { USERS } from '../store/seed.js'
+import { salesmen } from '../store/calc.js'
 import { Attention, QuickLinks, RecentActivity } from './CockpitPanels.jsx'
 
 export default function Dashboard({ go }) {
@@ -28,7 +28,7 @@ export default function Dashboard({ go }) {
     const loans = sum(s.imports.filter(i => i.lc.loanAmt && i.lc.status !== 'Retired'), i => i.lc.loanAmt)
     const pending = s.docs.filter(x => x.kind === 'SO' && ['Pending Supervisor', 'Pending Owner', 'To Pick', 'To Bill'].includes(x.status))
     const low = s.items.filter(i => totalStock(i) <= i.reorder).map(i => ({ ...i, have: totalStock(i), inbound: sum(s.imports.filter(m => m.stage !== 'Received'), m => sum(m.lines.filter(l => l.itemId === i.id), l => l.qty)) }))
-    const smToday = USERS.filter(u => u.role === 'Salesman').map(u => {
+    const smToday = salesmen(s, true).map(u => {
       const vs = s.visits.filter(x => x.salesmanId === u.id && x.date === today)
       const orders = s.docs.filter(x => x.kind === 'SO' && x.salesmanId === u.id && x.date === today)
       return { u, vs, orders, value: sum(orders, o => docTotals(o, v).sub), live: vs.find(x => !x.out) }

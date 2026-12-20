@@ -3,7 +3,7 @@ import { useStore } from '../store/store.jsx'
 import { aging, customerBalance, supplierBalance, docTotals, landed } from '../store/calc.js'
 import { rs, short, fmtDate, sum } from '../lib/format.js'
 import { Tabs, Drawer, Search, Stat, Badge, Bars } from '../components/ui.jsx'
-import { USERS } from '../store/seed.js'
+import { userName } from '../store/calc.js'
 
 const B = ['0-30', '31-60', '61-90', '90+']
 
@@ -29,7 +29,7 @@ export default function Partners() {
         ? <tr><th>Customer</th><th>Salesman</th><th className="r">Limit</th><th className="r">Balance</th><th>Used</th>{B.map(k => <th key={k} className="r">{k}</th>)}</tr>
         : <tr><th>Supplier</th><th>Location</th><th className="r">Payable (Rs)</th><th className="r">Open imports</th></tr>}</thead>
       <tbody>{rows.map(({ p, bal, ag }) => tab === 'C'
-        ? <tr key={p.id} className="click" onClick={() => setOpen(p.id)}><td><b>{p.name}</b><br /><small className="muted">{p.town}</small></td><td>{USERS.find(u => u.id === p.salesmanId)?.name}</td>
+        ? <tr key={p.id} className="click" onClick={() => setOpen(p.id)}><td><b>{p.name}</b><br /><small className="muted">{p.town}</small></td><td>{userName(s, p.salesmanId) || <span className="muted">Unassigned</span>}</td>
           <td className="r">{short(p.creditLimit)}</td><td className="r">{rs(bal)}</td>
           <td><span className="meter"><i style={{ width: Math.min(100, bal / p.creditLimit * 100) + '%' }} className={bal > p.creditLimit ? 'over' : ''} /></span></td>
           {B.map(k => <td key={k} className={'r ' + ((k === '90+' || k === '61-90') && ag[k] ? 'red' : '')}>{ag[k] ? short(ag[k]) : '—'}</td>)}</tr>

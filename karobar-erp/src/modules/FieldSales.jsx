@@ -3,7 +3,8 @@ import { useStore } from '../store/store.jsx'
 import { docTotals } from '../store/calc.js'
 import { rs, todayISO, sum } from '../lib/format.js'
 import { Btn, Badge, Card, Drawer, Field, Tabs } from '../components/ui.jsx'
-import { TOWNS, USERS } from '../store/seed.js'
+import { TOWNS } from '../store/seed.js'
+import { salesmen, userName, smColor } from '../store/calc.js'
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const COLORS = { u3: '#C41C24', u4: '#1f6feb', u5: '#d97706' }
@@ -23,7 +24,7 @@ export default function FieldSales({ go }) {
 function Control() {
   const { state: s, user } = useStore()
   const [tab, setTab] = useState('map'), [edit, setEdit] = useState(null)
-  const today = todayISO(), sms = USERS.filter(u => u.role === 'Salesman')
+  const today = todayISO(), sms = salesmen(s, true)
   const vis = s.visits.filter(v => v.date === today)
   const W = 100, H = 92
 
@@ -36,17 +37,17 @@ function Control() {
           <path d="M2 60 Q20 40 40 46 T70 38 T98 30 L98 90 L2 90Z" className="land" />
           <path d="M44 0 Q46 30 40 60 T46 92" className="river" /><text x="47" y="8" className="rlab">Kankai</text>
           {Object.entries(TOWNS).map(([t, [x, y]]) => <text key={t} x={x} y={y - 4.5} className="town">{t}</text>)}
-          {sms.map(u => { const pts = vis.filter(v => v.salesmanId === u.id).sort((a, b) => a.in.localeCompare(b.in)).map(v => pos(s, v.partnerId)); return pts.length > 1 && <polyline key={u.id} points={pts.map(p => p.join(',')).join(' ')} stroke={COLORS[u.id]} className="trail" /> })}
+          {sms.map(u => { const pts = vis.filter(v => v.salesmanId === u.id).sort((a, b) => a.in.localeCompare(b.in)).map(v => pos(s, v.partnerId)); return pts.length > 1 && <polyline key={u.id} points={pts.map(p => p.join(',')).join(' ')} stroke={smColor(s, u.id)} className="trail" /> })}
           {s.partners.filter(p => p.type === 'C').map(p => { const [x, y] = pos(s, p.id), v = vis.find(z => z.partnerId === p.id); return <g key={p.id}>
-            <circle cx={x} cy={y} r={v ? 1.9 : 1.2} fill={v ? COLORS[v.salesmanId] : 'var(--mute)'} className={v && !v.out ? 'pulse' : ''}><title>{p.name}{v ? ` — in ${v.in}${v.out ? ', out ' + v.out : ', still there'}` : ''}</title></circle></g> })}
+            <circle cx={x} cy={y} r={v ? 1.9 : 1.2} fill={v ? smColor(s, v.salesmanId) : 'var(--mute)'} className={v && !v.out ? 'pulse' : ''}><title>{p.name}{v ? ` — in ${v.in}${v.out ? ', out ' + v.out : ', still there'}` : ''}</title></circle></g> })}
         </svg>
-        <div className="legend">{sms.map(u => <span key={u.id}><i style={{ background: COLORS[u.id] }} />{u.name}</span>)}<span><i className="grey" />Not visited today</span></div>
+        <div className="legend">{sms.map(u => <span key={u.id}><i style={{ background: smColor(s, u.id) }} />{u.name}</span>)}<span><i className="grey" />Not visited today</span></div>
       </Card>
       <Card title="Check-ins">
         {sms.map(u => { const vs = vis.filter(v => v.salesmanId === u.id).sort((a, b) => a.in.localeCompare(b.in)), orders = s.docs.filter(d => d.kind === 'SO' && d.salesmanId === u.id && d.date === today)
           const route = s.routes.find(r => r.salesmanId === u.id)
           return <div key={u.id} className="sm">
-            <h4 style={{ color: COLORS[u.id] }}>{u.name} <small className="muted">· {vs.length}/{route?.stops.length || 0} stops · {orders.length} order{orders.length === 1 ? '' : 's'} · {rs(sum(orders, o => docTotals(o, s.company.vat).sub))}</small></h4>
+            <h4 style={{ color: smColor(s, u.id) }}>{u.name} <small className="muted">· {vs.length}/{route?.stops.length || 0} stops · {orders.length} order{orders.length === 1 ? '' : 's'} · {rs(sum(orders, o => docTotals(o, s.company.vat).sub))}</small></h4>
             <ul className="visits">{vs.map(v => <li key={v.id}><b>{v.in}–{v.out || '…'}</b> {s.partners.find(p => p.id === v.partnerId).name} {v.out ? <small className="muted">· {mins(v.in, v.out)} min · {v.outcome}</small> : <Badge tone="info">on site</Badge>}</li>)}
               {!vs.length && <li className="muted">No check-ins yet.</li>}</ul>
           </div> })}
@@ -55,7 +56,7 @@ function Control() {
     {tab === 'routes' && <>
       {user.role === 'Owner' && <Btn kind="primary" onClick={() => setEdit({ name: '', salesmanId: 'u3', days: [], stops: [] })}>New route</Btn>}
       <div className="grid g-3">{s.routes.map(r => <Card key={r.id} title={r.name} action={user.role === 'Owner' && <Btn className="sm" onClick={() => setEdit(r)}>Edit</Btn>}>
-        <p><b style={{ color: COLORS[r.salesmanId] }}>{USERS.find(u => u.id === r.salesmanId)?.name}</b> · {r.days.join(', ')}</p>
+        <p><b style={{ color: smColor(s, r.salesmanId) }}>{userName(s, r.salesmanId) || 'Unassigned'}</b> · {r.days.join(', ')}</p>
         <ol className="stops">{r.stops.map(id => <li key={id}>{s.partners.find(p => p.id === id)?.name} <small className="muted">{s.partners.find(p => p.id === id)?.town}</small></li>)}</ol>
       </Card>)}</div>
     </>}
@@ -69,7 +70,7 @@ function RouteEdit({ route, onClose }) {
   const toggle = (k, v) => setR({ ...r, [k]: r[k].includes(v) ? r[k].filter(x => x !== v) : [...r[k], v] })
   return <Drawer title={route.id ? 'Edit route' : 'New route'} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => { actions.saveRoute(r); onClose() }}>Save route</Btn></>}>
     <Field label="Route name"><input value={r.name} onChange={e => setR({ ...r, name: e.target.value })} /></Field>
-    <Field label="Salesman"><select value={r.salesmanId} onChange={e => setR({ ...r, salesmanId: e.target.value })}>{USERS.filter(u => u.role === 'Salesman').map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+    <Field label="Salesman"><select value={r.salesmanId} onChange={e => setR({ ...r, salesmanId: e.target.value })}>{salesmen(s, true).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
     <p className="lab">Days</p><div className="chips">{DAYS.map(d => <button key={d} className={r.days.includes(d) ? 'on' : ''} onClick={() => toggle('days', d)}>{d}</button>)}</div>
     <p className="lab">Stops, in visiting order (tap to add/remove)</p>
     <div className="chips">{s.partners.filter(p => p.type === 'C').map(p => <button key={p.id} className={r.stops.includes(p.id) ? 'on' : ''} onClick={() => toggle('stops', p.id)}>{r.stops.includes(p.id) ? r.stops.indexOf(p.id) + 1 + '. ' : ''}{p.name}</button>)}</div>

@@ -4,7 +4,7 @@ import { NAV } from '../App.jsx'
 import { docTotals, aging, customerBalance, totalStock, partnerMap, needsOwner } from '../store/calc.js'
 import { short, rs, sum, todayISO, addDays, daysBetween, fmtDate } from '../lib/format.js'
 import { Card } from '../components/ui.jsx'
-import { USERS } from '../store/seed.js'
+import { salesmen, userName } from '../store/calc.js'
 
 const can = (role, page) => NAV.find(n => n.id === page)?.roles.includes(role)
 
@@ -33,7 +33,7 @@ export function Attention({ go }) {
     const stuck = so.filter(d => ['Pending Supervisor', 'To Pick'].includes(d.status) && daysBetween(d.date, t) >= 1)
     if (stuck.length) push(1, `${stuck.length} order${stuck.length > 1 ? 's' : ''} waiting more than a day`, stuck.map(d => `${d.no} at "${d.status}"`).join(' · '), 'Chase', 'sales', stuck[0].status === 'To Pick' ? 'to-pick' : null)
     if (new Date().getHours() >= 10) {
-      const idle = USERS.filter(u => u.role === 'Salesman' && !s.visits.some(v => v.salesmanId === u.id && v.date === t))
+      const idle = salesmen(s, true).filter(u => !s.visits.some(v => v.salesmanId === u.id && v.date === t))
       if (idle.length) push(1, `${idle.map(u => u.name).join(', ')} not checked in today`, 'No shop visit recorded since morning', 'Field map', 'field')
     }
     const thin = s.items.filter(i => i.price < i.cost * 1.08)
@@ -84,7 +84,7 @@ export function RecentActivity({ go }) {
   const { state: s } = useStore()
   const [kind, setKind] = useState('all'), [n, setN] = useState(12)
   const feed = useMemo(() => {
-    const P = partnerMap(s), ev = [], name = id => USERS.find(u => u.id === id)?.name
+    const P = partnerMap(s), ev = [], name = id => userName(s, id)
     const e = (date, time, k, text, who, page, amt) => ev.push({ date, time: time || '', k, text, who, page, amt })
     s.log.forEach(l => { const [d, t] = l.at.split(' '); e(d, t, /receipt|RC-|PV-/i.test(l.text) ? 'money' : /IMP|GRN|stock|Moved|transfer|part/i.test(l.text) ? 'stock' : /Check|route/i.test(l.text) ? 'field' : 'sales', l.text, l.who, /IMP|GRN/.test(l.text) ? 'imports' : /Moved|added|updated/.test(l.text) ? 'inventory' : /Check|route/i.test(l.text) ? 'field' : 'sales') })
     const logged = s.log.map(l => l.text).join(' ')
