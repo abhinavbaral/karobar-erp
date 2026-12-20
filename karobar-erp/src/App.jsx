@@ -1,0 +1,83 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useStore } from './store/store.jsx'
+import { USERS } from './store/seed.js'
+import { docTotals } from './store/calc.js'
+import { rs, fmtDate } from './lib/format.js'
+import Dashboard from './modules/Dashboard.jsx'
+import Sales from './modules/Sales.jsx'
+import Purchasing from './modules/Purchasing.jsx'
+import Inventory from './modules/Inventory.jsx'
+import Partners from './modules/Partners.jsx'
+import FieldSales from './modules/FieldSales.jsx'
+import Finance from './modules/Finance.jsx'
+import Reports from './modules/Reports.jsx'
+import Settings from './modules/Settings.jsx'
+
+const ALL = ['Owner']
+export const NAV = [
+  { id: 'cockpit', label: 'Cockpit', icon: 'M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z', C: Dashboard, roles: [...ALL, 'Supervisor', 'Accountant'] },
+  { id: 'sales', label: 'Sales', icon: 'M3 3h2l2.4 12.2a2 2 0 0 0 2 1.8h8.2a2 2 0 0 0 2-1.6L21 8H6M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm9 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2z', C: Sales, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing', 'Accountant'] },
+  { id: 'imports', label: 'Imports & LC', icon: 'M2 17h20M5 17l-1-6h16l-1 6M8 11V5h8v6M12 5V2', C: Purchasing, roles: [...ALL, 'Store', 'Accountant'] },
+  { id: 'inventory', label: 'Inventory', icon: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8', C: Inventory, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing'] },
+  { id: 'partners', label: 'Customers & suppliers', icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm13 10v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8', C: Partners, roles: [...ALL, 'Supervisor', 'Salesman', 'Billing', 'Accountant'] },
+  { id: 'field', label: 'Field sales', icon: 'M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: FieldSales, roles: [...ALL, 'Supervisor', 'Salesman'] },
+  { id: 'accounts', label: 'Accounts', icon: 'M4 4h16v16H4zM4 9h16M9 9v11', C: Finance, roles: [...ALL, 'Billing', 'Accountant'] },
+  { id: 'reports', label: 'Reports', icon: 'M4 20V10m6 10V4m6 16v-7m4 7H2', C: Reports, roles: [...ALL, 'Supervisor', 'Accountant'] },
+  { id: 'settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z', C: Settings, roles: ALL },
+]
+
+const Icon = ({ d }) => <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
+
+export default function App() {
+  const { state, user, setUserId, toast } = useStore()
+  const allowed = NAV.filter(n => n.roles.includes(user.role))
+  const read = () => { const h = location.hash.slice(1); return allowed.find(n => n.id === h) ? h : allowed[0].id }
+  const [page, setPage] = useState(read)
+  const [menu, setMenu] = useState(false)
+  const [q, setQ] = useState('')
+
+  useEffect(() => { const f = () => setPage(read()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) })
+  useEffect(() => { if (!allowed.find(n => n.id === page)) go(allowed[0].id) }, [user.role])
+  const go = id => { location.hash = id; setPage(id); setMenu(false); setQ('') }
+  const Cur = NAV.find(n => n.id === page)?.C || Dashboard
+
+  // global search across items, partners and documents
+  const hits = useMemo(() => {
+    const t = q.trim().toLowerCase(); if (t.length < 2) return []
+    const P = Object.fromEntries(state.partners.map(p => [p.id, p]))
+    return [
+      ...state.items.filter(i => (i.code + ' ' + i.name + ' ' + i.brand + ' ' + i.fits).toLowerCase().includes(t)).slice(0, 6).map(i => ({ k: i.id, type: 'Item', title: i.code + ' · ' + i.name, sub: i.brand + ' · ' + i.fits, to: 'inventory' })),
+      ...state.partners.filter(p => (p.name + ' ' + p.town).toLowerCase().includes(t)).slice(0, 5).map(p => ({ k: p.id, type: p.type === 'C' ? 'Customer' : 'Supplier', title: p.name, sub: p.town, to: 'partners' })),
+      ...state.docs.filter(d => d.no.toLowerCase().includes(t)).slice(0, 5).map(d => ({ k: d.id, type: d.kind, title: d.no, sub: P[d.partnerId]?.name + ' · ' + fmtDate(d.date) + ' · ' + rs(docTotals(d, state.company.vat).total), to: 'sales' })),
+    ].filter(h => allowed.some(n => n.id === h.to))
+  }, [q, state, allowed])
+
+  return (
+    <div className={`shell ${menu ? 'menu-open' : ''}`}>
+      <nav className="side">
+        <div className="brand"><span className="mark">EAD</span><div><b>Karobar ERP</b><small>Eastern Auto Distributors</small></div></div>
+        <ul>{allowed.map(n => <li key={n.id}><a href={'#' + n.id} className={page === n.id ? 'on' : ''} onClick={e => { e.preventDefault(); go(n.id) }}><Icon d={n.icon} />{n.label}</a></li>)}</ul>
+        <div className="who">
+          <label htmlFor="role">Viewing as</label>
+          <select id="role" value={user.id} onChange={e => setUserId(e.target.value)}>
+            {USERS.map(u => <option key={u.id} value={u.id}>{u.role === u.name ? u.role : `${u.name} — ${u.role}`}</option>)}
+          </select>
+          <small>Switch roles to see each person's screens and approval buttons.</small>
+        </div>
+      </nav>
+      <div className="main">
+        <div className="top">
+          <button className="burger" aria-label="Menu" onClick={() => setMenu(!menu)}><Icon d="M3 6h18M3 12h18M3 18h18" /></button>
+          <div className="gsearch">
+            <input type="search" placeholder="Search part no., customer, SO/INV number…" value={q} onChange={e => setQ(e.target.value)} aria-label="Global search" />
+            {hits.length > 0 && <ul className="hits">{hits.map(h => <li key={h.k}><button onClick={() => go(h.to)}><i>{h.type}</i><b>{h.title}</b><small>{h.sub}</small></button></li>)}</ul>}
+          </div>
+          <span className="me"><b>{user.name}</b><small>{user.role}</small></span>
+        </div>
+        <main><Cur go={go} /></main>
+      </div>
+      {menu && <div className="scrim" onClick={() => setMenu(false)} />}
+      {toast && <div className={`toast ${toast.ok ? '' : 'bad'}`} role="status">{toast.text}</div>}
+    </div>
+  )
+}
