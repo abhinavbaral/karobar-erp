@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { CATEGORIES, REPORTS } from './reports/defs.js'
+import { takeIntent } from '../lib/intent.js'
 import { rs, num, fmtDate, addDays, todayISO, short } from '../lib/format.js'
 import { Btn, Badge, Empty } from '../components/ui.jsx'
 import { BarChart, HBarChart, LineChart, PieChart } from '../components/Charts.jsx'
@@ -17,7 +18,7 @@ const available = r => !r.run.isNA
 
 export default function Reports() {
   const [cat, setCat] = useState('all'), [q, setQ] = useState(''), [onlyData, setOnlyData] = useState(false)
-  const [open, setOpen] = useState(null), [visits, setVisits] = useState(readVisits)
+  const [open, setOpen] = useState(() => REPORTS.find(r => takeIntent('report:' + r.name))?.id || null), [visits, setVisits] = useState(readVisits)
   const counts = useMemo(() => Object.fromEntries(CATEGORIES.map(([id]) => { const rs = REPORTS.filter(r => r.cat === id); return [id, [rs.length, rs.filter(available).length]] })), [])
   const catName = Object.fromEntries(CATEGORIES)
   const list = REPORTS.filter(r => (cat === 'all' || r.cat === cat) && (!onlyData || available(r)) && (!q || (r.name + ' ' + catName[r.cat]).toLowerCase().includes(q.toLowerCase())))

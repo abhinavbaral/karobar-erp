@@ -4,6 +4,7 @@ import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, S
 import { rs, rs2, fmtDate, sum } from '../lib/format.js'
 import { Tabs, Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
 import { GODOWNS, USERS } from '../store/seed.js'
+import { takeIntent } from '../lib/intent.js'
 
 const ACT = { 'Pending Supervisor': ['Supervisor', 'Approve'], 'Pending Owner': ['Owner', 'Approve as owner'], 'To Pick': ['Store', 'Mark picked'], 'To Bill': ['Billing', 'Raise invoice'] }
 const canAct = (role, status) => ACT[status] && (role === 'Owner' || ACT[status][0] === role || (status === 'Pending Supervisor' && role === 'Supervisor'))
@@ -11,8 +12,9 @@ const canAct = (role, status) => ACT[status] && (role === 'Owner' || ACT[status]
 export default function Sales() {
   const { state: s, user, actions } = useStore()
   const def = { Store: 'To Pick', Billing: 'To Bill', Supervisor: 'Pending Supervisor' }[user.role] || 'all'
-  const [tab, setTab] = useState('SO'), [filter, setFilter] = useState(def), [q, setQ] = useState('')
-  const [edit, setEdit] = useState(null), [view, setView] = useState(null), [rcpt, setRcpt] = useState(false)
+  const [tab, setTab] = useState('SO'), [filter, setFilter] = useState(() => takeIntent('pending-owner') ? 'Pending Owner' : takeIntent('to-bill') ? 'To Bill' : takeIntent('to-pick') ? 'To Pick' : def), [q, setQ] = useState('')
+  const newDoc = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: 'DMK', lines: [], note: '' })
+  const [edit, setEdit] = useState(() => takeIntent('new-so') ? newDoc('SO') : takeIntent('new-qt') ? newDoc('QT') : null), [view, setView] = useState(null), [rcpt, setRcpt] = useState(() => takeIntent('receipt'))
   const P = partnerMap(s), v = s.company.vat
   const mine = d => user.role !== 'Salesman' || d.salesmanId === user.id
 

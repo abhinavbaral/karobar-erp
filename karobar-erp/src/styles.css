@@ -206,3 +206,21 @@ p.info { margin: 0 }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex-wrap: wrap }
 .seg button { background: var(--bg); border: 0; border-right: 1px solid var(--line); padding: 6px 12px; font-size: 13px; cursor: pointer; min-height: 34px }
 .seg button:last-child { border-right: 0 } .seg button.on { background: var(--navy); color: #fff } .seg button:disabled { opacity: .35; cursor: not-allowed }
+
+/* cockpit: attention, quick links, feed */
+.count { background: var(--red); color: #fff; border-radius: 99px; font-size: 12px; padding: 1px 8px; margin-left: 6px; vertical-align: 2px }
+.attn ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px }
+.attn li { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 8px; background: var(--panel); border-left: 4px solid var(--mute) }
+.attn li.sev3 { border-color: var(--red); background: var(--alertb) } .attn li.sev2 { border-color: var(--warn); background: var(--warnb) } .attn li.sev1 { border-color: var(--info) }
+.attn li div { flex: 1 } .attn li b { display: block; font-size: 14.5px } .attn li small { display: block; color: var(--mute); margin-top: 2px }
+.attn li .btn { flex: none } .allclear { margin: 0; padding: 16px; background: var(--okb); color: var(--ok); border-radius: 8px; font-weight: 600 }
+.linkbtn { background: none; border: 0; color: var(--accent); cursor: pointer; padding: 10px 0 0; font-size: 14px }
+.qgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px }
+.qgrid button { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; background: var(--panel); border: 1px solid transparent; border-radius: 10px; padding: 12px; min-height: 78px; cursor: pointer; font-size: 13.5px; font-weight: 500 }
+.qgrid button:hover { border-color: var(--accent); background: var(--hi) } .qgrid svg { color: var(--accent) }
+.feed > header { flex-wrap: wrap } .feed ol { list-style: none; margin: 0; padding: 0 }
+.feed h5 { margin: 12px 0 4px; font-size: 12.5px; color: var(--mute); font-weight: 600 } .feed li:first-child h5 { margin-top: 0 }
+.ev { color: var(--ink); width: 100%; display: grid; grid-template-columns: 10px 46px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 4px; cursor: pointer; font-size: 14px }
+.ev:hover { background: var(--panel) } .ev .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c1); margin: 0; align-self: center }
+.ev.money .dot { background: var(--c5) } .ev.stock .dot { background: var(--c4) } .ev.field .dot { background: var(--c2) }
+.ev .tm { color: var(--mute); font-size: 12.5px; font-variant-numeric: tabular-nums } .ev small { display: block; color: var(--mute); font-size: 12.5px } .ev b { font-variant-numeric: tabular-nums; white-space: nowrap }

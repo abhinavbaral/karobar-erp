@@ -4,6 +4,7 @@ import { docTotals, aging, stockValue, totalStock, IMPORT_STAGES, partnerMap, it
 import { short, rs, sum, addDays, todayISO, daysBetween, fmtDate } from '../lib/format.js'
 import { Card, Stat, Columns, Badge, Steps, Bars, Btn } from '../components/ui.jsx'
 import { USERS } from '../store/seed.js'
+import { Attention, QuickLinks, RecentActivity } from './CockpitPanels.jsx'
 
 export default function Dashboard({ go }) {
   const { state: s, user } = useStore()
@@ -57,6 +58,11 @@ export default function Dashboard({ go }) {
       </div>
 
       <div className="grid g-main">
+        <Attention go={go} />
+        <QuickLinks go={go} />
+      </div>
+
+      <div className="grid g-main">
         <Card title="Daily sales, last 30 days" action={<span className="muted">today in red</span>}>
           <Columns data={d.daily} fmt={rs} />
         </Card>
@@ -97,9 +103,7 @@ export default function Dashboard({ go }) {
         </Card>
       </div>
 
-      <Card title="Activity">
-        {s.log.length ? <ul className="log">{s.log.slice(0, 8).map((l, i) => <li key={i}><small className="muted">{l.at} · {l.who}</small> {l.text}</li>)}</ul> : <p className="muted">Approvals, receipts and stock moves you make in the demo show up here.</p>}
-      </Card>
+      <RecentActivity go={go} />
     </div>
   )
 }

@@ -3,6 +3,7 @@ import { useStore } from './store/store.jsx'
 import { USERS } from './store/seed.js'
 import { docTotals } from './store/calc.js'
 import { rs, fmtDate } from './lib/format.js'
+import { setIntent } from './lib/intent.js'
 import Dashboard from './modules/Dashboard.jsx'
 import Sales from './modules/Sales.jsx'
 import Purchasing from './modules/Purchasing.jsx'
@@ -38,7 +39,7 @@ export default function App() {
 
   useEffect(() => { const f = () => setPage(read()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) })
   useEffect(() => { if (!allowed.find(n => n.id === page)) go(allowed[0].id) }, [user.role])
-  const go = id => { location.hash = id; setPage(id); setMenu(false); setQ('') }
+  const go = (id, intent) => { setIntent(intent || null); location.hash = id; setPage(id); setMenu(false); setQ('') }
   const Cur = NAV.find(n => n.id === page)?.C || Dashboard
 
   // global search across items, partners and documents

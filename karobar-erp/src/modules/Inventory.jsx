@@ -4,11 +4,12 @@ import { totalStock, stockValue } from '../store/calc.js'
 import { rs, short, fmtDate, sum, num } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Search, Stat, Empty } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
+import { takeIntent } from '../lib/intent.js'
 
 export default function Inventory() {
   const { state: s, user } = useStore()
-  const [q, setQ] = useState(''), [brand, setBrand] = useState(''), [cat, setCat] = useState(''), [onlyLow, setOnlyLow] = useState(false)
-  const [open, setOpen] = useState(null), [create, setCreate] = useState(false)
+  const [q, setQ] = useState(''), [brand, setBrand] = useState(''), [cat, setCat] = useState(''), [onlyLow, setOnlyLow] = useState(() => takeIntent('low-stock'))
+  const [open, setOpen] = useState(null), [create, setCreate] = useState(() => takeIntent('new-item'))
   const brands = [...new Set(s.items.map(i => i.brand))].sort(), cats = [...new Set(s.items.map(i => i.cat))].sort()
   const showCost = ['Owner', 'Store', 'Accountant'].includes(user.role)
   const rows = useMemo(() => s.items.filter(i =>

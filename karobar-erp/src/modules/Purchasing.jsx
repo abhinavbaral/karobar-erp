@@ -4,12 +4,13 @@ import { landed, partnerMap, itemMap, IMPORT_STAGES, supplierBalance } from '../
 import { rs, inr, short, fmtDate, daysBetween, todayISO, sum } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Steps, Tabs, Stat, Search, Empty } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
+import { takeIntent } from '../lib/intent.js'
 
 const LC_STATES = ['Not applied', 'Applied', 'Opened', 'Docs received', 'Retired']
 
 export default function Purchasing() {
   const { state: s, user } = useStore()
-  const [open, setOpen] = useState(null), [create, setCreate] = useState(false), [tab, setTab] = useState('active')
+  const [open, setOpen] = useState(null), [create, setCreate] = useState(() => takeIntent('new-import')), [tab, setTab] = useState('active')
   const P = partnerMap(s), today = todayISO(), rate = s.company.inrRate
   const list = s.imports.filter(i => tab === 'active' ? i.stage !== 'Received' : i.stage === 'Received')
   const active = s.imports.filter(i => i.stage !== 'Received')
