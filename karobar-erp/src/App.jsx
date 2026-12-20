@@ -18,7 +18,7 @@ import Salesmen, { SalesmanForm } from './modules/Salesmen.jsx'
 const ALL = ['Owner']
 export const NAV = [
   { id: 'cockpit', label: 'Cockpit', icon: 'M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z', C: Dashboard, roles: [...ALL, 'Supervisor', 'Accountant'] },
-  { id: 'sales', label: 'Sales', icon: 'M3 3h2l2.4 12.2a2 2 0 0 0 2 1.8h8.2a2 2 0 0 0 2-1.6L21 8H6M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm9 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2z', C: Sales, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing', 'Accountant'] },
+  { id: 'transactions', label: 'Transactions', icon: 'M3 3h2l2.4 12.2a2 2 0 0 0 2 1.8h8.2a2 2 0 0 0 2-1.6L21 8H6M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm9 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2z', C: Sales, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing', 'Accountant'] },
   { id: 'imports', label: 'Imports & LC', icon: 'M2 17h20M5 17l-1-6h16l-1 6M8 11V5h8v6M12 5V2', C: Purchasing, roles: [...ALL, 'Store', 'Accountant'] },
   { id: 'inventory', label: 'Inventory', icon: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8', C: Inventory, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing'] },
   { id: 'partners', label: 'Customers & suppliers', icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm13 10v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8', C: Partners, roles: [...ALL, 'Supervisor', 'Salesman', 'Billing', 'Accountant'] },
@@ -35,7 +35,7 @@ const Icon = ({ d }) => <svg viewBox="0 0 24 24" width="20" height="20" fill="no
 export default function App() {
   const { state, user, setUserId, toast } = useStore()
   const allowed = NAV.filter(n => n.roles.includes(user.role))
-  const read = () => { const h = location.hash.slice(1); return allowed.find(n => n.id === h) ? h : allowed[0].id }
+  const read = () => { const h = location.hash.slice(1) === 'sales' ? 'transactions' : location.hash.slice(1); return allowed.find(n => n.id === h) ? h : allowed[0].id }
   const [page, setPage] = useState(read)
   const [menu, setMenu] = useState(false)
   const [q, setQ] = useState('')
@@ -52,7 +52,7 @@ export default function App() {
     return [
       ...state.items.filter(i => (i.code + ' ' + i.name + ' ' + i.brand + ' ' + i.fits).toLowerCase().includes(t)).slice(0, 6).map(i => ({ k: i.id, type: 'Item', title: i.code + ' · ' + i.name, sub: i.brand + ' · ' + i.fits, to: 'inventory' })),
       ...state.partners.filter(p => (p.name + ' ' + p.town).toLowerCase().includes(t)).slice(0, 5).map(p => ({ k: p.id, type: p.type === 'C' ? 'Customer' : 'Supplier', title: p.name, sub: p.town, to: 'partners' })),
-      ...state.docs.filter(d => d.no.toLowerCase().includes(t)).slice(0, 5).map(d => ({ k: d.id, type: d.kind, title: d.no, sub: P[d.partnerId]?.name + ' · ' + fmtDate(d.date) + ' · ' + rs(docTotals(d, state.company.vat).total), to: 'sales' })),
+      ...state.docs.filter(d => d.no.toLowerCase().includes(t)).slice(0, 5).map(d => ({ k: d.id, type: d.kind, title: d.no, sub: P[d.partnerId]?.name + ' · ' + fmtDate(d.date) + ' · ' + rs(docTotals(d, state.company.vat).total), to: 'transactions' })),
     ].filter(h => allowed.some(n => n.id === h.to))
   }, [q, state, allowed])
 
@@ -78,7 +78,7 @@ export default function App() {
           </div>
           <span className="me"><b>{user.name}</b><small>{user.role}</small></span>
         </div>
-        <main><Cur go={go} /></main>
+        <main><Cur go={go} key={user.id} /></main>
       </div>
       {menu && <div className="scrim" onClick={() => setMenu(false)} />}
       {toast && <div className={`toast ${toast.ok ? '' : 'bad'}`} role="status">{toast.text}</div>}

@@ -66,7 +66,7 @@ export default function Dashboard({ go }) {
         <Card title="Daily sales, last 30 days" action={<span className="muted">today in red</span>}>
           <Columns data={d.daily} fmt={rs} />
         </Card>
-        <Card title="Approvals inbox" action={<Btn onClick={() => go('sales')}>Open sales</Btn>}>
+        <Card title="Approvals inbox" action={<Btn onClick={() => go('transactions')}>Open orders</Btn>}>
           {['Pending Supervisor', 'Pending Owner', 'To Pick', 'To Bill'].map(st => {
             const list = d.pending.filter(x => x.status === st)
             return <div className="inbox" key={st}>

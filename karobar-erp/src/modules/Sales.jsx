@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW } from '../store/calc.js'
-import { rs, rs2, fmtDate, sum } from '../lib/format.js'
+import { docTotals, lineNet, needsOwner, customerBalance, supplierBalance, partnerMap, itemMap, SO_FLOW } from '../store/calc.js'
+import { rs, rs2, fmtDate, sum, todayISO } from '../lib/format.js'
 import { Tabs, Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
 import { userName } from '../store/calc.js'
@@ -10,43 +10,67 @@ import { takeIntent } from '../lib/intent.js'
 const ACT = { 'Pending Supervisor': ['Supervisor', 'Approve'], 'Pending Owner': ['Owner', 'Approve as owner'], 'To Pick': ['Store', 'Mark picked'], 'To Bill': ['Billing', 'Raise invoice'] }
 const canAct = (role, status) => ACT[status] && (role === 'Owner' || ACT[status][0] === role || (status === 'Pending Supervisor' && role === 'Supervisor'))
 
+const TABS = [['INV', 'Sales'], ['RC', 'Receipts'], ['SO', 'Orders'], ['QT', 'Quotation'], ['PV', 'Payment']]
+const INTENTS = ['pending-owner', 'to-bill', 'to-pick', 'new-so', 'new-qt', 'receipt', 'payment']
+
 export default function Sales() {
   const { state: s, user, actions } = useStore()
+  const [init] = useState(() => INTENTS.find(k => takeIntent(k)) || null)
+  const canPay = ['Owner', 'Accountant'].includes(user.role)
+  const tabs = TABS.filter(t => t[0] !== 'PV' || canPay)
   const def = { Store: 'To Pick', Billing: 'To Bill', Supervisor: 'Pending Supervisor' }[user.role] || 'all'
-  const [tab, setTab] = useState('SO'), [filter, setFilter] = useState(() => takeIntent('pending-owner') ? 'Pending Owner' : takeIntent('to-bill') ? 'To Bill' : takeIntent('to-pick') ? 'To Pick' : def), [q, setQ] = useState('')
+  const startTab = { 'pending-owner': 'SO', 'to-bill': 'SO', 'to-pick': 'SO', 'new-so': 'SO', 'new-qt': 'QT', receipt: 'RC', payment: 'PV' }[init] || (['Store', 'Billing', 'Supervisor', 'Salesman'].includes(user.role) ? 'SO' : 'INV')
   const newDoc = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: 'DMK', lines: [], note: '' })
-  const [edit, setEdit] = useState(() => takeIntent('new-so') ? newDoc('SO') : takeIntent('new-qt') ? newDoc('QT') : null), [view, setView] = useState(null), [rcpt, setRcpt] = useState(() => takeIntent('receipt'))
-  const P = partnerMap(s), v = s.company.vat
+  const [tab, setTab] = useState(startTab), [q, setQ] = useState('')
+  const [filter, setFilter] = useState({ 'pending-owner': 'Pending Owner', 'to-bill': 'To Bill', 'to-pick': 'To Pick' }[init] || def)
+  const [edit, setEdit] = useState(() => init === 'new-so' ? newDoc('SO') : init === 'new-qt' ? newDoc('QT') : null), [view, setView] = useState(null)
+  const [rcpt, setRcpt] = useState(init === 'receipt'), [pay, setPay] = useState(init === 'payment' && canPay)
+  const P = partnerMap(s), v = s.company.vat, month = todayISO().slice(0, 7)
   const mine = d => user.role !== 'Salesman' || d.salesmanId === user.id
+  const match = t => !q || t.toLowerCase().includes(q.toLowerCase())
 
   const docs = useMemo(() => s.docs.filter(d => d.kind === tab && mine(d) && d.opening == null)
     .filter(d => tab !== 'SO' || filter === 'all' || d.status === filter)
-    .filter(d => !q || (d.no + ' ' + P[d.partnerId]?.name).toLowerCase().includes(q.toLowerCase()))
+    .filter(d => match(d.no + ' ' + P[d.partnerId]?.name))
     .sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)), [s, tab, filter, q, user])
   const counts = st => s.docs.filter(d => d.kind === 'SO' && d.status === st && mine(d)).length
-  const receipts = s.payments.filter(p => p.kind === 'in' && (user.role !== 'Salesman' || P[p.partnerId]?.salesmanId === user.id)).sort((a, b) => b.date.localeCompare(a.date))
+  const money = kind => s.payments.filter(p => p.kind === kind && (kind === 'out' || user.role !== 'Salesman' || P[p.partnerId]?.salesmanId === user.id))
+  const payList = money(tab === 'PV' ? 'out' : 'in').filter(p => match(p.no + ' ' + P[p.partnerId]?.name + ' ' + p.ref)).sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no))
   const canCreate = ['Owner', 'Supervisor', 'Salesman', 'Billing'].includes(user.role)
-  const blank = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: 'DMK', lines: [], note: '' })
+  const open = s.docs.filter(d => d.kind === 'SO' && mine(d) && !['Invoiced', 'Rejected'].includes(d.status))
+  const openQt = s.docs.filter(d => d.kind === 'QT' && mine(d) && d.status === 'Open')
+  const tiles = [
+    ['INV', 'Sales this month', rs(sum(s.docs.filter(d => d.kind === 'INV' && d.opening == null && mine(d) && d.date.startsWith(month)), d => docTotals(d, v).total))],
+    ['RC', 'Receipts this month', rs(sum(money('in').filter(p => p.date.startsWith(month)), p => p.amount))],
+    ['SO', 'Open orders', open.length + ' · ' + rs(sum(open, d => docTotals(d, v).total))],
+    ['QT', 'Open quotations', openQt.length + ' · ' + rs(sum(openQt, d => docTotals(d, v).total))],
+    ...(canPay ? [['PV', 'Payments this month', rs(sum(money('out').filter(p => p.date.startsWith(month)), p => p.amount))]] : []),
+  ]
+  const label = { INV: 'invoice', SO: 'order', QT: 'quotation', RC: 'receipt', PV: 'payment' }[tab]
 
   return (
     <div className="page">
       <div className="ph">
-        <div><h1>Sales</h1><p className="muted">Quotation → sales order → supervisor → owner (if needed) → store → invoice. Each step is stamped with who and when.</p></div>
+        <div><h1>Transactions</h1><p className="muted">Sales invoices, money received, orders, quotations and payments to suppliers. Orders run quotation → order → supervisor → owner (if needed) → store → invoice.</p></div>
         <div className="row">
-          {canCreate && <Btn onClick={() => setEdit(blank('QT'))}>New quotation</Btn>}
-          {canCreate && <Btn kind="primary" onClick={() => setEdit(blank('SO'))}>New sales order</Btn>}
+          {canCreate && <Btn onClick={() => setEdit(newDoc('QT'))}>New quotation</Btn>}
+          {canCreate && <Btn kind="primary" onClick={() => setEdit(newDoc('SO'))}>New sales order</Btn>}
           {['Owner', 'Billing', 'Accountant', 'Salesman'].includes(user.role) && <Btn onClick={() => setRcpt(true)}>Record receipt</Btn>}
+          {canPay && <Btn onClick={() => setPay(true)}>Record payment</Btn>}
         </div>
       </div>
 
-      <Tabs value={tab} onChange={setTab} tabs={[['SO', 'Sales orders'], ['QT', 'Quotations'], ['INV', 'Invoices'], ['RC', 'Receipts']]} />
+      <div className="stats">{tiles.map(([k, l, val]) => <button key={k} className={'stat click' + (tab === k ? ' sel' : '')} onClick={() => setTab(k)}><span className="lab">{l}</span><b>{val}</b></button>)}</div>
+
+      <Tabs value={tab} onChange={t => { setTab(t); setQ('') }} tabs={tabs.map(([k, l]) => [k, l, k === 'SO' ? open.length : k === 'QT' ? openQt.length : undefined])} />
 
       {tab === 'SO' && <div className="chips">
         {['all', ...SO_FLOW, 'Rejected'].map(st => <button key={st} className={filter === st ? 'on' : ''} onClick={() => setFilter(st)}>{st === 'all' ? 'All' : st}{st !== 'all' && st !== 'Invoiced' && <i>{counts(st)}</i>}</button>)}
       </div>}
 
-      {tab !== 'RC' ? <>
-        <Search value={q} onChange={setQ} placeholder="Filter by number or customer" />
+      <Search value={q} onChange={setQ} placeholder={`Filter ${label}s by number, ${tab === 'PV' ? 'supplier' : 'customer'}${tab === 'PV' || tab === 'RC' ? ' or reference' : ''}`} />
+
+      {['INV', 'SO', 'QT'].includes(tab) ? <>
         <div className="scroll"><table className="tbl stack">
           <thead><tr><th>No.</th><th>Date</th><th>Customer</th><th>Salesman</th><th className="r">Amount</th><th>Status</th><th></th></tr></thead>
           <tbody>{docs.slice(0, 80).map(d => <tr key={d.id} onClick={() => setView(d.id)} className="click">
@@ -56,18 +80,43 @@ export default function Sales() {
             <td className="r">{tab === 'SO' && canAct(user.role, d.status) && <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); actions.approve(d.id) }}>{ACT[d.status][1]}</Btn>}</td>
           </tr>)}</tbody>
         </table></div>
-        {!docs.length && <Empty>Nothing here for {user.role === 'Salesman' ? 'your customers' : 'this filter'}.</Empty>}
+        {!docs.length && <Empty>No {label}s {q ? 'match' : user.role === 'Salesman' ? 'for your customers' : 'for this filter'}.</Empty>}
         {docs.length > 80 && <p className="muted small">Showing latest 80 of {docs.length}.</p>}
-      </> : <div className="scroll"><table className="tbl stack">
-        <thead><tr><th>No.</th><th>Date</th><th>Customer</th><th>Mode</th><th className="r">Amount</th></tr></thead>
-        <tbody>{receipts.slice(0, 80).map(p => <tr key={p.id}><td><b>{p.no}</b></td><td>{fmtDate(p.date)}</td><td>{P[p.partnerId]?.name}</td><td>{p.mode}{p.ref && ' · ' + p.ref}</td><td className="r">{rs(p.amount)}</td></tr>)}</tbody>
-      </table></div>}
+      </> : <>
+        <div className="scroll"><table className="tbl stack">
+          <thead><tr><th>No.</th><th>Date</th><th>{tab === 'PV' ? 'Supplier' : 'Customer'}</th><th>Mode</th><th>Reference</th><th className="r">Amount</th></tr></thead>
+          <tbody>{payList.slice(0, 80).map(p => <tr key={p.id}><td><b>{p.no}</b></td><td>{fmtDate(p.date)}</td><td>{P[p.partnerId]?.name}</td><td>{p.mode}</td><td>{p.ref || '—'}</td><td className="r">{rs(p.amount)}</td></tr>)}</tbody>
+          {payList.length > 0 && <tfoot><tr className="big"><td colSpan="5">Total ({payList.length})</td><td className="r">{rs(sum(payList, p => p.amount))}</td></tr></tfoot>}
+        </table></div>
+        {!payList.length && <Empty>No {label}s {q ? 'match' : 'yet'}.</Empty>}
+      </>}
 
       {edit && <DocEditor doc={edit} onClose={() => setEdit(null)} />}
       {view && <DocView id={view} onClose={() => setView(null)} onEdit={d => { setView(null); setEdit(d) }} />}
       {rcpt && <Receipt onClose={() => setRcpt(false)} />}
+      {pay && <Payment onClose={() => setPay(false)} />}
     </div>
   )
+}
+
+function Payment({ onClose }) {
+  const { state: s, actions } = useStore()
+  const sups = s.partners.filter(p => p.type === 'S')
+  const [p, setP] = useState({ kind: 'out', partnerId: '', importId: '', amount: '', mode: 'Bank', ref: '' })
+  const paidOn = imp => sum(s.payments.filter(x => x.kind === 'out' && x.ref && x.ref === imp.lc.no), x => x.amount)
+  const bills = s.imports.filter(i => i.supplierId === p.partnerId && i.stage !== 'PO sent').map(i => ({ i, due: i.lc.amountInr * s.company.inrRate - paidOn(i) })).filter(x => x.due > 0.5)
+  const bal = p.partnerId ? supplierBalance(s, p.partnerId) : null
+  const pickBill = id => { const b = bills.find(x => x.i.id === id); setP({ ...p, importId: id, amount: b ? Math.round(b.due) : p.amount, ref: b?.i.lc.no || p.ref, mode: b?.i.lc.no ? 'LC' : p.mode }) }
+  return <Drawer title="Record payment" sub="Money paid out to a supplier" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.receipt({ kind: 'out', partnerId: p.partnerId, amount: +p.amount, mode: p.mode, ref: p.ref }) && onClose()}>Save payment</Btn></>}>
+    <Field label="To supplier"><select value={p.partnerId} onChange={e => setP({ ...p, partnerId: e.target.value, importId: '', ref: '' })}><option value="">Choose…</option>{sups.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
+    {bal != null && <p className="muted">Owed for received goods: <b>{rs(bal)}</b></p>}
+    {p.partnerId && <Field label="Against import" hint={bills.length ? 'Picking one fills in the amount still due and its LC number' : 'No open imports for this supplier — record an advance or other payment'}>
+      <select value={p.importId} onChange={e => pickBill(e.target.value)} disabled={!bills.length}><option value="">Not against an import</option>{bills.map(b => <option key={b.i.id} value={b.i.id}>{b.i.no} · {b.i.stage} · {rs(b.due)} due</option>)}</select>
+    </Field>}
+    <Field label="Amount (Rs)" hint={bal != null && +p.amount > Math.max(0, bal) ? `${rs(+p.amount - Math.max(0, bal))} will sit as an advance to the supplier until the goods are received` : ''}><input type="number" value={p.amount} onChange={e => setP({ ...p, amount: e.target.value })} /></Field>
+    <Field label="Mode"><select value={p.mode} onChange={e => setP({ ...p, mode: e.target.value })}>{['Bank', 'LC', 'TT', 'Cheque', 'Cash'].map(m => <option key={m}>{m}</option>)}</select></Field>
+    <Field label="Reference"><input value={p.ref} onChange={e => setP({ ...p, ref: e.target.value })} placeholder="LC no., TT ref, cheque no…" /></Field>
+  </Drawer>
 }
 
 function DocEditor({ doc: init, onClose }) {

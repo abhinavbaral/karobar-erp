@@ -95,7 +95,7 @@ function makeActions(run, user) {
       return d.no + ' rejected'
     }),
     receipt: (p) => run('Receipt', s => {
-      if (!p.partnerId || !(p.amount > 0)) throw new Error('Customer and amount are required')
+      if (!p.partnerId || !(p.amount > 0)) throw new Error((p.kind === 'out' ? 'Supplier' : 'Customer') + ' and amount are required')
       const no = nextNo(s, p.kind === 'out' ? 'PV' : 'RC')
       s.payments.push({ ...p, id: no, no, date: todayISO() }); return `${no} recorded`
     }),

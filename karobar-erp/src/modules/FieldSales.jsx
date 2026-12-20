@@ -88,7 +88,7 @@ function MyDay({ go }) {
     {live && <div className="live">
       <p>Checked in at <b>{s.partners.find(p => p.id === live.partnerId).name}</b> since {live.in}</p>
       <div className="row"><select value={outcome} onChange={e => setOutcome(e.target.value)} aria-label="Visit outcome">{['Order taken', 'Collected payment', 'No order — stock full', 'Shop closed', 'Complaint / return'].map(o => <option key={o}>{o}</option>)}</select>
-        <Btn onClick={() => go('sales')}>Take order</Btn><Btn kind="primary" onClick={() => actions.checkOut(live.id, outcome)}>Check out</Btn></div>
+        <Btn onClick={() => go('transactions', 'new-so')}>Take order</Btn><Btn kind="primary" onClick={() => actions.checkOut(live.id, outcome)}>Check out</Btn></div>
     </div>}
     <ol className="myroute">{(route?.stops || []).map((pid, i) => { const p = s.partners.find(x => x.id === pid), v = vis.find(x => x.partnerId === pid); return <li key={pid} className={v ? (v.out ? 'done' : 'now') : ''}>
       <span className="n">{i + 1}</span><div><b>{p.name}</b><small className="muted">{p.town}{v && ` · in ${v.in}${v.out ? ' · out ' + v.out + ' · ' + v.outcome : ''}`}</small></div>
