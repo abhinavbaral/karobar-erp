@@ -1,7 +1,7 @@
 // Report catalogue in Zoho's categories. Each report: run(state, range) → { cols, rows, chart?, note?, total? }
 // or { na } when the demo has no data behind it. Columns: [label, key, type]; types: text, money, num, pct, date, days.
 import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, settle, stockValue } from '../../store/calc.js'
-import { sum, daysBetween, todayISO, addDays } from '../../lib/format.js'
+import { sum, daysBetween, todayISO, addDays, fmtDate } from '../../lib/format.js'
 import { USERS, GODOWNS, TOWNS } from '../../store/seed.js'
 
 export const CATEGORIES = [
@@ -106,10 +106,10 @@ add('business_overview', 'Business Performance Ratios', (s, r) => {
     { k: 'Stock days', v: (stockValue(s) / (p.exp / days) || 0).toFixed(0) + ' days', m: 'How long current stock lasts at this selling rate' },
     { k: 'Current ratio', v: (ca / cl || 0).toFixed(2), m: 'Current assets ÷ current liabilities; under 1 is tight' },
     { k: 'Customers over credit limit', v: over + ' of ' + custs(s).length, m: 'Should be zero if approvals are enforced' },
-  ] }
+  ], tiles: true }
 })
 add('business_overview', 'Cash Flow Forecasting', s => {
-  const t = todayISO(), weeks = [0, 1, 2, 3, 4].map(w => ({ wk: w === 4 ? 'Later / overdue' : `Week ${w + 1} (from ${addDays(t, w * 7)})`, inn: 0, out: 0 }))
+  const t = todayISO(), weeks = [0, 1, 2, 3, 4].map(w => ({ wk: w === 4 ? 'Later / overdue' : `Week ${w + 1} · ${fmtDate(addDays(t, w * 7))}`, inn: 0, out: 0 }))
   const wk = d => { const n = Math.floor(daysBetween(t, d) / 7); return n < 0 || n > 3 ? 4 : n }
   custs(s).forEach(c => settle(s, c.id).filter(x => x.open > 0.5).forEach(x => { weeks[wk(addDays(x.d.date, c.terms || 45))].inn += x.open }))
   s.imports.filter(i => i.stage !== 'Received' && ['Opened', 'Docs received'].includes(i.lc.status)).forEach(i => { weeks[wk(i.eta || i.lc.expiry)].out += i.lc.amountInr * s.company.inrRate })

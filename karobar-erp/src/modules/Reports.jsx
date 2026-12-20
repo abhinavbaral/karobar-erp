@@ -2,7 +2,12 @@ import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { CATEGORIES, REPORTS } from './reports/defs.js'
 import { rs, num, fmtDate, addDays, todayISO, short } from '../lib/format.js'
-import { Btn, Bars, Badge, Empty } from '../components/ui.jsx'
+import { Btn, Badge, Empty } from '../components/ui.jsx'
+import { BarChart, HBarChart, LineChart, PieChart } from '../components/Charts.jsx'
+import { buildChart } from './reports/charts.js'
+
+const KINDS = [['bar', 'Bar'], ['hbar', 'Horizontal'], ['line', 'Line'], ['pie', 'Pie'], ['table', 'Table only']]
+const DRAW = { bar: BarChart, hbar: HBarChart, line: LineChart, pie: PieChart }
 
 const VKEY = 'karobar-erp-v1:report-visits'
 const readVisits = () => { try { return JSON.parse(localStorage.getItem(VKEY)) || {} } catch { return {} } }
@@ -64,14 +69,16 @@ const numeric = t => t === 'money' || t === 'num'
 
 function ReportView({ report, catName, onBack }) {
   const { state: s } = useStore()
-  const [range, setRange] = useState('30'), [sort, setSort] = useState(null), [filter, setFilter] = useState(''), [copied, setCopied] = useState(false)
+  const [range, setRange] = useState('30'), [kind, setKind] = useState(null), [sort, setSort] = useState(null), [filter, setFilter] = useState(''), [copied, setCopied] = useState(false)
   const out = useMemo(() => { try { const first = s.docs.reduce((m, d) => d.date < m ? d.date : m, todayISO()); return report.run(s, toRange(range, first)) } catch (e) { return { na: 'Report failed: ' + e.message } } }, [report, s, range])
   const cols = out.cols || []
   let rows = out.rows || []
   if (out.filterBy && filter) rows = rows.filter(r => r[out.filterBy] === filter)
   if (sort) { const [k, dir] = sort; rows = [...rows].sort((a, b) => { const x = a[k], y = b[k]; return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''))) * dir }) }
   const totals = out.total && Object.fromEntries(cols.filter(c => numeric(c[2])).map(c => [c[1], rows.reduce((a, r) => a + (+r[c[1]] || 0), 0)]))
-  const chart = out.chart && rows.slice().sort((a, b) => b[out.chart[1]] - a[out.chart[1]]).slice(0, 10).filter(r => r[out.chart[1]] > 0).map(r => ({ label: String(r[out.chart[0]]), value: r[out.chart[1]] }))
+  const chart = useMemo(() => out.na ? null : buildChart(report.name, { ...out, rows }, !!filter), [out, rows, filter, report])
+  const type = kind || chart?.type, Draw = DRAW[type]
+  const cfmt = chart?.money ? rs : num, cshort = chart?.money ? short : v => Math.abs(v) >= 1e5 ? (v / 1e5).toFixed(1) + ' L' : num(v)
   const copy = () => {
     const esc = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v
     const csv = [cols.map(c => c[0]), ...rows.map(r => cols.map(c => r[c[1]] ?? ''))].map(l => l.map(esc).join(',')).join('\n')
@@ -90,7 +97,14 @@ function ReportView({ report, catName, onBack }) {
 
     {out.na ? <div className="na-box"><h3>No data for this report</h3><p>{out.na}</p><Btn onClick={onBack}>Back to reports</Btn></div> : <>
       {out.note && <p className="info">{out.note}</p>}
-      {chart?.length > 1 && <div className="card"><Bars rows={chart} fmt={short} /></div>}
+      {out.tiles && <div className="stats">{rows.map(r => <div className="stat" key={r.k}><span className="lab">{r.k}</span><b>{r.v}</b><small>{r.m}</small></div>)}</div>}
+      {chart?.hint && <p className="muted">{chart.hint}</p>}
+      {chart?.series && <div className="card chartcard">
+        <header><h3>{chart.title || report.name}</h3>
+          <div className="seg" role="group" aria-label="Chart type">{KINDS.map(([k, l]) => <button key={k} className={type === k ? 'on' : ''} disabled={k === 'pie' && !chart.canPie} onClick={() => setKind(k)}>{l}</button>)}</div>
+        </header>
+        {Draw ? <Draw data={chart} fmt={cfmt} short={cshort} /> : <p className="muted small">Chart hidden — showing the table only.</p>}
+      </div>}
       <div className="scroll"><table className="tbl report">
         <thead><tr>{cols.map(([l, k, t]) => <th key={k + l} className={numeric(t) || t === 'pct' || t === 'days' ? 'r' : ''}>
           <button onClick={() => setSort(sort?.[0] === k ? [k, -sort[1]] : [k, numeric(t) || t === 'pct' || t === 'days' ? -1 : 1])}>{l}{sort?.[0] === k ? (sort[1] > 0 ? ' ↑' : ' ↓') : ''}</button></th>)}</tr></thead>
