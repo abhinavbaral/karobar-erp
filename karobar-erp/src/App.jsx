@@ -18,9 +18,9 @@ import Salesmen, { SalesmanForm } from './modules/Salesmen.jsx'
 const ALL = ['Owner']
 export const NAV = [
   { id: 'cockpit', label: 'Cockpit', icon: 'M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z', C: Dashboard, roles: [...ALL, 'Supervisor', 'Accountant'] },
-  { id: 'sales', label: 'Sales', icon: 'M3 3h2l2.4 12.2a2 2 0 0 0 2 1.8h8.2a2 2 0 0 0 2-1.6L21 8H6M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm9 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2z', C: Sales, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing', 'Accountant'] },
   { id: 'transactions', label: 'Transactions', icon: 'M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: Transactions, roles: [...ALL, 'Salesman', 'Billing', 'Accountant'] },
   { id: 'imports', label: 'Purchase', icon: 'M2 17h20M5 17l-1-6h16l-1 6M8 11V5h8v6M12 5V2', C: Purchase, roles: [...ALL, 'Store', 'Accountant'] },
+  { id: 'sales', label: 'Sales', icon: 'M3 3h2l2.4 12.2a2 2 0 0 0 2 1.8h8.2a2 2 0 0 0 2-1.6L21 8H6M9 21a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm9 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2z', C: Sales, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing', 'Accountant'] },
   { id: 'inventory', label: 'Inventory', icon: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8', C: Inventory, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing'] },
   { id: 'partners', label: 'Customers', parent: 'sales', hidden: true, C: p => <Sales {...p} start="customers" />, roles: [...ALL, 'Supervisor', 'Salesman', 'Billing', 'Accountant'] },
   { id: 'salesmen', label: 'Salesmen', icon: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1M16 14l2 2 4-4', C: Salesmen, roles: [...ALL, 'Supervisor'] },
@@ -36,13 +36,14 @@ const Icon = ({ d }) => <svg viewBox="0 0 24 24" width="20" height="20" fill="no
 export default function App() {
   const { state, user, setUserId, toast } = useStore()
   const allowed = NAV.filter(n => n.roles.includes(user.role))
-  const read = () => { const h = location.hash.slice(1); return allowed.find(n => n.id === h) ? h : allowed[0].id }
+  const home = (allowed.find(n => n.id === 'cockpit') || allowed.find(n => n.id === 'sales') || allowed[0]).id
+  const read = () => { const h = location.hash.slice(1); return allowed.find(n => n.id === h) ? h : home }
   const [page, setPage] = useState(read)
   const [menu, setMenu] = useState(false)
   const [q, setQ] = useState('')
 
   useEffect(() => { const f = () => setPage(read()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) })
-  useEffect(() => { if (!allowed.find(n => n.id === page)) go(allowed[0].id) }, [user.role])
+  useEffect(() => { if (!allowed.find(n => n.id === page)) go(home) }, [user.role])
   const go = (id, intent) => { setIntent(intent || null); location.hash = id; setPage(id); setMenu(false); setQ('') }
   const Cur = NAV.find(n => n.id === page)?.C || Dashboard
 
