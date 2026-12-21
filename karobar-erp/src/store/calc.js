@@ -83,7 +83,7 @@ export function receivedValue(s, imp) {
 }
 
 // ---- 7-step purchase flow
-export const PO_STEPS = ['Purchase order', 'Proforma invoice', 'L/C', 'Tracking', 'Landing cost', 'Purchase entry', 'L/C closed', 'Purchase return']
+export const PO_STEPS = ['Purchase order', 'Proforma invoice', 'L/C Open', 'Tracking', 'Landing cost', 'Purchase entry', 'L/C closed', 'Purchase return']
 export const STEP_DONE = 7 // all required steps done; purchase return (index 7) is optional
 export const lcClosed = imp => imp.lc?.mode === 'TT' || imp.lc?.status === 'Retired'
 export const TRACK = [['dispatched', 'Dispatched'], ['transit', 'In transit'], ['border', 'At border'], ['customs', 'Customs clearing'], ['cleared', 'Cleared']]
@@ -137,6 +137,15 @@ export const stockValue = s => sum(s.items, i => totalStock(i) * i.cost)
 export const IMPORT_STAGES = ['PO sent', 'Proforma', 'LC opened', 'Dispatched', 'At customs', 'Cleared', 'Received']
 export const SO_FLOW = ['Pending Supervisor', 'Pending Owner', 'To Pick', 'To Bill', 'Invoiced']
 
+// Bank accounts: each one is its own ledger ("Bank — NIC Asia Current")
+export const bankAccounts = s => s.bankAccounts || []
+export const defaultBank = s => bankAccounts(s).find(b => b.isDefault) || bankAccounts(s)[0]
+export const bankLedger = (s, id) => { const b = bankAccounts(s).find(x => x.id === id) || defaultBank(s); return b ? 'Bank — ' + b.name : 'Bank' }
+export const bankLabel = b => b.name + (b.last4 ? ' ••' + b.last4 : '')
+// the account at the L/C's opening bank, else the default one
+export const bankFor = (s, bankName) => bankAccounts(s).find(b => b.type !== 'Loan' && bankName && b.bank && bankName.toLowerCase().startsWith(b.bank.toLowerCase().split(' ')[0])) || defaultBank(s)
+const payLedger = (s, x) => x.mode === 'Cash' ? 'Cash in Hand' : bankLedger(s, x.bankId)
+
 // Double-entry journal derived from documents (what a real ERP would post on save)
 export function journal(s) {
   const v = s.company.vat, rows = []
@@ -148,7 +157,7 @@ export function journal(s) {
     rows.push({ date: d.date, ref: d.no, text: 'Sales to ' + P[d.partnerId]?.name, lines: [['Sundry Debtors', t.total, 0], ['Sales — Spare Parts', 0, t.sub], ['VAT Payable (Output)', 0, t.tax], ['Cost of Goods Sold', cogs, 0], ['Inventory', 0, cogs]] })
   })
   ;(s.expenses || []).forEach(e => {
-    const acc = e.mode === 'Cash' ? 'Cash in Hand' : 'Bank — NIC Asia'
+    const acc = payLedger(s, e)
     rows.push({ date: e.date, ref: e.no, text: e.category + ' — ' + (e.paidTo || ''), lines: [['Expense — ' + e.category, e.amount, 0], ['VAT Receivable (Input)', e.vat || 0, 0], [acc, 0, e.amount + (e.vat || 0)]] })
   })
   s.docs.filter(d => d.kind === 'SR').forEach(d => {
@@ -156,7 +165,7 @@ export function journal(s) {
     rows.push({ date: d.date, ref: d.no, text: 'Sales return from ' + P[d.partnerId]?.name, lines: [['Sales Returns', t.sub, 0], ['VAT Payable (Output)', t.tax, 0], ['Sundry Debtors', 0, t.total], ['Inventory', back, 0], ['Cost of Goods Sold', 0, back]] })
   })
   s.payments.forEach(p => {
-    const acc = p.mode === 'Cash' ? 'Cash in Hand' : 'Bank — NIC Asia'
+    const acc = payLedger(s, p)
     if (p.kind === 'in') rows.push({ date: p.date, ref: p.no, text: 'Receipt from ' + P[p.partnerId]?.name, lines: [[acc, p.amount, 0], ['Sundry Debtors', 0, p.amount]] })
     else rows.push({ date: p.date, ref: p.no, text: 'Payment to ' + P[p.partnerId]?.name, lines: [['Sundry Creditors (Import)', p.amount, 0], [p.mode === 'LC' ? 'Bank — LC Margin / TR Loan' : acc, 0, p.amount]] })
   })
@@ -169,6 +178,10 @@ export function journal(s) {
       rows.push({ date: r.date, ref: r.no, text: 'Purchase return — ' + P[i.supplierId]?.name + ' (' + i.no + ')', lines: [['Sundry Creditors (Import)', sup, 0], ['Loss on purchase returns', inv + short - sup, 0], ['Inventory', 0, inv], ['Shortage claim (supplier)', 0, short]] })
     })
   })
+  // journal vouchers: manual entries and the L/C posts (margin, commission, release)
+  ;(s.journals || []).forEach(j => rows.push({ date: j.date, ref: j.no, text: j.text, lines: j.lines, jv: true }))
+  // bank opening balances
+  bankAccounts(s).filter(b => +b.opening).forEach(b => rows.push({ date: b.openingDate || '2026-07-16', ref: 'OPEN-' + b.id, text: 'Opening balance ' + bankLabel(b), lines: +b.opening > 0 ? [['Bank — ' + b.name, +b.opening, 0], ['Opening Balance Equity', 0, +b.opening]] : [['Opening Balance Equity', -b.opening, 0], ['Bank — ' + b.name, 0, -b.opening]] }))
   // opening stock, so Inventory never runs negative and the balance sheet balances
   const cogsAll = sum(rows.flatMap(r => r.lines.filter(l => l[0] === 'Cost of Goods Sold')), l => l[1])
   const grnAll = sum(rows.flatMap(r => r.ref.startsWith('GRN') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[1])
@@ -181,9 +194,10 @@ export function journal(s) {
 }
 
 export const ACCOUNT_TYPE = {
-  'Sundry Debtors': 'Asset', Inventory: 'Asset', 'Cash in Hand': 'Asset', 'Bank — NIC Asia': 'Asset', 'VAT Receivable (Input)': 'Asset',
+  'Sundry Debtors': 'Asset', Inventory: 'Asset', 'Cash in Hand': 'Asset', 'L/C Margin Held': 'Asset', 'VAT Receivable (Input)': 'Asset',
   'Sundry Creditors (Import)': 'Liability', 'VAT Payable (Output)': 'Liability', 'Clearing & Duty Payable': 'Liability', 'Bank — LC Margin / TR Loan': 'Liability',
   'Shortage claim (supplier)': 'Asset', 'Opening Balance Equity': 'Equity', 'Sales — Spare Parts': 'Income', 'Sales Returns': 'Income', 'Cost of Goods Sold': 'Expense', 'Loss on purchase returns': 'Expense',
+  'Bank Charges': 'Expense', 'Interest on Import Loan': 'Expense', 'Capital': 'Equity', 'Drawings': 'Equity', 'Trust Receipt Loan': 'Liability',
 }
 
 // FIFO settlement: when (if ever) each invoice of a customer was fully paid
@@ -202,7 +216,14 @@ export function settle(s, pid) {
   return invs
 }
 
-export const accType = a => ACCOUNT_TYPE[a] || (a.startsWith('Expense — ') ? 'Expense' : 'Other')
+export const accType = a => ACCOUNT_TYPE[a] || (a.startsWith('Expense — ') ? 'Expense' : a.startsWith('Bank — ') ? 'Asset' : 'Other')
+// every account a journal line may use
+export const accountList = (s, cats = []) => [...new Set([...Object.keys(ACCOUNT_TYPE), 'Cash in Hand', ...bankAccounts(s).map(b => 'Bank — ' + b.name), ...cats.map(c => 'Expense — ' + c), ...trialBalance(s).map(a => a.name)])].sort()
+// one account's ledger with running balance (debit positive), oldest first
+export function ledger(s, account) {
+  let run = 0
+  return journal(s).slice().sort((a, b) => a.date.localeCompare(b.date)).flatMap(j => j.lines.filter(l => l[0] === account && (l[1] || l[2])).map(([, dr, cr]) => { run += dr - cr; return { date: j.date, ref: j.ref, text: j.text, dr, cr, bal: run, other: j.lines.filter(l => l[0] !== account && (l[1] || l[2])).map(l => l[0]) } }))
+}
 
 export function trialBalance(s) {
   const acc = {}

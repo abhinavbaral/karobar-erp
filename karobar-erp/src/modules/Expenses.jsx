@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '../store/store.jsx'
 import { rs, short, sum, fmtDate, todayISO, daysBetween } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Search, Empty, Stat, Bars, Card } from '../components/ui.jsx'
@@ -60,6 +61,7 @@ function ExpenseForm({ exp, onClose }) {
     <div className="form2">
       <Field label="Amount (Rs, before VAT)"><input type="number" value={e.amount} onChange={x => set('amount', x.target.value)} /></Field>
       <Field label="Paid by"><select value={e.mode} onChange={x => set('mode', x.target.value)}>{MODES.map(m => <option key={m}>{m}</option>)}</select></Field>
+      {e.mode !== 'Cash' && <BankSelect label="From bank account" value={e.bankId} onChange={v => set('bankId', v)} />}
     </div>
     <label className="tog"><input type="checkbox" checked={vatOn} onChange={x => { setVatOn(x.target.checked); if (x.target.checked && !e.vat) set('vat', Math.round((+e.amount || 0) * 0.13)) }} />VAT bill (13% VAT can be claimed back)</label>
     {vatOn && <Field label="VAT amount (Rs)"><input type="number" value={e.vat} onChange={x => set('vat', x.target.value)} /></Field>}
@@ -105,6 +107,7 @@ function RecurringForm({ rec, onClose }) {
       <Field label="Repeats"><select value={r.frequency} onChange={e => set('frequency', e.target.value)}>{FREQ.map(f => <option key={f}>{f}</option>)}</select></Field>
       <Field label="Next date"><input type="date" value={r.next} onChange={e => set('next', e.target.value)} /></Field>
       <Field label="Paid by"><select value={r.mode} onChange={e => set('mode', e.target.value)}>{MODES.map(m => <option key={m}>{m}</option>)}</select></Field>
+      {r.mode !== 'Cash' && <BankSelect label="From bank account" value={r.bankId} onChange={v => set('bankId', v)} />}
     </div>
     {rec && <label className="tog"><input type="checkbox" checked={r.active} onChange={e => set('active', e.target.checked)} />Active (untick to stop it)</label>}
   </Drawer>

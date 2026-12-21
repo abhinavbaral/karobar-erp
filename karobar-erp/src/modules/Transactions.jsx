@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '../store/store.jsx'
 import { customerBalance, supplierBalance, partnerMap } from '../store/calc.js'
 import { rs, fmtDate, sum, todayISO } from '../lib/format.js'
@@ -48,6 +49,7 @@ export function Receipt({ onClose }) {
     {bal != null && <p className="muted">Outstanding: <b>{rs(bal)}</b></p>}
     <Field label="Amount (Rs)"><input type="number" value={p.amount} onChange={e => setP({ ...p, amount: e.target.value })} /></Field>
     <Field label="Mode"><select value={p.mode} onChange={e => setP({ ...p, mode: e.target.value })}>{['Bank', 'Cash', 'Cheque', 'Fonepay'].map(m => <option key={m}>{m}</option>)}</select></Field>
+    {p.mode !== 'Cash' && <BankSelect label="Into bank account" value={p.bankId} onChange={v => setP({ ...p, bankId: v })} />}
     <Field label="Reference"><input value={p.ref} onChange={e => setP({ ...p, ref: e.target.value })} placeholder="Cheque no., bank ref…" /></Field>
   </Drawer>
 }
@@ -60,14 +62,15 @@ export function Payment({ onClose }) {
   const bills = s.imports.filter(i => i.supplierId === p.partnerId && i.stage !== 'PO sent').map(i => ({ i, due: i.lc.amountInr * s.company.inrRate - paidOn(i) })).filter(x => x.due > 0.5)
   const bal = p.partnerId ? supplierBalance(s, p.partnerId) : null
   const pickBill = id => { const b = bills.find(x => x.i.id === id); setP({ ...p, importId: id, amount: b ? Math.round(b.due) : p.amount, ref: b?.i.lc.no || p.ref, mode: b?.i.lc.no ? 'LC' : p.mode }) }
-  return <Drawer title="Record payment" sub="Money paid out to a supplier" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.receipt({ kind: 'out', partnerId: p.partnerId, amount: +p.amount, mode: p.mode, ref: p.ref }) && onClose()}>Save payment</Btn></>}>
+  return <Drawer title="Record payment" sub="Money paid out to a supplier" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.receipt({ kind: 'out', partnerId: p.partnerId, amount: +p.amount, mode: p.mode, bankId: p.bankId, ref: p.ref }) && onClose()}>Save payment</Btn></>}>
     <Field label="To supplier"><select value={p.partnerId} onChange={e => setP({ ...p, partnerId: e.target.value, importId: '', ref: '' })}><option value="">Choose…</option>{sups.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
     {bal != null && <p className="muted">Owed for received goods: <b>{rs(bal)}</b></p>}
     {p.partnerId && <Field label="Against import" hint={bills.length ? 'Picking one fills in the amount still due and its LC number' : 'No open imports for this supplier — record an advance or other payment'}>
       <select value={p.importId} onChange={e => pickBill(e.target.value)} disabled={!bills.length}><option value="">Not against an import</option>{bills.map(b => <option key={b.i.id} value={b.i.id}>{b.i.no} · {b.i.stage} · {rs(b.due)} due</option>)}</select>
     </Field>}
     <Field label="Amount (Rs)" hint={bal != null && +p.amount > Math.max(0, bal) ? `${rs(+p.amount - Math.max(0, bal))} will sit as an advance to the supplier until the goods are received` : ''}><input type="number" value={p.amount} onChange={e => setP({ ...p, amount: e.target.value })} /></Field>
-    <Field label="Mode"><select value={p.mode} onChange={e => setP({ ...p, mode: e.target.value })}>{['Bank', 'LC', 'TT', 'Cheque', 'Cash'].map(m => <option key={m}>{m}</option>)}</select></Field>
+    <Field label="Mode"><select value={p.mode} onChange={e => setP({ ...p, mode: e.target.value })}>{['Bank', 'LC', 'TT/RTGS', 'Cheque', 'Cash'].map(m => <option key={m}>{m}</option>)}</select></Field>
+    {!['Cash', 'LC'].includes(p.mode) && <BankSelect label="From bank account" value={p.bankId} onChange={v => setP({ ...p, bankId: v })} />}
     <Field label="Reference"><input value={p.ref} onChange={e => setP({ ...p, ref: e.target.value })} placeholder="LC no., TT ref, cheque no…" /></Field>
   </Drawer>
 }

@@ -239,6 +239,11 @@ export function seedRegions() {
   ]
 }
 
+export const seedBanks = () => [
+  { id: 'ba1', name: 'NIC Asia Current', bank: 'NIC Asia Bank', last4: '4521', type: 'Current', opening: 0, isDefault: true },
+  { id: 'ba2', name: 'Global IME Current', bank: 'Global IME Bank', last4: '7710', type: 'Current', opening: 0 },
+  { id: 'ba3', name: 'Nabil OD', bank: 'Nabil Bank', last4: '3388', type: 'Overdraft', opening: 0 },
+]
 export const EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Fuel', 'Vehicle repair', 'Internet & phone', 'Office supplies', 'Tea & refreshments', 'Insurance', 'Bank charges', 'Advertising', 'Travel', 'Other']
 
 // sample expenses, recurring expenses, purchase requests and a request for quotes

@@ -304,3 +304,9 @@ td.diff, td.diff input { color: var(--alert); font-weight: 700 }
 .tbl.cmp td.best { background: var(--okb); color: var(--ok); font-weight: 700 } .stackbtn { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap }
 .tbl.fxt td { padding: 7px 8px } .iso { display: inline-block; min-width: 40px; font-variant-numeric: tabular-nums }
 .tbl td.r, .tbl th.r { white-space: nowrap }
+.pctamt { display: grid; grid-template-columns: 110px 1fr; gap: 8px }
+.suffix { position: relative } .suffix input { padding-right: 28px } .suffix span { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--mute); pointer-events: none }
+.postrows { display: grid; gap: 10px; margin-bottom: 8px }
+.postrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap } .postrow > .field { flex: 1 1 320px; max-width: 460px } .postrow > p { flex: 1 1 320px; margin: 0 }
+.posted { font-size: 14px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.jvprev { margin: 12px 0 }

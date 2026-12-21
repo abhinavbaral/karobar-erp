@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
+import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
+import BankSelect from '../components/BankSelect.jsx'
 import { takeKept } from '../lib/intent.js'
 
 const LC_STATES = ['Not applied', 'Applied', 'Opened', 'Amended', 'Docs received', 'Accepted', 'Retired']
@@ -49,7 +50,7 @@ export default function Purchasing() {
           {i.po.status === 'Draft' ? <Badge tone="mute">Draft PO</Badge> : <Badge>{i.lc.mode === 'TT' ? (i.lc.ttPaidOn ? 'Retired' : 'Applied') : i.lc.status}</Badge>}
           <span className="muted">{fmtDate(i.date)} · {i.border}</span><b className="r">{inr(sum(i.lines, l => l.qty * l.inrRate))} <small className="muted">≈ {short(L.goods)}</small></b></div>
         <Steps steps={IMPORT_STAGES} current={i.po.status === 'Draft' ? '' : i.stage} compact />
-        <small className="muted">{step < STEP_DONE && <span className="nextstep">Next: {PO_STEPS[step]}</span>}{i.lc.no ? i.lc.no + ' · ' + i.lc.bank : i.lc.mode === 'TT' ? 'TT advance' : 'No L/C yet'}{left != null && step < 5 ? ` · expires in ${left} days` : ''}{i.lc.loanNo ? ` · loan ${i.lc.loanNo} ${short(i.lc.loanAmt)}` : ''}{step < 5 && i.eta ? ' · ETA ' + fmtDate(i.eta) : ''}{i.returns?.length ? ` · ${i.returns.length} return${i.returns.length > 1 ? 's' : ''}` : ''}</small>
+        <small className="muted">{step < STEP_DONE && <span className="nextstep">Next: {PO_STEPS[step]}</span>}{i.lc.no ? i.lc.no + ' · ' + i.lc.bank : i.lc.mode === 'TT' ? 'TT/RTGS' : 'No L/C yet'}{left != null && step < 5 ? ` · expires in ${left} days` : ''}{i.lc.loanNo ? ` · loan ${i.lc.loanNo} ${short(i.lc.loanAmt)}` : ''}{step < 5 && i.eta ? ' · ETA ' + fmtDate(i.eta) : ''}{i.returns?.length ? ` · ${i.returns.length} return${i.returns.length > 1 ? 's' : ''}` : ''}</small>
       </button>
     })}</div>
     {!list.length && <Empty>No purchase orders here.</Empty>}
@@ -78,11 +79,11 @@ function PODetail({ id, onBack }) {
   const P = partnerMap(s), L = landed(s, imp)
   const sub = k => k === 0 ? (imp.po.status === 'Sent' ? 'Sent ' + fmtDate(imp.po.sentOn) : 'Draft')
     : k === 1 ? (imp.pi.accepted ? imp.pi.no : imp.pi.no ? 'Not accepted' : '—')
-    : k === 2 ? (imp.lc.mode === 'TT' ? (imp.lc.ttPaidOn ? 'TT paid' : 'TT pending') : imp.lc.status)
+    : k === 2 ? (imp.lc.mode === 'TT' ? (imp.lc.ttPaidOn ? 'TT/RTGS paid' : 'TT/RTGS pending') : imp.lc.status)
     : k === 3 ? (TRACK.slice().reverse().find(([e]) => imp.tracking.events[e])?.[1] || '—')
     : k === 4 ? (imp.costLocked ? 'Locked' : 'Open')
     : k === 5 ? (imp.entry ? fmtDate(imp.entry.date) : '—')
-    : k === 6 ? (imp.lc.mode === 'TT' ? 'Paid by TT' : imp.lc.status === 'Retired' ? (imp.lc.closedOn ? 'Closed ' + fmtDate(imp.lc.closedOn) : 'Closed') : imp.lc.loanAmt ? 'Loan open' : 'Open')
+    : k === 6 ? (imp.lc.mode === 'TT' ? 'Paid by TT/RTGS' : imp.lc.status === 'Retired' ? (imp.lc.closedOn ? 'Closed ' + fmtDate(imp.lc.closedOn) : 'Closed') : imp.lc.loanAmt ? 'Loan open' : 'Open')
     : (imp.returns.length ? imp.returns.length + ' posted' : 'Optional')
   const C = [StepPO, StepPI, StepLC, StepTrack, StepCost, StepEntry, StepClose, StepReturn][step]
 
@@ -183,35 +184,99 @@ function StepPI({ imp, next }) {
   </Card>
 }
 
-// 3 · Letter of credit (or TT advance)
+// % and amount boxes that fill each other: type a % and the amount comes out, type an amount and the % comes out
+function PctAmt({ label, base, pct, amt, onChange, disabled, hint }) {
+  const r2 = x => Math.round(x * 100) / 100
+  return <Field label={label} hint={hint}><div className="pctamt">
+    <div className="suffix"><input type="number" step="0.01" min="0" value={pct ?? ''} disabled={disabled} aria-label={label + ' %'} onChange={e => { const p = e.target.value; onChange({ pct: p === '' ? '' : +p, amt: p === '' ? '' : Math.round(base * +p / 100) }) }} /><span>%</span></div>
+    <div className="prefix"><span>Rs</span><input type="number" min="0" value={amt ?? ''} disabled={disabled} aria-label={label + ' amount'} onChange={e => { const a = e.target.value; onChange({ amt: a === '' ? '' : +a, pct: a === '' || !base ? '' : r2(+a / base * 100) }) }} /></div>
+  </div></Field>
+}
+
+// what a post button will write, so the accountant sees it before confirming
+const POSTS = {
+  margin: { title: 'Post margin held', text: (imp, lc) => `Margin held for L/C ${lc.no || imp.no}`, lines: (bank, amt) => [['L/C Margin Held', amt, 0], [bank, 0, amt]] },
+  commission: { title: 'Post bank commission', text: (imp, lc) => `L/C commission — ${lc.no || imp.no}`, lines: (bank, amt, imp) => [[imp.costLocked ? 'Bank Charges' : 'Clearing & Duty Payable', amt, 0], [bank, 0, amt]] },
+  release: { title: 'Post margin release', text: (imp, lc) => `Margin released on closing L/C ${lc.no || imp.no}`, lines: (bank, amt) => [[bank, amt, 0], ['L/C Margin Held', 0, amt]] },
+}
+
+function PostButton({ imp, lc, kind, amount, can, onBefore, disabledWhy }) {
+  const { state: s, actions } = useStore()
+  const [open, setOpen] = useState(false)
+  const no = imp.lc.posts?.[kind], jv = no && (s.journals || []).find(j => j.no === no)
+  if (jv) return <div className="posted"><Badge tone="ok">Posted</Badge> <b>{jv.no}</b> · {fmtDate(jv.date)} · {rs(jv.lines[0][1])} · {jv.lines.map(l => l[0]).find(a => a.startsWith('Bank — '))?.replace('Bank — ', '')}
+    {can && imp.lc.status !== 'Retired' && <button type="button" className="linkbtn" onClick={() => actions.reverseJournal(jv.no)}> Reverse</button>}</div>
+  return <>
+    {can && <Btn className="sm" disabled={!(amount > 0) || !!disabledWhy} title={disabledWhy || ''} onClick={() => setOpen(true)}>Post</Btn>}
+    {open && <PostDrawer imp={imp} lc={lc} kind={kind} amount={amount} onBefore={onBefore} onClose={() => setOpen(false)} />}
+  </>
+}
+
+function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
+  const { state: s, actions } = useStore()
+  const P = POSTS[kind]
+  const marginJv = (s.journals || []).find(j => j.no === imp.lc.posts?.margin)
+  const startBank = kind === 'release' && marginJv ? bankAccounts(s).find(b => marginJv.lines.some(l => l[0] === 'Bank — ' + b.name))?.id : bankFor(s, lc.bank)?.id
+  const [f, setF] = useState({ date: todayISO(), bankId: startBank, text: P.text(imp, lc) })
+  const lines = P.lines(bankLedger(s, f.bankId), Math.round(amount), imp)
+  const post = () => { if (onBefore && !onBefore()) return; if (actions.postJournal({ date: f.date, text: f.text, lines, importId: imp.id, kind })) onClose() }
+  return <Drawer title={P.title} sub={(lc.no || imp.no) + ' · ' + (lc.bank || '')} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={post}>Post journal</Btn></>}>
+    <div className="form2">
+      <Field label="Date"><input type="date" value={f.date} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
+      <BankSelect label={kind === 'release' ? 'Released into' : 'Paid from'} value={f.bankId} onChange={v => setF({ ...f, bankId: v })} />
+    </div>
+    <Field label="Narration"><input value={f.text} onChange={e => setF({ ...f, text: e.target.value })} /></Field>
+    <table className="tbl mini jvprev"><thead><tr><th>Account</th><th className="r">Debit</th><th className="r">Credit</th></tr></thead>
+      <tbody>{lines.map(([a, dr, cr]) => <tr key={a}><td className={cr ? 'indent' : ''}>{cr ? 'To ' : ''}{a}</td><td className="r">{dr ? rs(dr) : ''}</td><td className="r">{cr ? rs(cr) : ''}</td></tr>)}</tbody></table>
+    {kind === 'commission' && <p className="muted small">{imp.costLocked ? 'The cost sheet is already locked, so this goes to Bank Charges (expense).' : 'Added to the landing cost sheet as "L/C commission", so it becomes part of the landed cost of these parts.'}</p>}
+    {kind === 'margin' && <p className="muted small">The margin stays your money — it sits in "L/C Margin Held" until it is released in step 7.</p>}
+  </Drawer>
+}
+
+// 3 · L/C Open (or TT/RTGS)
 function StepLC({ imp, next }) {
   const { state: s, actions } = useStore(), can = useCan('po')
-  const [lc, setLc] = useState({ ...imp.lc, amountInr: imp.lc.amountInr || sum(imp.lines, l => l.qty * l.inrRate) })
+  const [lc, setLc] = useState({ commPct: '', commAmt: '', ...imp.lc, amountInr: imp.lc.amountInr || sum(imp.lines, l => l.qty * l.inrRate) })
   const rate = imp.inrRate || s.company.inrRate, left = lc.expiry ? daysBetween(todayISO(), lc.expiry) : null
+  const base = Math.round((+lc.amountInr || 0) * rate)
+  const marginAmt = lc.marginAmt ?? Math.round(base * (+lc.margin || 0) / 100)
   const set = p => setLc(x => ({ ...x, ...p }))
   const F = (k, label, type = 'text', hint) => <Field label={label} hint={hint}><input type={type} value={lc[k] ?? ''} disabled={!can} onChange={e => set({ [k]: type === 'number' ? +e.target.value : e.target.value })} /></Field>
   const done = lc.mode === 'TT' ? !!imp.lc.ttPaidOn : ['Opened', 'Amended', 'Docs received', 'Accepted', 'Retired'].includes(imp.lc.status)
-  return <Card title="3 · L/C (letter of credit)" action={<Badge tone={done ? 'ok' : 'warn'}>{lc.mode === 'TT' ? (imp.lc.ttPaidOn ? 'TT paid' : 'TT pending') : imp.lc.status}</Badge>}>
-    <div className="seg" role="group" aria-label="Payment method">{[['LC', 'Letter of credit'], ['TT', 'TT advance (no L/C)']].map(([k, l]) => <button key={k} className={lc.mode === k ? 'on' : ''} disabled={!can} onClick={() => set({ mode: k })}>{l}</button>)}</div>
+  const save = () => actions.updateImport(imp.id, { lc: { ...lc, marginAmt } }, lc.mode === 'TT' ? 'TT/RTGS details saved' : 'L/C saved')
+  const posted = k => !!imp.lc.posts?.[k]
+  return <Card title={lc.mode === 'TT' ? '3 · TT/RTGS' : '3 · L/C Open (Letter of Credit)'} action={<Badge tone={done ? 'ok' : 'warn'}>{lc.mode === 'TT' ? (imp.lc.ttPaidOn ? 'TT/RTGS paid' : 'TT/RTGS pending') : imp.lc.status}</Badge>}>
+    <div className="seg" role="group" aria-label="Payment method">{[['LC', 'Letter of Credit'], ['TT', 'TT/RTGS']].map(([k, l]) => <button key={k} className={lc.mode === k ? 'on' : ''} disabled={!can || posted('margin') || posted('commission')} onClick={() => set({ mode: k })}>{l}</button>)}</div>
     {lc.mode === 'LC' ? <>
       <div className="form2">
         <Field label="Status"><select value={lc.status} disabled={!can} onChange={e => set({ status: e.target.value })}>{LC_STATES.filter(x => x !== 'Retired' || lc.status === 'Retired').map(x => <option key={x}>{x}</option>)}</select></Field>
         {F('bank', 'Opening bank')}{F('no', 'L/C number')}
-        {F('amountInr', 'L/C amount (₹)', 'number', '≈ ' + rs(lc.amountInr * rate) + ' · proforma ' + inr(sum(imp.lines, l => l.qty * l.inrRate)))}
-        {F('margin', 'Margin %', 'number', 'Margin held ≈ ' + rs(lc.amountInr * rate * lc.margin / 100))}
+        {F('amountInr', 'L/C amount (₹)', 'number', '≈ ' + rs(base) + ' · proforma ' + inr(sum(imp.lines, l => l.qty * l.inrRate)))}
         {F('applied', 'Applied on', 'date')}{F('opened', 'Opened on', 'date')}
         {F('lastShipment', 'Last shipment date', 'date')}
         {F('expiry', 'Expiry', 'date', left != null ? (left >= 0 ? left + ' days left' : 'expired ' + -left + ' days ago') : '')}
         {F('usance', 'Usance (days, 0 = at sight)', 'number')}
         {F('maturity', 'Maturity / payment due', 'date', lc.usance && lc.opened && !lc.maturity ? 'about ' + fmtDate(addDays(lc.opened, +lc.usance + 21)) : '')}
       </div>
-      <p className="muted small">Trust receipt / import loan and closing the L/C are in step 7, after the purchase entry.</p>
+      <h4>Margin and bank commission</h4>
+      <p className="muted small">Both are a % of the L/C amount in NPR ({rs(base)}). Type the % or the amount — the other fills in. Post writes the journal entry.</p>
+      <div className="postrows">
+        <div className="postrow">
+          <PctAmt label="Margin held" base={base} pct={lc.margin} amt={marginAmt} disabled={!can || posted('margin')} onChange={({ pct, amt }) => set({ margin: pct, marginAmt: amt })} />
+          <PostButton imp={imp} lc={lc} kind="margin" amount={+marginAmt} can={can} onBefore={save} disabledWhy={!lc.bank ? 'Enter the opening bank first' : ''} />
+        </div>
+        <div className="postrow">
+          <PctAmt label="Bank commission" base={base} pct={lc.commPct} amt={lc.commAmt} disabled={!can || posted('commission')} onChange={({ pct, amt }) => set({ commPct: pct, commAmt: amt })} />
+          <PostButton imp={imp} lc={lc} kind="commission" amount={+lc.commAmt} can={can} onBefore={save} disabledWhy={!lc.bank ? 'Enter the opening bank first' : ''} />
+        </div>
+      </div>
+      <p className="muted small">Trust receipt / import loan, margin release and closing the L/C are in step 7, after the purchase entry.</p>
     </> : <div className="form2">
-      {F('amountInr', 'TT amount (₹)', 'number', '≈ ' + rs(lc.amountInr * rate))}{F('bank', 'Remitting bank')}{F('ttRef', 'TT / SWIFT reference')}{F('ttPaidOn', 'Paid on', 'date')}
+      {F('amountInr', 'TT/RTGS amount (₹)', 'number', '≈ ' + rs(base))}{F('bank', 'Remitting bank')}{F('ttRef', 'TT / RTGS / SWIFT reference')}{F('ttPaidOn', 'Paid on', 'date')}
     </div>}
     <div className="endbar">
-      {can && <Btn kind={done ? undefined : 'primary'} onClick={() => actions.updateImport(imp.id, { lc }, lc.mode === 'TT' ? 'TT details saved' : 'L/C saved')}>Save</Btn>}
-      {done ? <Btn kind="primary" onClick={next}>Next: tracking →</Btn> : <span className="muted small">{lc.mode === 'TT' ? 'Enter the date the TT was paid' : 'Set status to "Opened" once the bank opens the L/C'} to move on.</span>}
+      {can && <Btn kind={done ? undefined : 'primary'} onClick={save}>Save</Btn>}
+      {done ? <Btn kind="primary" onClick={next}>Next: tracking →</Btn> : <span className="muted small">{lc.mode === 'TT' ? 'Enter the date the TT/RTGS was paid' : 'Set status to "Opened" once the bank opens the L/C'} to move on.</span>}
     </div>
   </Card>
 }
@@ -333,10 +398,13 @@ function StepClose({ imp, next }) {
   const days = lc.loanOn ? daysBetween(lc.loanOn, lc.repaidOn || todayISO()) : 0
   const interest = Math.round((+lc.loanAmt || 0) * (+lc.interest || 0) * Math.max(0, days) / 36500)
   const overdue = lc.loanDue && !lc.repaidOn && lc.loanDue < todayISO()
-  if (imp.lc.mode === 'TT') return <Card title="7 · L/C closed" action={<Badge tone="ok">Paid by TT</Badge>}>
-    <p>This order was paid by TT advance, so there is no L/C or import loan to close.</p>
+  if (imp.lc.mode === 'TT') return <Card title="7 · L/C closed" action={<Badge tone="ok">Paid by TT/RTGS</Badge>}>
+    <p>This order was paid by TT/RTGS, so there is no L/C or import loan to close.</p>
     <div className="endbar"><Btn kind="primary" onClick={next}>Purchase returns →</Btn></div>
   </Card>
+  const marginJv = imp.lc.posts?.margin && (s.journals || []).find(j => j.no === imp.lc.posts.margin)
+  const held = marginJv ? marginJv.lines[0][1] : 0
+  const needRelease = held > 0 && !imp.lc.posts?.release
   const needRepay = lc.loanAmt > 0 && !lc.repaidOn
   const close = () => actions.updateImport(imp.id, { lc: { ...lc, status: 'Retired', closedOn: lc.closedOn || todayISO() } }, 'L/C ' + (lc.no || '') + ' closed')
   return <Card title="7 · L/C closed" action={<Badge tone={closed ? 'ok' : overdue ? 'alert' : 'warn'}>{closed ? 'Closed' : overdue ? 'Loan overdue' : 'Open'}</Badge>}>
@@ -350,12 +418,16 @@ function StepClose({ imp, next }) {
       {F('repaidOn', 'Loan repaid on', 'date')}
     </div>
     {lc.loanAmt > 0 && lc.loanOn && <p className={overdue ? 'warn' : 'info'}>Interest {lc.repaidOn ? 'paid' : 'so far'}: <b>{rs(interest)}</b> for {days} days at {lc.interest || 0}%.</p>}
+    <h4>Margin release</h4>
+    {held > 0 ? <div className="postrow"><p>Margin held: <b>{rs(held)}</b> ({marginJv.no}, {fmtDate(marginJv.date)}). It comes back to your bank account when the L/C is closed.</p>
+      <PostButton imp={imp} lc={lc} kind="release" amount={held} can={can} />
+    </div> : <p className="muted small">No margin was posted in step 3, so there is nothing to release.</p>}
     <h4>Close the L/C</h4>
     <div className="form2">{F('closedOn', 'L/C closed / retired on', 'date')}</div>
     {closed && <p className="info">L/C closed {fmtDate(imp.lc.closedOn)}{imp.lc.repaidOn ? ' · loan repaid ' + fmtDate(imp.lc.repaidOn) : ''}.</p>}
     <div className="endbar">
       {can && !closed && <Btn onClick={() => actions.updateImport(imp.id, { lc }, 'Loan details saved')}>Save</Btn>}
-      {can && !closed && (needRepay ? <span className="muted small">Enter the date the loan was repaid, then close the L/C.</span> : <Btn kind="primary" onClick={() => close() && next()}>Close L/C</Btn>)}
+      {can && !closed && (needRepay || needRelease ? <span className="muted small">{needRepay ? 'Enter the date the loan was repaid' : 'Post the margin release'}, then close the L/C.</span> : <Btn kind="primary" onClick={() => close() && next()}>Close L/C</Btn>)}
       {closed && <Btn kind="primary" onClick={next}>Purchase returns →</Btn>}
     </div>
   </Card>

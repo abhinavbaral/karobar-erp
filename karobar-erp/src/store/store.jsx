@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react'
-import { makeSeed, USERS, seedSalesmen, seedRegions, seedPurchase } from './seed.js'
+import { makeSeed, USERS, seedSalesmen, seedRegions, seedPurchase, seedBanks } from './seed.js'
 import { needsOwner, landed, totalStock, users, normalizeImport, stageOf } from './calc.js'
 import { todayISO, nowHM } from '../lib/format.js'
 
@@ -23,7 +23,7 @@ const migrate = st => {
     d.lines.forEach(l => { const it = items.find(i => i.id === l.itemId); if (it) { it.stock[d.godown] = (it.stock[d.godown] || 0) - l.qty; moves.push({ date: d.date, itemId: it.id, godown: d.godown, qty: -l.qty, ref: no }) } })
   })
   const pur = st.expenses ? {} : seedPurchase(todayISO())
-  return { ...st, ...pur, regions, salesmen, docs, moves, items, seq: { EXP: 20, PRQ: 3, RFQ: 2, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)) }
+  return { ...st, ...pur, regions, salesmen, docs, moves, items, bankAccounts: st.bankAccounts || seedBanks(), journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)) }
 }
 
 function load() {
@@ -303,6 +303,55 @@ function makeActions(run, user) {
       const n = Object.values(days).filter(Boolean).length
       return `Journey plan for ${name}: ${n} day${n === 1 ? '' : 's'} a week`
     }),
+    // ---- bank accounts and journal vouchers
+    saveBankAccount: (b) => run('Bank account saved', s => {
+      const name = (b.name || '').trim()
+      if (!name || !b.bank) throw new Error('Account name and bank are required')
+      if (b.last4 && !/^\d{3,6}$/.test(b.last4)) throw new Error('Enter only the last 3–6 digits of the account number')
+      if (s.bankAccounts.some(x => x.name.toLowerCase() === name.toLowerCase() && x.id !== b.id)) throw new Error('An account called ' + name + ' already exists')
+      const rec = { ...b, name, opening: +b.opening || 0 }
+      if (rec.isDefault) s.bankAccounts.forEach(x => { x.isDefault = false })
+      if (b.id) {
+        const old = s.bankAccounts.find(x => x.id === b.id)
+        // renaming keeps the history: move manual journal lines to the new ledger name
+        if (old.name !== name) s.journals.forEach(j => j.lines.forEach(l => { if (l[0] === 'Bank — ' + old.name) l[0] = 'Bank — ' + name }))
+        Object.assign(old, rec)
+      } else s.bankAccounts.push({ ...rec, id: 'ba' + Date.now() })
+      if (!s.bankAccounts.some(x => x.isDefault)) s.bankAccounts[0].isDefault = true
+      return name + ' saved'
+    }),
+    postJournal: (j) => run('Journal posted', s => {
+      const lines = (j.lines || []).filter(l => l[0] && (+l[1] || +l[2])).map(([a, dr, cr]) => [a, Math.round((+dr || 0) * 100) / 100, Math.round((+cr || 0) * 100) / 100])
+      if (lines.length < 2) throw new Error('A journal needs at least one debit and one credit line')
+      if (lines.some(l => l[1] < 0 || l[2] < 0 || (l[1] && l[2]))) throw new Error('Each line is either a debit or a credit, never negative')
+      const dr = lines.reduce((a, l) => a + l[1], 0), cr = lines.reduce((a, l) => a + l[2], 0)
+      if (Math.abs(dr - cr) > 0.005) throw new Error('Debits and credits must be equal (difference Rs ' + (dr - cr).toFixed(2) + ')')
+      if (!j.date) throw new Error('Enter the date')
+      const no = nextNo(s, 'JV')
+      s.journals.push({ id: 'jv' + Date.now(), no, date: j.date, text: (j.text || '').trim() || 'Journal entry', lines, by: user.name, importId: j.importId || null, kind: j.kind || 'manual' })
+      if (j.importId && j.kind) {
+        const imp = s.imports.find(x => x.id === j.importId)
+        imp.lc.posts = { ...(imp.lc.posts || {}), [j.kind]: no }
+        // commission paid before the cost sheet is locked becomes part of landed cost
+        if (j.kind === 'commission' && !imp.costLocked) {
+          imp.expenses = imp.expenses.filter(e => e.name !== 'L/C commission').concat([{ name: 'L/C commission', amt: Math.round(dr) }])
+        }
+      }
+      return no + ' posted · Rs ' + Math.round(dr).toLocaleString('en-IN')
+    }),
+    reverseJournal: (no) => run('Journal reversed', s => {
+      const j = s.journals.find(x => x.no === no)
+      if (!j) throw new Error('Journal not found')
+      if (j.importId) {
+        const imp = s.imports.find(x => x.id === j.importId)
+        if (imp.lc.status === 'Retired') throw new Error('The L/C is closed — this entry is locked')
+        if (j.kind === 'margin' && imp.lc.posts?.release) throw new Error('Reverse the margin release first')
+        const { [j.kind]: _, ...rest } = imp.lc.posts || {}; imp.lc.posts = rest
+        if (j.kind === 'commission' && !imp.costLocked) imp.expenses = imp.expenses.filter(e => e.name !== 'L/C commission')
+      }
+      s.journals = s.journals.filter(x => x !== j)
+      return no + ' reversed'
+    }),
     saveCustomer: (c) => run('Customer saved', s => {
       const name = (c.name || '').trim()
       if (!name) throw new Error('Display name is required')
@@ -356,7 +405,7 @@ function makeActions(run, user) {
       s.recurring.filter(r => r.active).forEach(r => {
         while (r.next <= today) {
           const no = nextNo(s, 'EXP')
-          s.expenses.push({ id: 'ex' + Date.now() + made, no, date: r.next, category: r.category, paidTo: r.paidTo, amount: r.amount, vat: r.vat, mode: r.mode, ref: r.name, note: 'From recurring expense', recurringId: r.id })
+          s.expenses.push({ id: 'ex' + Date.now() + made, no, date: r.next, category: r.category, paidTo: r.paidTo, amount: r.amount, vat: r.vat, mode: r.mode, bankId: r.bankId, ref: r.name, note: 'From recurring expense', recurringId: r.id })
           r.lastMade = r.next; r.next = step(r.next, r.frequency); made++
         }
       })
