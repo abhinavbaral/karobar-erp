@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-Add Sales module: quotation/estimate, sales order, sales challan, sales invoice, sales return; Transactions keeps receipts and payments
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName } from '../store/calc.js'
 import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '../lib/format.js'
 import { Tabs, Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
