@@ -303,6 +303,25 @@ function makeActions(run, user) {
       const n = Object.values(days).filter(Boolean).length
       return `Journey plan for ${name}: ${n} day${n === 1 ? '' : 's'} a week`
     }),
+    saveCustomer: (c) => run('Customer saved', s => {
+      const name = (c.name || '').trim()
+      if (!name) throw new Error('Display name is required')
+      if (s.partners.some(p => p.type === 'C' && p.name.toLowerCase() === name.toLowerCase() && p.id !== c.id)) throw new Error('A customer called ' + name + ' already exists')
+      if (c.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.email)) throw new Error('Email address looks wrong')
+      if (c.creditLimit < 0 || c.opening < 0) throw new Error('Amounts cannot be negative')
+      const { opening, ...rec } = c
+      const town = c.billing?.city || ''
+      const phone = c.mobile || c.workPhone || c.billing?.phone || ''
+      let p = c.id && s.partners.find(x => x.id === c.id)
+      if (p) Object.assign(p, { ...rec, name, town: town || p.town, phone: phone || p.phone })
+      else { p = { ...rec, name, id: 'c' + Date.now(), type: 'C', town, phone, active: true }; s.partners.push(p) }
+      // opening balance lives as an opening invoice, like the seeded ones
+      const ob = s.docs.find(d => d.partnerId === p.id && d.opening != null)
+      if (ob && opening) ob.opening = opening
+      else if (ob && !opening) s.docs = s.docs.filter(d => d !== ob)
+      else if (opening) s.docs.push({ id: 'ob' + p.id, kind: 'INV', no: 'OB/' + p.id, date: todayISO(), partnerId: p.id, salesmanId: p.salesmanId, godown: 'DMK', lines: [], opening, status: 'Invoiced', approvals: [] })
+      return c.id ? name + ' updated' : name + ' added as a customer'
+    }),
     saveSupplier: (sup) => run('Supplier saved', s => {
       const name = (sup.name || '').trim()
       if (!name) throw new Error('Display name is required')

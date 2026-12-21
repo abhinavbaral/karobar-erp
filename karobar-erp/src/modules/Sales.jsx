@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName } from '../store/calc.js'
 import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '../lib/format.js'
-import { Tabs, Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
-import { takeIntent } from '../lib/intent.js'
+import { takeIntent, peekIntent, takeAndKeep } from '../lib/intent.js'
+import Customers from './Customers.jsx'
 
 const ACT = { 'Pending Supervisor': ['Supervisor', 'Approve'], 'Pending Owner': ['Owner', 'Approve as owner'], 'To Pick': ['Store', 'Pack & make challan'], 'To Bill': ['Billing', 'Raise invoice'] }
 const canAct = (role, status) => ACT[status] && (role === 'Owner' || ACT[status][0] === role)
@@ -12,15 +13,47 @@ const TABS = [['QT', 'Quotation / Estimate'], ['SO', 'Sales order'], ['DC', 'Sal
 const NAME = { QT: 'quotation', SO: 'sales order', DC: 'sales challan', INV: 'sales invoice', SR: 'sales return' }
 const INTENTS = ['pending-owner', 'to-bill', 'to-pick', 'new-so', 'new-qt', 'new-inv', 'new-sr']
 const STATUS_TONE = { 'Not invoiced': 'warn', Credited: 'info', Expired: 'mute' }
+const HEAD = {
+  QT: ['Quotations', 'Estimates you give customers before they order. Convert one to a sales order when they say yes.'],
+  SO: ['Sales Orders', 'Order → supervisor / owner approval → store packs and makes the challan → billing invoices.'],
+  DC: ['Sales Challans', 'Made when the store packs an order. Each one waits here until billing raises the invoice.'],
+  INV: ['Sales Invoices', 'Invoices raised from challans, plus direct counter sales.'],
+  SR: ['Sales Returns', 'Goods coming back against an invoice. Each return is a credit note on the customer.'],
+}
 const canInvoice = r => ['Owner', 'Billing'].includes(r)
 
-export default function Sales() {
+// Sales module shell — same layout as Purchase: Customers · Quotes · Sales Orders · Challans · Invoices · Returns
+const MENU = [['customers', 'Customers'], ...TABS.map(([k, l]) => [k, { QT: 'Quotations', SO: 'Sales Orders', DC: 'Sales Challans', INV: 'Sales Invoices', SR: 'Sales Returns' }[k]])]
+const KEY = 'karobar-erp-v1:sales-view'
+const CUST_ROLES = ['Owner', 'Supervisor', 'Salesman', 'Billing', 'Accountant']
+
+export default function Sales({ go, start }) {
+  const { user } = useStore()
+  const menu = MENU.filter(([id]) => id !== 'customers' || CUST_ROLES.includes(user.role))
+  const [view, setView] = useState(() => {
+    if (start === 'customers' || takeAndKeep('customers') || takeAndKeep('new-customer')) return 'customers'
+    const p = peekIntent()
+    const byIntent = { 'new-qt': 'QT', 'new-inv': 'INV', 'new-sr': 'SR', 'pending-owner': 'SO', 'to-bill': 'SO', 'to-pick': 'SO', 'new-so': 'SO' }[p]
+    if (byIntent) return byIntent
+    let saved = null; try { saved = localStorage.getItem(KEY) } catch { /* ignore */ }
+    if (saved && menu.some(([id]) => id === saved)) return saved
+    return user.role === 'Billing' ? 'DC' : 'SO'
+  })
+  useEffect(() => { try { localStorage.setItem(KEY, view) } catch { /* ignore */ } }, [view])
+  return <>
+    <nav className="subnav" aria-label="Sales">
+      {menu.map(([id, l]) => <button key={id} type="button" className={view === id ? 'on' : ''} onClick={() => setView(id)}>{l}</button>)}
+    </nav>
+    {view === 'customers' ? <Customers go={go} key={'c' + user.id} /> : <SalesDocs tab={view} setTab={setView} key={'d' + user.id} />}
+  </>
+}
+
+function SalesDocs({ tab, setTab }) {
   const { state: s, user, actions } = useStore()
   const [init] = useState(() => INTENTS.find(k => takeIntent(k)) || null)
   const def = { Store: 'To Pick', Billing: 'To Bill', Supervisor: 'Pending Supervisor' }[user.role] || 'all'
-  const startTab = { 'new-qt': 'QT', 'new-inv': 'INV', 'new-sr': 'SR' }[init] || (init ? 'SO' : user.role === 'Billing' ? 'DC' : 'SO')
   const blank = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: 'DMK', lines: [], note: '', ...(kind === 'QT' ? { validTill: addDays(todayISO(), 15) } : {}) })
-  const [tab, setTab] = useState(startTab), [q, setQ] = useState('')
+  const [q, setQ] = useState('')
   const [filter, setFilter] = useState({ 'pending-owner': 'Pending Owner', 'to-bill': 'To Bill', 'to-pick': 'To Pick' }[init] || def)
   const [edit, setEdit] = useState(() => init === 'new-so' ? blank('SO') : init === 'new-qt' ? blank('QT') : init === 'new-inv' && canInvoice(user.role) ? blank('INV') : null)
   const [view, setView] = useState(null), [ret, setRet] = useState(init === 'new-sr' ? {} : null)
@@ -46,17 +79,16 @@ export default function Sales() {
 
   return <div className="page">
     <div className="ph">
-      <div><h1>Sales</h1><p className="muted">Quotation → sales order → approvals → store packs and makes the challan → billing raises the invoice → returns come back as credit notes.</p></div>
+      <div><h1>{HEAD[tab][0]}</h1><p className="muted">{HEAD[tab][1]}</p></div>
       <div className="row">
-        {canCreate && <Btn onClick={() => setEdit(blank('QT'))}>New quotation</Btn>}
-        {canCreate && <Btn kind="primary" onClick={() => setEdit(blank('SO'))}>New sales order</Btn>}
-        {canInvoice(user.role) && <Btn onClick={() => setEdit(blank('INV'))}>New sales invoice</Btn>}
-        {['Owner', 'Billing', 'Store'].includes(user.role) && <Btn onClick={() => setRet({})}>New sales return</Btn>}
+        {tab === 'QT' && canCreate && <Btn kind="primary" onClick={() => setEdit(blank('QT'))}>New quotation</Btn>}
+        {tab === 'SO' && canCreate && <Btn kind="primary" onClick={() => setEdit(blank('SO'))}>New sales order</Btn>}
+        {tab === 'INV' && canInvoice(user.role) && <Btn kind="primary" onClick={() => setEdit(blank('INV'))}>New sales invoice</Btn>}
+        {tab === 'SR' && ['Owner', 'Billing', 'Store'].includes(user.role) && <Btn kind="primary" onClick={() => setRet({})}>New sales return</Btn>}
       </div>
     </div>
 
-    <div className="stats">{tiles.map(([k, l, n, val]) => <button key={k} className={'stat click' + (tab === k ? ' sel' : '')} onClick={() => setTab(k)}><span className="lab">{l}</span><b>{n}</b><small>{val}</small></button>)}</div>
-    <Tabs value={tab} onChange={t => { setTab(t); setQ('') }} tabs={TABS.map(([k, l]) => [k, l, k === 'SO' ? openSo.length : k === 'DC' ? toInvoice.length || undefined : k === 'QT' ? openQt.length || undefined : undefined])} />
+    <div className="stats">{tiles.map(([k, l, n, val]) => <button key={k} className={'stat click' + (tab === k ? ' sel' : '')} onClick={() => { setTab(k); setQ('') }}><span className="lab">{l}</span><b>{n}</b><small>{val}</small></button>)}</div>
 
     {tab === 'SO' && <div className="chips">{['all', ...SO_FLOW, 'Rejected'].map(st => <button key={st} className={filter === st ? 'on' : ''} onClick={() => setFilter(st)}>{st === 'all' ? 'All' : st}{st !== 'all' && st !== 'Invoiced' && <i>{counts(st)}</i>}</button>)}</div>}
     <Search value={q} onChange={setQ} placeholder={`Filter ${NAME[tab]}s by number or customer`} />

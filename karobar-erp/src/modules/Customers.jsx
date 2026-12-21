@@ -1,0 +1,137 @@
+// Sales → Customers: balances, aging and the customer form (same layout as Purchase → Suppliers)
+import { useMemo, useState } from 'react'
+import { useStore } from '../store/store.jsx'
+import { aging, customerBalance, docTotals, salesmen, userName } from '../store/calc.js'
+import { rs, short, fmtDate, sum } from '../lib/format.js'
+import { Btn, Drawer, Search, Stat, Badge, Bars, Empty, Tabs } from '../components/ui.jsx'
+import { takeKept } from '../lib/intent.js'
+
+// area = the sales region whose towns include the customer's town
+export const areaOf = (s, p) => (s.regions || []).find(r => r.towns.includes(p.town))
+
+const B = ['0-30', '31-60', '61-90', '90+']
+const BL = { '0-30': 'Dues 0–30 days', '31-60': 'Dues 31–60 days', '61-90': 'Dues 61–90 days', '90+': 'Dues 90+ days' }
+const blankAddr = () => ({ attention: '', country: 'Nepal', street1: '', street2: '', city: '', state: '', pin: '', phone: '' })
+const CAN_EDIT = ['Owner', 'Supervisor', 'Accountant', 'Billing']
+
+export default function Customers() {
+  const { state: s, user } = useStore()
+  const [edit, setEdit] = useState(() => takeKept('new-customer') ? {} : null)
+  const [q, setQ] = useState(''), [open, setOpen] = useState(null), [sort, setSort] = useState('overdue'), [area, setArea] = useState('')
+  const can = CAN_EDIT.includes(user.role)
+  const rows = useMemo(() => s.partners.filter(p => p.type === 'C' && (user.role !== 'Salesman' || p.salesmanId === user.id))
+    .filter(p => !q || (p.name + ' ' + (p.company || '') + ' ' + p.town).toLowerCase().includes(q.toLowerCase()))
+    .filter(p => !area || (area === 'none' ? !areaOf(s, p) : areaOf(s, p)?.id === area))
+    .map(p => ({ p, area: areaOf(s, p), bal: customerBalance(s, p.id), ag: aging(s, p.id) }))
+    .sort((a, b) => sort === 'name' ? a.p.name.localeCompare(b.p.name) : sort === 'balance' ? b.bal - a.bal : (b.ag['90+'] + b.ag['61-90']) - (a.ag['90+'] + a.ag['61-90'])), [s, q, sort, area, user])
+  const tot = Object.fromEntries(B.map(k => [k, sum(rows, r => r.ag[k])]))
+  if (edit) return <CustomerForm cust={edit.id ? edit : null} onDone={() => setEdit(null)} />
+
+  return <div className="page">
+    <div className="ph"><div><h1>Customers</h1><p className="muted">The garages and shops you sell to — credit limits, what each one owes you and how old it is.</p></div>
+      {can && <Btn kind="primary" onClick={() => setEdit({})}>New customer</Btn>}</div>
+    <div className="stats">
+      <Stat label="Customers" value={rows.length} />
+      <Stat label="Receivable" value={short(sum(rows, r => Math.max(0, r.bal)))} />
+      {B.map(k => <Stat key={k} label={BL[k]} value={short(tot[k])} tone={k === '90+' || k === '61-90' ? 'down' : ''} />)}
+    </div>
+    <div className="filters">
+      <Search value={q} onChange={setQ} placeholder="Search customers or towns" />
+      <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort"><option value="overdue">Most overdue first</option><option value="balance">Highest balance</option><option value="name">Name</option></select>
+      <select value={area} onChange={e => setArea(e.target.value)} aria-label="Area"><option value="">All areas</option>{(s.regions || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}<option value="none">No area</option></select>
+    </div>
+    <p className="muted small">Dues columns split each customer's unpaid bills by age — days since the invoice date. 0–30 is recent; 61–90 and 90+ (red) are old money to chase. Credit limit is the most a customer may owe before new orders need owner approval; Outstanding is what they owe you now.</p>
+    <div className="scroll"><table className="tbl stack">
+      <thead><tr><th>Customer</th><th>Area</th><th>Salesman</th><th className="r">Credit limit</th><th className="r">Outstanding</th><th>Limit used</th>{B.map(k => <th key={k} className="r">{BL[k]}</th>)}</tr></thead>
+      <tbody>{rows.map(({ p, area: ar, bal, ag }) => <tr key={p.id} className="click" onClick={() => setOpen(p.id)}>
+        <td><b>{p.name}</b> {p.active === false && <Badge tone="mute">Inactive</Badge>}<br /><small className="muted">{p.town}</small></td>
+        <td>{ar?.name || <span className="muted">—</span>}</td>
+        <td>{userName(s, p.salesmanId) || <span className="muted">Unassigned</span>}</td>
+        <td className="r">{p.creditLimit ? short(p.creditLimit) : <span className="muted">Not set</span>}</td><td className="r">{rs(bal)}</td>
+        <td>{p.creditLimit > 0 && <span className="meter"><i style={{ width: Math.min(100, bal / p.creditLimit * 100) + '%' }} className={bal > p.creditLimit ? 'over' : ''} /></span>}</td>
+        {B.map(k => <td key={k} className={'r ' + ((k === '90+' || k === '61-90') && ag[k] ? 'red' : '')}>{ag[k] ? short(ag[k]) : '—'}</td>)}</tr>)}</tbody>
+    </table></div>
+    {!rows.length && <Empty>No customers match.</Empty>}
+    {open && <Statement id={open} onClose={() => setOpen(null)} onEdit={can ? p => { setOpen(null); setEdit(p) } : null} />}
+  </div>
+}
+
+function Statement({ id, onClose, onEdit }) {
+  const { state: s } = useStore()
+  const p = s.partners.find(x => x.id === id), ag = aging(s, id)
+  const entries = [
+    ...s.docs.filter(d => d.kind === 'INV' && d.partnerId === id).map(d => ({ date: d.date, ref: d.no, dr: docTotals(d, s.company.vat).total, cr: 0 })),
+    ...s.docs.filter(d => d.kind === 'SR' && d.partnerId === id).map(d => ({ date: d.date, ref: d.no + ' · return', dr: 0, cr: docTotals(d, s.company.vat).total })),
+    ...s.payments.filter(x => x.kind === 'in' && x.partnerId === id).map(x => ({ date: x.date, ref: x.no + ' · ' + x.mode, dr: 0, cr: x.amount })),
+  ].sort((a, b) => a.date.localeCompare(b.date))
+  let run = 0; entries.forEach(e => { run += e.dr - e.cr; e.bal = run })
+  const orders = s.docs.filter(d => d.kind === 'SO' && d.partnerId === id && d.status !== 'Invoiced' && d.status !== 'Rejected')
+  const phone = p.mobile || p.workPhone || p.billing?.phone || p.phone
+  return <Drawer wide title={p.name} sub={[p.town, areaOf(s, p)?.name, p.pan && 'PAN ' + p.pan, phone, (p.terms || 45) + '-day credit'].filter(Boolean).join(' · ')} onClose={onClose}>
+    {onEdit && <p><Btn onClick={() => onEdit(p)}>Edit customer</Btn></p>}
+    <div className="stats"><Stat label="Outstanding" value={rs(run)} /><Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'Not set'} /><Stat label="Over 60 days" value={rs(ag['61-90'] + ag['90+'])} tone={ag['61-90'] + ag['90+'] ? 'down' : ''} /></div>
+    <Bars rows={B.map(k => ({ label: BL[k], value: ag[k] }))} fmt={rs} accent />
+    {orders.length > 0 && <p>Open orders: {orders.map(o => <span key={o.id}> <b>{o.no}</b> <Badge>{o.status}</Badge></span>)}</p>}
+    <h4>Statement of account</h4>
+    <div className="scroll"><table className="tbl"><thead><tr><th>Date</th><th>Reference</th><th className="r">Debit</th><th className="r">Credit</th><th className="r">Balance</th></tr></thead>
+      <tbody>{entries.slice().reverse().slice(0, 60).map((e, i) => <tr key={i}><td>{fmtDate(e.date)}</td><td>{e.ref}</td><td className="r">{e.dr ? rs(e.dr) : ''}</td><td className="r green">{e.cr ? rs(e.cr) : ''}</td><td className="r">{rs(e.bal)}</td></tr>)}</tbody></table></div>
+  </Drawer>
+}
+
+// defined outside the form so inputs keep focus while typing
+const Row = ({ label, req, children }) => <div className="frow"><label className={req ? 'req' : ''}>{label}{req && '*'}</label><div className="fctl">{children}</div></div>
+
+// New / edit customer: contact block, then Other details · Address · Remarks
+function CustomerForm({ cust, onDone }) {
+  const { state: s, actions } = useStore()
+  const ob = cust && s.docs.find(d => d.partnerId === cust.id && d.opening != null)
+  const [f, setF] = useState(() => ({
+    salutation: '', first: '', last: '', company: '', name: '', email: '', workPhone: '', mobile: cust?.phone || '', language: 'Nepali',
+    pan: '', opening: ob ? String(ob.opening) : '', creditLimit: '', terms: 45, salesmanId: '', remarks: '', active: true,
+    ...cust, billing: { ...blankAddr(), city: cust?.town || '', ...(cust?.billing || {}) }, shipping: { ...blankAddr(), ...(cust?.shipping || {}) },
+  }))
+  const [tab, setTab] = useState('other')
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }))
+  const setAddr = (which, k, v) => setF(x => ({ ...x, [which]: { ...x[which], [k]: v } }))
+  const names = [...new Set([f.company, [f.salutation, f.first, f.last].filter(Boolean).join(' '), [f.first, f.last].filter(Boolean).join(' ')].filter(x => x && x.trim()))]
+  const save = e => { e.preventDefault(); if (actions.saveCustomer({ ...f, opening: +f.opening || 0, creditLimit: +f.creditLimit || 0, terms: +f.terms || 0 })) onDone() }
+  const addr = (which, title, extra) => <div className="addr"><h3>{title}{extra}</h3>
+    {[['attention', 'Attention'], ['country', 'Country / region']].map(([k, l]) => <Row key={k} label={l}><input value={f[which][k]} onChange={e => setAddr(which, k, e.target.value)} aria-label={title + ' ' + l} /></Row>)}
+    <Row label="Address"><textarea rows="2" placeholder="Street 1" value={f[which].street1} onChange={e => setAddr(which, 'street1', e.target.value)} aria-label={title + ' street 1'} /><textarea rows="2" placeholder="Street 2" value={f[which].street2} onChange={e => setAddr(which, 'street2', e.target.value)} aria-label={title + ' street 2'} /></Row>
+    {[['city', 'City / town'], ['state', 'Province'], ['pin', 'Postal code'], ['phone', 'Phone']].map(([k, l]) => <Row key={k} label={l}><input value={f[which][k]} type={k === 'phone' ? 'tel' : 'text'} onChange={e => setAddr(which, k, e.target.value)} aria-label={title + ' ' + l} /></Row>)}
+  </div>
+
+  return <form className="page supform" onSubmit={save}>
+    <div className="ph"><div><button type="button" className="back" onClick={onDone}>← Customers</button><h1>{cust ? 'Edit customer' : 'New customer'}</h1></div></div>
+    <section className="fblock">
+      <Row label="Primary contact"><div className="three">
+        <select value={f.salutation} onChange={e => set('salutation', e.target.value)} aria-label="Salutation"><option value="">Salutation</option>{['Mr.', 'Mrs.', 'Ms.', 'Dr.'].map(x => <option key={x}>{x}</option>)}</select>
+        <input placeholder="First name" value={f.first} onChange={e => set('first', e.target.value)} aria-label="First name" />
+        <input placeholder="Last name" value={f.last} onChange={e => set('last', e.target.value)} aria-label="Last name" /></div></Row>
+      <Row label="Company name"><input value={f.company} onChange={e => { const v = e.target.value; setF(x => ({ ...x, company: v, name: !x.name || x.name === x.company ? v : x.name })) }} aria-label="Company name" /></Row>
+      <Row label="Display name" req><input id="cust-name" list="cust-names" value={f.name} onChange={e => set('name', e.target.value)} placeholder="Select or type to add" required aria-label="Display name" />
+        <datalist id="cust-names">{names.map(n => <option key={n} value={n} />)}</datalist></Row>
+      <Row label="Email address"><input type="email" value={f.email} onChange={e => set('email', e.target.value)} aria-label="Email address" /></Row>
+      <Row label="Phone"><div className="two"><input type="tel" placeholder="Work phone" value={f.workPhone} onChange={e => set('workPhone', e.target.value)} aria-label="Work phone" /><input type="tel" placeholder="Mobile" value={f.mobile} onChange={e => set('mobile', e.target.value)} aria-label="Mobile" /></div></Row>
+      <Row label="Customer language"><select value={f.language} onChange={e => set('language', e.target.value)} aria-label="Customer language"><option>Nepali</option><option>English</option><option>Hindi</option></select></Row>
+    </section>
+
+    <Tabs value={tab} onChange={setTab} tabs={[['other', 'Other details'], ['address', 'Address'], ['remarks', 'Remarks']]} />
+    {tab === 'other' && <section className="fblock">
+      <Row label="PAN / VAT no."><input value={f.pan} onChange={e => set('pan', e.target.value)} aria-label="PAN" /></Row>
+      <Row label="Area"><input value={areaOf(s, { town: f.billing.city })?.name || (f.billing.city ? 'No sales region has ' + f.billing.city + ' yet' : 'Set from the billing city (Address tab)')} disabled aria-label="Area" /></Row>
+      <Row label="Salesman"><select value={f.salesmanId} onChange={e => set('salesmanId', e.target.value)} aria-label="Salesman"><option value="">Unassigned</option>{salesmen(s).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Row>
+      <Row label="Credit limit"><div className="prefix"><span>NPR</span><input type="number" min="0" value={f.creditLimit} onChange={e => set('creditLimit', e.target.value)} aria-label="Credit limit" placeholder="Orders above this need owner approval" /></div></Row>
+      <Row label="Credit days"><input type="number" min="0" value={f.terms} onChange={e => set('terms', e.target.value)} aria-label="Credit days" /></Row>
+      <Row label="Opening balance"><div className="prefix"><span>NPR</span><input type="number" min="0" value={f.opening} onChange={e => set('opening', e.target.value)} aria-label="Opening balance" placeholder="What they already owe you" /></div></Row>
+      {cust && <Row label="Status"><label className="tog"><input type="checkbox" checked={f.active !== false} onChange={e => set('active', e.target.checked)} />Active customer</label></Row>}
+    </section>}
+    {tab === 'address' && <div className="addrs">
+      {addr('billing', 'Billing address')}
+      {addr('shipping', 'Shipping address', <button type="button" className="linkbtn" onClick={() => set('shipping', { ...f.billing })}> (↓ Copy billing address)</button>)}
+    </div>}
+    {tab === 'remarks' && <section className="fblock"><Row label="Remarks"><textarea rows="5" value={f.remarks} onChange={e => set('remarks', e.target.value)} placeholder="For internal use — not shown to the customer" aria-label="Remarks" /></Row></section>}
+
+    <div className="savebar"><Btn kind="primary" type="submit">Save</Btn><Btn type="button" onClick={onDone}>Cancel</Btn></div>
+  </form>
+}

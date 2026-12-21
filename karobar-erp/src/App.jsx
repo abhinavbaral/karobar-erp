@@ -9,7 +9,6 @@ import Sales from './modules/Sales.jsx'
 import Transactions from './modules/Transactions.jsx'
 import Purchase from './modules/Purchase.jsx'
 import Inventory from './modules/Inventory.jsx'
-import Partners from './modules/Partners.jsx'
 import FieldSales from './modules/FieldSales.jsx'
 import Finance from './modules/Finance.jsx'
 import Reports from './modules/Reports.jsx'
@@ -23,7 +22,7 @@ export const NAV = [
   { id: 'transactions', label: 'Transactions', icon: 'M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: Transactions, roles: [...ALL, 'Salesman', 'Billing', 'Accountant'] },
   { id: 'imports', label: 'Purchase', icon: 'M2 17h20M5 17l-1-6h16l-1 6M8 11V5h8v6M12 5V2', C: Purchase, roles: [...ALL, 'Store', 'Accountant'] },
   { id: 'inventory', label: 'Inventory', icon: 'M21 8l-9-5-9 5v8l9 5 9-5zM3 8l9 5 9-5M12 13v8', C: Inventory, roles: [...ALL, 'Supervisor', 'Salesman', 'Store', 'Billing'] },
-  { id: 'partners', label: 'Customers', icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm13 10v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8', C: Partners, roles: [...ALL, 'Supervisor', 'Salesman', 'Billing', 'Accountant'] },
+  { id: 'partners', label: 'Customers', parent: 'sales', hidden: true, C: p => <Sales {...p} start="customers" />, roles: [...ALL, 'Supervisor', 'Salesman', 'Billing', 'Accountant'] },
   { id: 'salesmen', label: 'Salesmen', icon: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1M16 14l2 2 4-4', C: Salesmen, roles: [...ALL, 'Supervisor'] },
   { id: 'salesman-new', label: 'New salesman', parent: 'salesmen', hidden: true, C: SalesmanForm, roles: [...ALL, 'Supervisor'] },
   { id: 'field', label: 'Field sales', icon: 'M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: FieldSales, roles: [...ALL, 'Supervisor', 'Salesman'] },
