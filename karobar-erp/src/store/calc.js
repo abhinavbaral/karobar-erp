@@ -23,12 +23,15 @@ export function customerBalance(s, pid) {
   return inv - paid - returned
 }
 
+// what L/C posts paid the supplier for an import (trust receipt loan, margin used)
+export const importJvPaid = (s, imp) => sum((s.journals || []).filter(j => j.importId === imp.id), j => sum(j.lines.filter(l => l[0] === 'Sundry Creditors (Import)'), l => l[1] - l[2]))
+
 export function supplierBalance(s, pid) {
   const opening = s.partners.find(p => p.id === pid)?.openingPayable || 0
   const mine = s.imports.filter(i => i.supplierId === pid && i.stage === 'Received')
   const bought = sum(mine, i => landed(s, i).goods) - sum(mine, i => sum(i.returns || [], r => returnValue(s, i, r)))
   const paid = sum(s.payments.filter(p => p.kind === 'out' && p.partnerId === pid), p => p.amount)
-  return opening + bought - paid
+  return opening + bought - paid - sum(s.imports.filter(i => i.supplierId === pid), i => importJvPaid(s, i))
 }
 
 // FIFO: receipts settle the oldest invoices first

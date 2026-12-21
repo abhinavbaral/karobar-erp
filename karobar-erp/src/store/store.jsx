@@ -174,7 +174,9 @@ function makeActions(run, user) {
       const i = s.imports.find(x => x.id === id)
       if (i.stage === 'Received' && ['lines', 'expenses', 'inrRate', 'costBasis'].some(k => k in patch)) throw new Error('Purchase entry is posted — these figures are locked')
       for (const [k, v] of Object.entries(patch)) {
-        if (['po', 'pi', 'lc'].includes(k)) i[k] = { ...i[k], ...v }
+        // posts and repaidOn are written only by postJournal / reverseJournal, never by a form save
+        if (k === 'lc') { const { posts, repaidOn, ...rest } = v; i.lc = { ...i.lc, ...rest } }
+        else if (['po', 'pi'].includes(k)) i[k] = { ...i[k], ...v }
         else if (k === 'tracking') i.tracking = { ...i.tracking, ...v, events: { ...i.tracking.events, ...(v.events || {}) }, docs: { ...i.tracking.docs, ...(v.docs || {}) } }
         else i[k] = v
       }
@@ -331,7 +333,10 @@ function makeActions(run, user) {
       s.journals.push({ id: 'jv' + Date.now(), no, date: j.date, text: (j.text || '').trim() || 'Journal entry', lines, by: user.name, importId: j.importId || null, kind: j.kind || 'manual' })
       if (j.importId && j.kind) {
         const imp = s.imports.find(x => x.id === j.importId)
+        if (imp.lc.posts?.[j.kind]) throw new Error('Already posted as ' + imp.lc.posts[j.kind])
         imp.lc.posts = { ...(imp.lc.posts || {}), [j.kind]: no }
+        if (j.kind === 'repay') imp.lc.repaidOn = j.date
+        if (j.kind === 'loan' && !imp.lc.loanOn) imp.lc.loanOn = j.date
         // commission paid before the cost sheet is locked becomes part of landed cost
         if (j.kind === 'commission' && !imp.costLocked) {
           imp.expenses = imp.expenses.filter(e => e.name !== 'L/C commission').concat([{ name: 'L/C commission', amt: Math.round(dr) }])
@@ -346,6 +351,8 @@ function makeActions(run, user) {
         const imp = s.imports.find(x => x.id === j.importId)
         if (imp.lc.status === 'Retired') throw new Error('The L/C is closed — this entry is locked')
         if (j.kind === 'margin' && imp.lc.posts?.release) throw new Error('Reverse the margin release first')
+        if (j.kind === 'loan' && imp.lc.posts?.repay) throw new Error('Reverse the loan repayment first')
+        if (j.kind === 'repay') imp.lc.repaidOn = ''
         const { [j.kind]: _, ...rest } = imp.lc.posts || {}; imp.lc.posts = rest
         if (j.kind === 'commission' && !imp.costLocked) imp.expenses = imp.expenses.filter(e => e.name !== 'L/C commission')
       }

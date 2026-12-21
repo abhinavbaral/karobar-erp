@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '../store/store.jsx'
-import { customerBalance, supplierBalance, partnerMap } from '../store/calc.js'
+import { customerBalance, supplierBalance, partnerMap, importJvPaid } from '../store/calc.js'
 import { rs, fmtDate, sum, todayISO } from '../lib/format.js'
 import { Tabs, Btn, Drawer, Field, Search, Empty } from '../components/ui.jsx'
 import { takeIntent } from '../lib/intent.js'
@@ -58,7 +58,7 @@ export function Payment({ onClose }) {
   const { state: s, actions } = useStore()
   const sups = s.partners.filter(p => p.type === 'S')
   const [p, setP] = useState({ kind: 'out', partnerId: '', importId: '', amount: '', mode: 'Bank', ref: '' })
-  const paidOn = imp => sum(s.payments.filter(x => x.kind === 'out' && x.ref && x.ref === imp.lc.no), x => x.amount)
+  const paidOn = imp => sum(s.payments.filter(x => x.kind === 'out' && x.ref && x.ref === imp.lc.no), x => x.amount) + importJvPaid(s, imp)
   const bills = s.imports.filter(i => i.supplierId === p.partnerId && i.stage !== 'PO sent').map(i => ({ i, due: i.lc.amountInr * s.company.inrRate - paidOn(i) })).filter(x => x.due > 0.5)
   const bal = p.partnerId ? supplierBalance(s, p.partnerId) : null
   const pickBill = id => { const b = bills.find(x => x.i.id === id); setP({ ...p, importId: id, amount: b ? Math.round(b.due) : p.amount, ref: b?.i.lc.no || p.ref, mode: b?.i.lc.no ? 'LC' : p.mode }) }
