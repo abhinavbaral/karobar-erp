@@ -19,12 +19,14 @@ export const totalStock = it => sum(Object.values(it.stock))
 export function customerBalance(s, pid) {
   const inv = sum(s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
   const paid = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), p => p.amount)
-  return inv - paid
+  const returned = sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
+  return inv - paid - returned
 }
 
 export function supplierBalance(s, pid) {
   const opening = s.partners.find(p => p.id === pid)?.openingPayable || 0
-  const bought = sum(s.imports.filter(i => i.supplierId === pid && i.stage === 'Received'), i => i.lc.amountInr * s.company.inrRate)
+  const mine = s.imports.filter(i => i.supplierId === pid && i.stage === 'Received')
+  const bought = sum(mine, i => landed(s, i).goods) - sum(mine, i => sum(i.returns || [], r => returnValue(s, i, r)))
   const paid = sum(s.payments.filter(p => p.kind === 'out' && p.partnerId === pid), p => p.amount)
   return opening + bought - paid
 }
@@ -33,7 +35,7 @@ export function supplierBalance(s, pid) {
 export function aging(s, pid) {
   const today = todayISO()
   const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
-  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), p => p.amount)
+  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
   const b = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 }
   invs.forEach(d => {
     let open = docTotals(d, s.company.vat).total
@@ -57,20 +59,76 @@ export function needsOwner(s, doc) {
   return reasons
 }
 
+// Landing cost sheet. Rate is per shipment; clearing costs are spread by value, quantity or weight.
+// Customs VAT is input tax (claimable), so it is never part of stock cost.
+export const isInputVat = e => e.vat ?? e.name === 'Customs VAT'
 export function landed(s, imp) {
-  const rate = s.company.inrRate
+  const rate = +imp.inrRate || s.company.inrRate, basis = imp.costBasis || 'value'
   const goods = sum(imp.lines, l => l.qty * l.inrRate * rate)
-  // Customs VAT is input tax (claimable), so it is not part of inventory cost
-  const capitalised = sum(imp.expenses.filter(e => e.name !== 'Customs VAT'), e => +e.amt || 0)
-  const vatPaid = sum(imp.expenses.filter(e => e.name === 'Customs VAT'), e => +e.amt || 0)
+  const capitalised = sum(imp.expenses.filter(e => !isInputVat(e)), e => +e.amt || 0)
+  const vatPaid = sum(imp.expenses.filter(isInputVat), e => +e.amt || 0)
+  const weight = sum(imp.lines, l => +l.weight || 0), qty = sum(imp.lines, l => l.qty)
   const rows = imp.lines.map(l => {
     const value = l.qty * l.inrRate * rate
-    const share = goods ? capitalised * value / goods : 0
-    return { ...l, value, share, unit: (value + share) / l.qty }
+    const part = basis === 'weight' && weight ? (+l.weight || 0) / weight : basis === 'qty' && qty ? l.qty / qty : goods ? value / goods : 0
+    const share = capitalised * part
+    return { ...l, value, share, total: value + share, unit: l.qty ? (value + share) / l.qty : 0 }
   })
-  return { goods, capitalised, vatPaid, total: goods + capitalised, rows, pct: goods ? capitalised / goods : 0 }
+  return { rate, basis, goods, capitalised, vatPaid, total: goods + capitalised, rows, pct: goods ? capitalised / goods : 0 }
+}
+// value of goods actually received (short-received lines are claimed back from the supplier)
+export function receivedValue(s, imp) {
+  const L = landed(s, imp), got = imp.entry?.received || {}
+  return sum(L.rows, r => (got[r.itemId] ?? r.qty) * r.unit)
 }
 
+// ---- 7-step purchase flow
+export const PO_STEPS = ['Purchase order', 'Proforma invoice', 'L/C', 'Tracking', 'Landing cost', 'Purchase entry', 'Purchase return']
+export const TRACK = [['dispatched', 'Dispatched'], ['transit', 'In transit'], ['border', 'At border'], ['customs', 'Customs clearing'], ['cleared', 'Cleared']]
+// index of the step that needs doing next (6 = all done, returns optional)
+export function poStep(imp) {
+  if (imp.po?.status !== 'Sent') return 0
+  if (!imp.pi?.accepted) return 1
+  if (!(imp.lc?.mode === 'TT' ? imp.lc.ttPaidOn : ['Opened', 'Docs received', 'Accepted', 'Retired'].includes(imp.lc?.status))) return 2
+  if (!imp.tracking?.events?.cleared) return 3
+  if (!imp.costLocked) return 4
+  if (imp.stage !== 'Received') return 5
+  return 6
+}
+// keep the older single `stage` field in step with the flow (cockpit, reports and inventory read it)
+export function stageOf(imp) {
+  if (imp.stage === 'Received') return 'Received'
+  const e = imp.tracking?.events || {}
+  if (e.cleared) return 'Cleared'
+  if (e.border || e.customs) return 'At customs'
+  if (e.dispatched || e.transit) return 'Dispatched'
+  if (['Opened', 'Docs received', 'Accepted'].includes(imp.lc?.status) || imp.lc?.ttPaidOn) return 'LC opened'
+  if (imp.pi?.accepted || imp.pi?.no) return 'Proforma'
+  return 'PO sent'
+}
+export const returnValue = (s, imp, r) => sum(r.lines, l => l.qty * (imp.lines.find(x => x.itemId === l.itemId)?.inrRate || 0) * (+imp.inrRate || s.company.inrRate))
+
+// fill in the step data for shipments made before the 7-step flow (safe to run repeatedly)
+export function normalizeImport(imp, s) {
+  if (imp.flow === 2) return imp
+  const at = ['PO sent', 'Proforma', 'LC opened', 'Dispatched', 'At customs', 'Cleared', 'Received'].indexOf(imp.stage)
+  const plus = (d, n) => { const t = new Date(d + 'T00:00:00'); t.setDate(t.getDate() + n); return t.toISOString().slice(0, 10) }
+  const ev = {}
+  if (at >= 3) { ev.dispatched = plus(imp.date, 18); ev.transit = plus(imp.date, 19) }
+  if (at >= 4) { ev.border = plus(imp.date, 24); ev.customs = plus(imp.date, 25) }
+  if (at >= 5) ev.cleared = imp.receivedOn ? plus(imp.receivedOn, -1) : plus(imp.date, 28)
+  return {
+    ...imp, flow: 2, inrRate: imp.inrRate || s.company.inrRate, costBasis: imp.costBasis || 'value',
+    po: imp.po || { status: at >= 0 ? 'Sent' : 'Draft', sentOn: imp.date, terms: 'FOR border, Indian side', payment: 'Irrevocable LC at sight', expected: imp.eta || '' },
+    poLines: imp.poLines || imp.lines.map(l => ({ ...l })),
+    pi: imp.pi || (at >= 1 ? { no: 'PI/' + imp.no.replace('IMP-', ''), date: plus(imp.date, 3), validTill: plus(imp.date, 33), accepted: true } : { no: '', date: '', validTill: '', accepted: false }),
+    lc: { mode: 'LC', ttPaidOn: '', applied: imp.lc.opened ? plus(imp.lc.opened, -2) : '', lastShipment: imp.lc.expiry ? plus(imp.lc.expiry, -21) : '', usance: 0, maturity: '', loanDue: '', ...imp.lc },
+    tracking: imp.tracking || { invoiceNo: at >= 3 ? 'CI-' + imp.no.slice(4) : '', transporter: at >= 3 ? 'Shree Ganesh Roadlines' : '', lrNo: at >= 3 ? 'LR-' + (5500 + +imp.no.slice(4)) : '', vehicle: '', cartons: '', weight: '', ppNo: at >= 5 ? 'PP-' + (7700 + +imp.no.slice(4)) : '', docs: {}, events: ev },
+    costLocked: imp.costLocked ?? at >= 6,
+    entry: imp.entry || (at >= 6 ? { billNo: 'INV-' + imp.no.slice(4), date: imp.receivedOn, godown: imp.godown, received: Object.fromEntries(imp.lines.map(l => [l.itemId, l.qty])) } : null),
+    returns: imp.returns || [],
+  }
+}
 export const stockValue = s => sum(s.items, i => totalStock(i) * i.cost)
 
 export const IMPORT_STAGES = ['PO sent', 'Proforma', 'LC opened', 'Dispatched', 'At customs', 'Cleared', 'Received']
@@ -86,19 +144,34 @@ export function journal(s) {
     const I = itemMap(s), cogs = sum(d.lines, l => l.qty * (I[l.itemId]?.cost || 0))
     rows.push({ date: d.date, ref: d.no, text: 'Sales to ' + P[d.partnerId]?.name, lines: [['Sundry Debtors', t.total, 0], ['Sales — Spare Parts', 0, t.sub], ['VAT Payable (Output)', 0, t.tax], ['Cost of Goods Sold', cogs, 0], ['Inventory', 0, cogs]] })
   })
+  ;(s.expenses || []).forEach(e => {
+    const acc = e.mode === 'Cash' ? 'Cash in Hand' : 'Bank — NIC Asia'
+    rows.push({ date: e.date, ref: e.no, text: e.category + ' — ' + (e.paidTo || ''), lines: [['Expense — ' + e.category, e.amount, 0], ['VAT Receivable (Input)', e.vat || 0, 0], [acc, 0, e.amount + (e.vat || 0)]] })
+  })
+  s.docs.filter(d => d.kind === 'SR').forEach(d => {
+    const t = docTotals(d, v), I = itemMap(s), back = sum(d.lines.filter(l => l.restock), l => l.qty * (I[l.itemId]?.cost || 0))
+    rows.push({ date: d.date, ref: d.no, text: 'Sales return from ' + P[d.partnerId]?.name, lines: [['Sales Returns', t.sub, 0], ['VAT Payable (Output)', t.tax, 0], ['Sundry Debtors', 0, t.total], ['Inventory', back, 0], ['Cost of Goods Sold', 0, back]] })
+  })
   s.payments.forEach(p => {
     const acc = p.mode === 'Cash' ? 'Cash in Hand' : 'Bank — NIC Asia'
     if (p.kind === 'in') rows.push({ date: p.date, ref: p.no, text: 'Receipt from ' + P[p.partnerId]?.name, lines: [[acc, p.amount, 0], ['Sundry Debtors', 0, p.amount]] })
     else rows.push({ date: p.date, ref: p.no, text: 'Payment to ' + P[p.partnerId]?.name, lines: [['Sundry Creditors (Import)', p.amount, 0], [p.mode === 'LC' ? 'Bank — LC Margin / TR Loan' : acc, 0, p.amount]] })
   })
   s.imports.filter(i => i.stage === 'Received').forEach(i => {
-    const L = landed(s, i)
-    rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Import received — ' + P[i.supplierId]?.name, lines: [['Inventory', L.total, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors (Import)', 0, L.goods], ['Clearing & Duty Payable', 0, L.capitalised + L.vatPaid]] })
+    const L = landed(s, i), got = receivedValue(s, i)
+    rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Purchase entry — ' + P[i.supplierId]?.name, lines: [['Inventory', got, 0], ['Shortage claim (supplier)', L.total - got, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors (Import)', 0, L.goods], ['Clearing & Duty Payable', 0, L.capitalised + L.vatPaid]] })
+    ;(i.returns || []).forEach(r => {
+      const sup = returnValue(s, i, r), unit = id => L.rows.find(x => x.itemId === id)?.unit || 0
+      const inv = sum(r.lines.filter(l => l.reason !== 'Short received'), l => l.qty * unit(l.itemId)), short = sum(r.lines.filter(l => l.reason === 'Short received'), l => l.qty * unit(l.itemId))
+      rows.push({ date: r.date, ref: r.no, text: 'Purchase return — ' + P[i.supplierId]?.name + ' (' + i.no + ')', lines: [['Sundry Creditors (Import)', sup, 0], ['Loss on purchase returns', inv + short - sup, 0], ['Inventory', 0, inv], ['Shortage claim (supplier)', 0, short]] })
+    })
   })
   // opening stock, so Inventory never runs negative and the balance sheet balances
   const cogsAll = sum(rows.flatMap(r => r.lines.filter(l => l[0] === 'Cost of Goods Sold')), l => l[1])
   const grnAll = sum(rows.flatMap(r => r.ref.startsWith('GRN') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[1])
-  const openStock = Math.round(stockValue(s) + cogsAll - grnAll)
+  const retAll = sum(rows.flatMap(r => r.ref.startsWith('PR-') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[2])
+  const srBack = sum(rows.flatMap(r => r.ref.startsWith('SR-') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[1])
+  const openStock = Math.round(stockValue(s) + cogsAll - grnAll + retAll - srBack)
   const first = rows.reduce((m, r) => r.date < m ? r.date : m, '9999')
   if (openStock > 0) rows.push({ date: first, ref: 'OPEN-STOCK', text: 'Opening stock', lines: [['Inventory', openStock, 0], ['Opening Balance Equity', 0, openStock]] })
   return rows.sort((a, b) => b.date.localeCompare(a.date))
@@ -107,14 +180,14 @@ export function journal(s) {
 export const ACCOUNT_TYPE = {
   'Sundry Debtors': 'Asset', Inventory: 'Asset', 'Cash in Hand': 'Asset', 'Bank — NIC Asia': 'Asset', 'VAT Receivable (Input)': 'Asset',
   'Sundry Creditors (Import)': 'Liability', 'VAT Payable (Output)': 'Liability', 'Clearing & Duty Payable': 'Liability', 'Bank — LC Margin / TR Loan': 'Liability',
-  'Opening Balance Equity': 'Equity', 'Sales — Spare Parts': 'Income', 'Cost of Goods Sold': 'Expense',
+  'Shortage claim (supplier)': 'Asset', 'Opening Balance Equity': 'Equity', 'Sales — Spare Parts': 'Income', 'Sales Returns': 'Income', 'Cost of Goods Sold': 'Expense', 'Loss on purchase returns': 'Expense',
 }
 
 // FIFO settlement: when (if ever) each invoice of a customer was fully paid
 export function settle(s, pid) {
   const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
     .map(d => ({ d, amt: docTotals(d, s.company.vat).total, open: docTotals(d, s.company.vat).total, paidOn: null }))
-  const rcs = s.payments.filter(p => p.kind === 'in' && p.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
+  const rcs = [...s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), ...s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid).map(d => ({ date: d.date, amount: docTotals(d, s.company.vat).total }))].sort((a, b) => a.date.localeCompare(b.date))
   let k = 0
   rcs.forEach(r => {
     let left = r.amount
@@ -125,6 +198,8 @@ export function settle(s, pid) {
   })
   return invs
 }
+
+export const accType = a => ACCOUNT_TYPE[a] || (a.startsWith('Expense — ') ? 'Expense' : 'Other')
 
 export function trialBalance(s) {
   const acc = {}

@@ -240,16 +240,64 @@ p.info { margin: 0 }
 .tbl td b { white-space: nowrap }
 button.stat { text-align: left; border: 2px solid transparent; font: inherit; color: inherit } .stat.sel { border-color: var(--accent); background: var(--hi) } .stats button.stat b { font-size: 20px }
 
-/* tally */
-.seg.big { align-self: flex-start } .seg.big button { padding: 10px 18px; font-size: 14.5px; min-height: 44px }
-.steps-text { margin: 0 0 12px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14.5px } .steps-text code, .info code { background: var(--panel); padding: 1px 5px; border-radius: 4px; font-size: 13px }
-.okline { color: var(--ok); font-weight: 600; font-size: 14px } .row.end { align-self: end }
-.drop { display: flex; align-items: center; gap: 14px; border: 2px dashed var(--line); border-radius: var(--r); padding: 18px; cursor: pointer }
-.drop:hover { border-color: var(--accent) } .drop input { width: auto; border: 0; padding: 0; min-height: 0 } .drop small { display: block; color: var(--mute) }
-.checks-tbl { display: flex; flex-direction: column; gap: 6px }
-.checks-tbl > div { display: grid; grid-template-columns: 24px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr); gap: 10px; align-items: center; padding: 10px 12px; border-radius: 8px; font-size: 14px }
-.checks-tbl .ok { background: var(--okb) } .checks-tbl .ok > span:first-child { color: var(--ok); font-weight: 700 } .checks-tbl .bad { background: var(--alertb) } .checks-tbl .bad > span:first-child { color: var(--alert); font-weight: 700 }
-.warnlist { margin: 12px 0 0; padding-left: 20px; font-size: 14px; color: var(--warn); display: flex; flex-direction: column; gap: 4px }
-.check.inline { margin-top: 12px }
-.src { margin: 0 6px 10px; font-size: 12px; color: #9fb0d6; padding: 6px 10px; border-radius: 6px; background: #ffffff10 } .src.live { color: #fff; background: #0f7a43 }
-@media (max-width: 700px) { .checks-tbl > div { grid-template-columns: 24px minmax(0, 1fr) } .checks-tbl > div > span:nth-child(n+3) { grid-column: 2 } }
+/* purchase order flow */
+.dots { display: flex; gap: 4px } .dots span { flex: 1; height: 6px; border-radius: 99px; background: var(--line) } .dots .done { background: var(--accent) } .dots .now { background: var(--red) }
+.postep { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px }
+.postep button { width: 100%; height: 100%; display: flex; gap: 8px; align-items: flex-start; text-align: left; background: var(--panel); border: 2px solid transparent; border-radius: 10px; padding: 10px; cursor: pointer; font: inherit; color: inherit }
+.postep .n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: var(--line); color: var(--ink) }
+.postep .t { font-size: 13px; font-weight: 600; line-height: 1.25 } .postep small { display: block; font-weight: 400; color: var(--mute); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere }
+.postep .done .n { background: var(--accent); color: var(--bg) } .postep .now .n { background: var(--red); color: #fff } .postep .todo { opacity: .6 }
+.postep .sel { border-color: var(--accent); background: var(--hi); opacity: 1 }
+@media (max-width: 1100px) { .postep { grid-template-columns: repeat(4, minmax(0, 1fr)) } }
+@media (max-width: 600px) { .postep { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+td.diff, td.diff input { color: var(--alert); font-weight: 700 }
+.track { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column }
+.track li { display: grid; grid-template-columns: 14px 150px 170px auto 1fr; gap: 10px; align-items: center; padding: 8px 0; border-left: 2px solid var(--line); margin-left: 6px; padding-left: 12px; position: relative }
+.track li .dot { position: absolute; left: -7px; width: 12px; height: 12px; border-radius: 50%; background: var(--line); margin: 0 } .track li.done .dot { background: var(--accent) } .track li.now .dot { background: var(--red) }
+.track li.done { border-color: var(--accent) } .track input { max-width: 170px }
+@media (max-width: 700px) { .track li { grid-template-columns: 150px 1fr; } .track li small, .track li .linkbtn { grid-column: 2 } }
+.doclist { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px }
+.exp-row3 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto 36px; gap: 8px; align-items: center }
+.chips button small { color: var(--mute); margin-left: 4px }
+
+/* beat management + territory */
+.beatcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px }
+.beatcard { border: 1px solid var(--line); border-radius: 14px; padding: 22px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; background: var(--bg) }
+.beatcard .bi { width: 48px; height: 48px; border-radius: 10px; display: grid; place-items: center; background: var(--hi); color: var(--info); margin-bottom: 8px }
+.beatcard h3 { font-size: 16px } .beatcard p { margin: 0 0 8px; color: var(--mute); font-size: 14.5px; flex: 1 }
+.howbeat { background: var(--panel); border-radius: 14px; padding: 18px 22px } .howbeat h3 { padding-bottom: 12px; border-bottom: 1px solid var(--line); margin-bottom: 16px; font-weight: 600 }
+.howbeat ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px }
+.howbeat li { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 4px }
+.howbeat li span { width: 28px; height: 28px; border-radius: 8px; background: var(--okb); color: var(--ok); display: grid; place-items: center; font-weight: 700; margin-bottom: 4px } .howbeat small { color: var(--mute) }
+.routecard { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px } .routecard header { display: flex; justify-content: space-between; align-items: center; gap: 8px }
+.tbl.jp td { font-size: 13px } .tbl.jp td.has { background: var(--hi); font-weight: 600 }
+.jpform { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px }
+.pickbtn { display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 2px; width: 100%; min-height: 40px; padding: 8px 12px; border: 1px dashed var(--accent); border-radius: 8px; background: var(--hi); color: var(--accent); cursor: pointer; font: inherit; font-size: 15px }
+.pickbtn small { color: var(--mute); font-size: 12.5px } .pickbtn.set { border-style: solid; background: var(--bg); color: var(--ink) }
+.regionlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px }
+.regionlist button { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); cursor: pointer; font: inherit; color: inherit }
+.regionlist button:hover { border-color: var(--accent) } .regionlist button.on { border: 2px solid var(--accent); background: var(--hi) }
+.regionform { display: flex; flex-direction: column; gap: 12px }
+.nextstep { display: inline-block; background: var(--hi); color: var(--accent); border-radius: 99px; padding: 0 8px; margin-right: 8px; font-weight: 600 }
+
+/* purchase module: sub-navigation with dropdowns */
+.subnav { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); margin: -8px 0 18px; position: relative; z-index: 15 }
+.subnav > button, .subnav .dd > button { background: none; border: 0; border-bottom: 3px solid transparent; padding: 12px 14px; cursor: pointer; font: inherit; font-size: 15px; color: var(--mute); min-height: 46px }
+.subnav button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent) } .subnav .caret { font-size: 11px; margin-left: 2px } .subnav small { color: var(--mute); font-weight: 400 }
+.subnav .dd { position: relative } .subnav .dd ul { position: absolute; top: 100%; left: 0; list-style: none; margin: 4px 0 0; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px #0002; min-width: 210px }
+.subnav .dd ul button { width: 100%; text-align: left; background: none; border: 0; border-radius: 7px; padding: 10px 12px; cursor: pointer; font: inherit; color: var(--ink) }
+.subnav .dd ul button:hover { background: var(--hi) } .subnav .dd ul button.on { background: var(--accent); color: var(--bg); font-weight: 600 }
+
+/* supplier form */
+.supform { max-width: 980px } .fblock { display: flex; flex-direction: column; gap: 12px; padding: 6px 0 }
+.frow { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 16px; align-items: start; max-width: 760px } .frow > label { padding-top: 10px; font-size: 14.5px } .frow > label.req { color: var(--alert) }
+.fctl { display: flex; flex-direction: column; gap: 8px } .fctl textarea { font: inherit; font-size: 15px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; resize: vertical; width: 100% }
+.three { display: grid; grid-template-columns: 140px minmax(0, 1fr) minmax(0, 1fr); gap: 8px } .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+.prefix { display: flex } .prefix span { padding: 9px 12px; border: 1px solid var(--line); border-right: 0; border-radius: 8px 0 0 8px; background: var(--panel); font-size: 14px } .prefix input { border-radius: 0 8px 8px 0 }
+.addrs { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 28px } .addr { display: flex; flex-direction: column; gap: 10px } .addr h3 { font-size: 17px; font-weight: 600; margin-bottom: 4px } .addr .frow { grid-template-columns: 140px minmax(0, 1fr) }
+.savebar { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 12px 0; background: var(--bg); border-top: 1px solid var(--line) }
+@media (max-width: 700px) { .frow, .addr .frow { grid-template-columns: minmax(0, 1fr); gap: 4px } .frow > label { padding-top: 0 } .three { grid-template-columns: minmax(0, 1fr) } }
+
+/* quotes comparison, fx */
+.tbl.cmp td.best { background: var(--okb); color: var(--ok); font-weight: 700 } .stackbtn { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap }
+.tbl.fxt td { padding: 7px 8px } .iso { display: inline-block; min-width: 40px; font-variant-numeric: tabular-nums }

@@ -105,9 +105,9 @@ export function makeSeed() {
   ]
 
   const routes = [
-    { id: 'r1', name: 'Damak – Urlabari – Itahari', salesmanId: 'u3', days: ['Sun', 'Tue', 'Thu'], stops: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] },
-    { id: 'r2', name: 'Birtamode – Kakarbhitta – Bhadrapur', salesmanId: 'u4', days: ['Sun', 'Wed', 'Fri'], stops: ['c7', 'c8', 'c9', 'c10', 'c11', 'c12'] },
-    { id: 'r3', name: 'Ilam hills & Gauradaha', salesmanId: 'u5', days: ['Mon', 'Thu'], stops: ['c14', 'c15', 'c13', 'c16'] },
+    { id: 'r1', name: 'Damak – Urlabari – Itahari', salesmanId: 'u3', regionId: 'rg1', days: ['Sun', 'Tue', 'Thu'], stops: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'] },
+    { id: 'r2', name: 'Birtamode – Kakarbhitta – Bhadrapur', salesmanId: 'u4', regionId: 'rg2', days: ['Sun', 'Wed', 'Fri'], stops: ['c7', 'c8', 'c9', 'c10', 'c11', 'c12'] },
+    { id: 'r3', name: 'Ilam hills & Gauradaha', salesmanId: 'u5', regionId: 'rg3', days: ['Mon', 'Thu'], stops: ['c14', 'c15', 'c13', 'c16'] },
   ]
 
   const docs = [], payments = [], moves = []
@@ -213,7 +213,7 @@ export function makeSeed() {
   const salesmen = seedSalesmen()
 
   return {
-    salesmen,
+    salesmen, regions: seedRegions(), ...seedPurchase(today),
     company: { name: 'Eastern Auto Distributors Pvt. Ltd.', short: 'EAD', pan: '6xxxxxxxx', vat: 0.13, inrRate: 1.6, ownerDiscount: 10 },
     items, partners, routes, docs, payments, imports, visits, moves,
     seq: { QT: qn, SO: sn, INV: inv, RC: rc, PV: 2, IMP: 48 },
@@ -225,8 +225,47 @@ function hm(h) { const H = Math.floor(h), M = Math.round((h - H) * 60); return S
 
 export function seedSalesmen() {
   return [
-    { id: 'u3', name: 'Ramesh Limbu', code: 'SM-001', territory: 'Damak – Urlabari – Itahari', phone: '9842012345', approvalBeforeTally: true, active: true },
-    { id: 'u4', name: 'Bikash Rai', code: 'SM-002', territory: 'Birtamode – Kakarbhitta – Bhadrapur', phone: '9852034567', approvalBeforeTally: true, active: true },
-    { id: 'u5', name: 'Anil Shrestha', code: 'SM-003', territory: 'Ilam & Gauradaha', phone: '9817045678', approvalBeforeTally: false, active: true },
+    { id: 'u3', name: 'Ramesh Limbu', code: 'SM-001', regionId: 'rg1', phone: '9842012345', active: true },
+    { id: 'u4', name: 'Bikash Rai', code: 'SM-002', regionId: 'rg2', phone: '9852034567', active: true },
+    { id: 'u5', name: 'Anil Shrestha', code: 'SM-003', regionId: 'rg3', phone: '9817045678', active: true },
   ]
+}
+
+export function seedRegions() {
+  return [
+    { id: 'rg1', name: 'Jhapa West', towns: ['Damak', 'Urlabari', 'Itahari'], note: 'Damak base, highway towns west' },
+    { id: 'rg2', name: 'Jhapa East', towns: ['Birtamode', 'Kakarbhitta', 'Bhadrapur'], note: 'Birtamode branch area, border' },
+    { id: 'rg3', name: 'Ilam Hills', towns: ['Ilam', 'Gauradaha'], note: 'Hill route, fewer but larger shops' },
+  ]
+}
+
+export const EXPENSE_CATEGORIES = ['Rent', 'Electricity', 'Fuel', 'Vehicle repair', 'Internet & phone', 'Office supplies', 'Tea & refreshments', 'Insurance', 'Bank charges', 'Advertising', 'Travel', 'Other']
+
+// sample expenses, recurring expenses, purchase requests and a request for quotes
+export function seedPurchase(today) {
+  const d = n => addDays(today, n)
+  const expenses = [], recurring = []
+  let n = 1
+  const ex = (date, category, paidTo, amount, vat, mode, ref = '') => expenses.push({ id: 'ex' + n, no: 'EXP-' + String(n++).padStart(4, '0'), date, category, paidTo, amount, vat, mode, ref, note: '' })
+  ;[-60, -30, 0].forEach(o => { const first = d(o).slice(0, 8) + '01'; if (first <= today) ex(first, 'Rent', 'Godown owner, Damak', 85000, 0, 'Bank', 'Monthly rent') })
+  ;[-55, -25].forEach(o => ex(d(o), 'Electricity', 'NEA Damak', 6200 + o * -10, 0, 'Bank'))
+  for (let o = -56; o <= -1; o += 7) ex(d(o), 'Fuel', 'Sita Petrol Pump', 9500 + (o % 3) * 400, 0, 'Cash')
+  ex(d(-40), 'Vehicle repair', 'Jhapa Auto Works', 14800, 1924, 'Bank', 'Bolero clutch')
+  ex(d(-20), 'Internet & phone', 'WorldLink', 2500, 325, 'Bank')
+  ex(d(-12), 'Advertising', 'Kantipur FM Jhapa', 18000, 2340, 'Bank', 'Dashain offer ad')
+  ex(d(-3), 'Tea & refreshments', 'Local shop', 3200, 0, 'Cash')
+  recurring.push(
+    { id: 're1', name: 'Godown rent — Damak', category: 'Rent', paidTo: 'Godown owner, Damak', amount: 85000, vat: 0, mode: 'Bank', frequency: 'Monthly', next: (() => { const t = new Date(today + 'T00:00:00'); t.setMonth(t.getMonth() + 1, 1); return t.toISOString().slice(0, 10) })(), active: true },
+    { id: 're2', name: 'WorldLink internet', category: 'Internet & phone', paidTo: 'WorldLink', amount: 2500, vat: 325, mode: 'Bank', frequency: 'Monthly', next: d(-1), active: true },
+    { id: 're3', name: 'Bolero insurance', category: 'Insurance', paidTo: 'Shikhar Insurance', amount: 32000, vat: 0, mode: 'Bank', frequency: 'Yearly', next: d(40), active: true },
+  )
+  const purchaseRequests = [
+    { id: 'pr1', no: 'PRQ-0001', date: d(-2), by: 'Gita Bhandari (Store)', lines: [{ itemId: 'i7', qty: 60 }, { itemId: 'i25', qty: 20 }], needBy: d(30), note: 'Tie rods and 65Ah batteries nearly out; two garages asking', status: 'Pending' },
+    { id: 'pr2', no: 'PRQ-0002', date: d(-6), by: 'Suresh Karki (Supervisor)', lines: [{ itemId: 'i21', qty: 80 }, { itemId: 'i22', qty: 80 }], needBy: d(40), note: 'Pulsar/Apache electricals moving fast before festival season', status: 'Approved', decidedBy: 'Owner', decidedOn: d(-5), rfqId: 'rq1' },
+  ]
+  const rfqs = [
+    { id: 'rq1', no: 'RFQ-0001', date: d(-5), prId: 'pr2', lines: [{ itemId: 'i21', qty: 80 }, { itemId: 'i22', qty: 80 }], supplierIds: ['s9', 's2'], dueBy: d(2), status: 'Open', note: 'Price for 80 each, FOR Kakarbhitta',
+      quotes: { s9: { rates: { i21: 1310, i22: 745 }, leadDays: 21, note: 'Valid 30 days', receivedOn: d(-2) }, s2: { rates: { i21: 1365, i22: 720 }, leadDays: 14, note: 'Can ship in 2 weeks', receivedOn: d(-1) } } },
+  ]
+  return { expenses, recurring, purchaseRequests, rfqs }
 }
