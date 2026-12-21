@@ -310,3 +310,20 @@ td.diff, td.diff input { color: var(--alert); font-weight: 700 }
 .postrow { display: flex; gap: 12px; align-items: center; flex-wrap: wrap } .postrow > .field { flex: 1 1 320px; max-width: 460px } .postrow > p { flex: 1 1 320px; margin: 0 }
 .posted { font-size: 14px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
 .jvprev { margin: 12px 0 }
+
+.affects { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; font-size: 13px }
+.affects .lbl { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; color: var(--mute); margin-right: 4px }
+.aff { padding: 3px 9px; border-radius: 999px; background: var(--panel) } .aff b { font-weight: 600 }
+.aff.none { color: var(--mute) } .aff.up { background: #e7f6ee; color: #146c43 } .aff.down { background: #fdecec; color: #a4262c } .aff.acc { background: #eaf0fb; color: #1d3f8f }
+.gmap { width: 100%; aspect-ratio: 100 / 92; min-height: 320px; border-radius: 10px; overflow: hidden; background: var(--panel) }
+.maplink { font-size: 13px; font-weight: 600; white-space: nowrap } .maplink.sm { margin-right: 6px }
+.regionlist li { display: flex; align-items: center; gap: 8px } .regionlist li > button:first-child { flex: 1 }
+.regionroutes { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line) } .row.between { justify-content: space-between }
+.routelist { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 8px }
+.routelist button { width: 100%; text-align: left; display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card, transparent); color: inherit; cursor: pointer }
+.routelist button:hover { border-color: var(--accent, #1d3f8f) }
+.regionlist li > button.linkbtn { width: auto; flex: none; border: 0; padding: 6px; background: none; display: inline }
+.custhist { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 10px 0 }
+.custhist summary { cursor: pointer; font-weight: 600 } .hstats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0; font-size: 13px }
+.hcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px } .hlist { list-style: none; margin: 0; padding: 0; font-size: 13px; display: grid; gap: 4px }
+.hlist li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }

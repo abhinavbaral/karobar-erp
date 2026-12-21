@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '../store/store.jsx'
-import { customerBalance, supplierBalance, partnerMap, importJvPaid } from '../store/calc.js'
+import { customerBalance, supplierBalance, partnerMap, importJvPaid, visibleCustomers } from '../store/calc.js'
 import { rs, fmtDate, sum, todayISO } from '../lib/format.js'
 import { Tabs, Btn, Drawer, Field, Search, Empty } from '../components/ui.jsx'
 import { takeIntent } from '../lib/intent.js'
@@ -14,7 +14,8 @@ export default function Transactions() {
   const [tab, setTab] = useState(init === 'payment' && canPay ? 'PV' : 'RC'), [q, setQ] = useState('')
   const [rcpt, setRcpt] = useState(init === 'receipt'), [pay, setPay] = useState(init === 'payment' && canPay)
   const P = partnerMap(s), month = todayISO().slice(0, 7)
-  const money = kind => s.payments.filter(p => p.kind === kind && (kind === 'out' || user.role !== 'Salesman' || P[p.partnerId]?.salesmanId === user.id))
+  const seen = new Set(visibleCustomers(s, user).map(c => c.id))
+  const money = kind => s.payments.filter(p => p.kind === kind && (kind === 'out' || user.role !== 'Salesman' || seen.has(p.partnerId)))
   const list = money(tab === 'PV' ? 'out' : 'in').filter(p => !q || (p.no + ' ' + P[p.partnerId]?.name + ' ' + p.ref).toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no))
   const tiles = [['RC', 'Receipts this month', rs(sum(money('in').filter(p => p.date.startsWith(month)), p => p.amount))], ...(canPay ? [['PV', 'Payments this month', rs(sum(money('out').filter(p => p.date.startsWith(month)), p => p.amount))]] : [])]
   return <div className="page">
@@ -42,7 +43,7 @@ export default function Transactions() {
 export function Receipt({ onClose }) {
   const { state: s, user, actions } = useStore()
   const [p, setP] = useState({ kind: 'in', partnerId: '', amount: '', mode: 'Bank', ref: '' })
-  const customers = s.partners.filter(x => x.type === 'C' && (user.role !== 'Salesman' || x.salesmanId === user.id))
+  const customers = visibleCustomers(s, user)
   const bal = p.partnerId ? customerBalance(s, p.partnerId) : null
   return <Drawer title="Record receipt" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.receipt({ ...p, amount: +p.amount }) && onClose()}>Save receipt</Btn></>}>
     <Field label="From customer"><select value={p.partnerId} onChange={e => setP({ ...p, partnerId: e.target.value })}><option value="">Choose…</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>

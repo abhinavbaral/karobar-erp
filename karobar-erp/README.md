@@ -38,3 +38,7 @@ Real auth & row-level security, a backend (Express + Postgres/Supabase), BS date
 
 ## Hosting (Render)
 Push to GitHub, then in Render: New → Blueprint → pick the repo (uses `render.yaml`). It runs `npm run build` and serves the app with `npm start`.
+
+## Google Maps (Field sales)
+
+Set `VITE_GOOGLE_MAPS_KEY` (see `.env.example`) before `npm run build` to show Google Maps in Field sales. Use a browser key with the Maps JavaScript API enabled, restricted to your domain. Without a key the app shows its simple map; the "Open in Google Maps" links work either way.

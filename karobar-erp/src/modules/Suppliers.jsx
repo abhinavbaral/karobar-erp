@@ -19,7 +19,7 @@ export default function Suppliers() {
   if (edit) return <SupplierForm sup={edit.id ? edit : null} onDone={() => setEdit(null)} />
 
   return <div className="page">
-    <div className="ph"><div><h1>Suppliers</h1><p className="muted">The manufacturers and traders you buy from, what you owe each one and what's on order.</p></div>
+    <div className="ph"><div><h1>Suppliers</h1></div>
       {can && <Btn kind="primary" onClick={() => setEdit({})}>New supplier</Btn>}</div>
     <div className="stats">
       <Stat2 label="Suppliers" value={rows.length} />

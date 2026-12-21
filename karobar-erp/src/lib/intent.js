@@ -8,3 +8,8 @@ export const takeIntentPrefix = p => { if (typeof pending === 'string' && pendin
 let kept = null
 export const takeAndKeep = k => { if (pending === k) { pending = null; kept = k; return true } return false }
 export const takeKept = k => { if (kept === k) { kept = null; return true } return false }
+
+// customer to start a new sales order for (from "Take order" in My day)
+let orderFor = null
+export const setOrderFor = id => { orderFor = id }
+export const takeOrderFor = () => { const x = orderFor; orderFor = null; return x }

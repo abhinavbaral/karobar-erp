@@ -291,20 +291,6 @@ function makeActions(run, user) {
       if (r.id) Object.assign(s.regions.find(x => x.id === r.id), { ...r, name }); else s.regions.push({ ...r, name, id: 'rg' + Date.now() })
       return `Region "${name}" saved with ${r.towns.length} town${r.towns.length > 1 ? 's' : ''}`
     }),
-    // a journey plan is a salesman's week: which route on which day (stored on the routes themselves)
-    saveJourneyPlan: (salesmanId, days) => run('Journey plan saved', s => {
-      const name = s.salesmen.find(m => m.id === salesmanId)?.name
-      if (!name) throw new Error('Choose a salesman')
-      s.routes.forEach(r => { if (r.salesmanId === salesmanId) r.days = [] })
-      Object.entries(days).forEach(([day, routeId]) => {
-        if (!routeId) return
-        const r = s.routes.find(x => x.id === routeId)
-        if (r.salesmanId && r.salesmanId !== salesmanId && r.days.length) throw new Error(`Route "${r.name}" already belongs to ${s.salesmen.find(m => m.id === r.salesmanId)?.name}`)
-        r.salesmanId = salesmanId; r.days = [...new Set([...r.days, day])]
-      })
-      const n = Object.values(days).filter(Boolean).length
-      return `Journey plan for ${name}: ${n} day${n === 1 ? '' : 's'} a week`
-    }),
     // ---- bank accounts and journal vouchers
     saveBankAccount: (b) => run('Bank account saved', s => {
       const name = (b.name || '').trim()

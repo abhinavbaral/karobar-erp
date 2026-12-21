@@ -1,10 +1,11 @@
 // Sales → Customers: balances, aging and the customer form (same layout as Purchase → Suppliers)
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-import { aging, customerBalance, docTotals, salesmen, userName } from '../store/calc.js'
+import { aging, customerBalance, docTotals, salesmen, userName, visibleCustomers } from '../store/calc.js'
 import { rs, short, fmtDate, sum } from '../lib/format.js'
 import { Btn, Drawer, Search, Stat, Badge, Bars, Empty, Tabs } from '../components/ui.jsx'
 import { takeKept } from '../lib/intent.js'
+import { parseLatLng, gmapsPlace, latLngOf } from '../lib/geo.js'
 
 // area = the sales region whose towns include the customer's town
 export const areaOf = (s, p) => (s.regions || []).find(r => r.towns.includes(p.town))
@@ -19,7 +20,7 @@ export default function Customers() {
   const [edit, setEdit] = useState(() => takeKept('new-customer') ? {} : null)
   const [q, setQ] = useState(''), [open, setOpen] = useState(null), [sort, setSort] = useState('overdue'), [area, setArea] = useState('')
   const can = CAN_EDIT.includes(user.role)
-  const rows = useMemo(() => s.partners.filter(p => p.type === 'C' && (user.role !== 'Salesman' || p.salesmanId === user.id))
+  const rows = useMemo(() => visibleCustomers(s, user)
     .filter(p => !q || (p.name + ' ' + (p.company || '') + ' ' + p.town).toLowerCase().includes(q.toLowerCase()))
     .filter(p => !area || (area === 'none' ? !areaOf(s, p) : areaOf(s, p)?.id === area))
     .map(p => ({ p, area: areaOf(s, p), bal: customerBalance(s, p.id), ag: aging(s, p.id) }))
@@ -28,7 +29,7 @@ export default function Customers() {
   if (edit) return <CustomerForm cust={edit.id ? edit : null} onDone={() => setEdit(null)} />
 
   return <div className="page">
-    <div className="ph"><div><h1>Customers</h1><p className="muted">The garages and shops you sell to — credit limits, what each one owes you and how old it is.</p></div>
+    <div className="ph"><div><h1>Customers</h1></div>
       {can && <Btn kind="primary" onClick={() => setEdit({})}>New customer</Btn>}</div>
     <div className="stats">
       <Stat label="Customers" value={rows.length} />
@@ -40,7 +41,6 @@ export default function Customers() {
       <select value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort"><option value="overdue">Most overdue first</option><option value="balance">Highest balance</option><option value="name">Name</option></select>
       <select value={area} onChange={e => setArea(e.target.value)} aria-label="Area"><option value="">All areas</option>{(s.regions || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}<option value="none">No area</option></select>
     </div>
-    <p className="muted small">Dues columns split each customer's unpaid bills by age — days since the invoice date. 0–30 is recent; 61–90 and 90+ (red) are old money to chase. Credit limit is the most a customer may owe before new orders need owner approval; Outstanding is what they owe you now.</p>
     <div className="scroll"><table className="tbl stack">
       <thead><tr><th>Customer</th><th>Area</th><th>Salesman</th><th className="r">Credit limit</th><th className="r">Outstanding</th><th>Limit used</th>{B.map(k => <th key={k} className="r">{BL[k]}</th>)}</tr></thead>
       <tbody>{rows.map(({ p, area: ar, bal, ag }) => <tr key={p.id} className="click" onClick={() => setOpen(p.id)}>
@@ -68,7 +68,7 @@ function Statement({ id, onClose, onEdit }) {
   const orders = s.docs.filter(d => d.kind === 'SO' && d.partnerId === id && d.status !== 'Invoiced' && d.status !== 'Rejected')
   const phone = p.mobile || p.workPhone || p.billing?.phone || p.phone
   return <Drawer wide title={p.name} sub={[p.town, areaOf(s, p)?.name, p.pan && 'PAN ' + p.pan, phone, (p.terms || 45) + '-day credit'].filter(Boolean).join(' · ')} onClose={onClose}>
-    {onEdit && <p><Btn onClick={() => onEdit(p)}>Edit customer</Btn></p>}
+    <p className="row">{onEdit && <Btn onClick={() => onEdit(p)}>Edit customer</Btn>}<a className="maplink" href={gmapsPlace(latLngOf(s, p), p.name + ' ' + p.town)} target="_blank" rel="noreferrer">Open in Google Maps ↗</a></p>
     <div className="stats"><Stat label="Outstanding" value={rs(run)} /><Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'Not set'} /><Stat label="Over 60 days" value={rs(ag['61-90'] + ag['90+'])} tone={ag['61-90'] + ag['90+'] ? 'down' : ''} /></div>
     <Bars rows={B.map(k => ({ label: BL[k], value: ag[k] }))} fmt={rs} accent />
     {orders.length > 0 && <p>Open orders: {orders.map(o => <span key={o.id}> <b>{o.no}</b> <Badge>{o.status}</Badge></span>)}</p>}
@@ -94,7 +94,7 @@ function CustomerForm({ cust, onDone }) {
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
   const setAddr = (which, k, v) => setF(x => ({ ...x, [which]: { ...x[which], [k]: v } }))
   const names = [...new Set([f.company, [f.salutation, f.first, f.last].filter(Boolean).join(' '), [f.first, f.last].filter(Boolean).join(' ')].filter(x => x && x.trim()))]
-  const save = e => { e.preventDefault(); if (actions.saveCustomer({ ...f, opening: +f.opening || 0, creditLimit: +f.creditLimit || 0, terms: +f.terms || 0 })) onDone() }
+  const save = e => { e.preventDefault(); const { pin, ...rest } = f; if (actions.saveCustomer({ ...rest, opening: +f.opening || 0, creditLimit: +f.creditLimit || 0, terms: +f.terms || 0 })) onDone() }
   const addr = (which, title, extra) => <div className="addr"><h3>{title}{extra}</h3>
     {[['attention', 'Attention'], ['country', 'Country / region']].map(([k, l]) => <Row key={k} label={l}><input value={f[which][k]} onChange={e => setAddr(which, k, e.target.value)} aria-label={title + ' ' + l} /></Row>)}
     <Row label="Address"><textarea rows="2" placeholder="Street 1" value={f[which].street1} onChange={e => setAddr(which, 'street1', e.target.value)} aria-label={title + ' street 1'} /><textarea rows="2" placeholder="Street 2" value={f[which].street2} onChange={e => setAddr(which, 'street2', e.target.value)} aria-label={title + ' street 2'} /></Row>
@@ -125,6 +125,10 @@ function CustomerForm({ cust, onDone }) {
       <Row label="Credit days"><input type="number" min="0" value={f.terms} onChange={e => set('terms', e.target.value)} aria-label="Credit days" /></Row>
       <Row label="Opening balance"><div className="prefix"><span>NPR</span><input type="number" min="0" value={f.opening} onChange={e => set('opening', e.target.value)} aria-label="Opening balance" placeholder="What they already owe you" /></div></Row>
       {cust && <Row label="Status"><label className="tog"><input type="checkbox" checked={f.active !== false} onChange={e => set('active', e.target.checked)} />Active customer</label></Row>}
+    </section>}
+    {tab === 'address' && <section className="fblock">
+      <Row label="Shop location"><input value={f.pin ?? (f.lat != null && f.lat !== '' ? f.lat + ', ' + f.lng : '')} onChange={e => { const v = e.target.value, ll = parseLatLng(v); setF(x => ({ ...x, pin: v, lat: ll ? ll[0] : '', lng: ll ? ll[1] : '' })) }} placeholder="Paste a Google Maps link or 26.6587, 87.7032" aria-label="Shop location" />
+        <small className="muted">{f.lat !== '' && f.lat != null ? <>Pinned at {(+f.lat).toFixed(5)}, {(+f.lng).toFixed(5)} · <a href={gmapsPlace([+f.lat, +f.lng])} target="_blank" rel="noreferrer">check in Google Maps ↗</a></> : f.pin ? 'No coordinates found — in Google Maps, long-press the shop and copy the numbers' : 'Optional. Without it the shop shows near the town centre.'}</small></Row>
     </section>}
     {tab === 'address' && <div className="addrs">
       {addr('billing', 'Billing address')}

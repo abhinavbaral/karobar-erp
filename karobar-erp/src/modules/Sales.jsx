@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName } from '../store/calc.js'
+import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging } from '../store/calc.js'
 import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '../lib/format.js'
-import { Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
+import { Affects, Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
-import { takeIntent, peekIntent, takeAndKeep } from '../lib/intent.js'
+import { takeIntent, peekIntent, takeAndKeep, takeOrderFor } from '../lib/intent.js'
 import Customers from './Customers.jsx'
 
 const ACT = { 'Pending Supervisor': ['Supervisor', 'Approve'], 'Pending Owner': ['Owner', 'Approve as owner'], 'To Pick': ['Store', 'Pack & make challan'], 'To Bill': ['Billing', 'Raise invoice'] }
@@ -20,6 +20,59 @@ const HEAD = {
   INV: ['Sales Invoices', 'Invoices raised from challans, plus direct counter sales.'],
   SR: ['Sales Returns', 'Goods coming back against an invoice. Each return is a credit note on the customer.'],
 }
+// what each sales document does to stock, the customer and the books
+function salesAffects(s, d, t, base) {
+  const pcs = sum(d.lines, l => l.qty), none = ['Accounts', 'no entry']
+  if (d.kind === 'QT') return [['Stock', 'no change'], ['Customer', 'no change'], none]
+  if (d.kind === 'SO') return [['Stock', 'no change — checked only'], ['Customer', 'no change'], none]
+  if (d.kind === 'DC') return [['Stock', `−${pcs} pcs out of ${d.godown}`, 'down'], ['Customer', d.status === 'Invoiced' ? 'billed on the invoice' : 'no change until invoiced'], none]
+  if (d.kind === 'INV') return [
+    ['Stock', base?.kind === 'DC' ? `already out on ${base.no}` : `−${pcs} pcs out of ${d.godown}`, base?.kind === 'DC' ? 'none' : 'down'],
+    ['Customer', `+${rs(t.total)} owed`, 'up'],
+    ['Accounts', `Sundry Debtors Dr ${rs(t.total)} · Sales Cr ${rs(t.sub)} · VAT payable Cr ${rs(t.tax)} · COGS / Inventory`, 'acc']]
+  if (d.kind === 'SR') {
+    const back = sum(d.lines.filter(l => l.restock), l => l.qty)
+    return [['Stock', back ? `+${back} pcs back into ${d.godown}` : 'no change — written off', back ? 'up' : 'none'], ['Customer', `−${rs(t.total)} credit`, 'down'], ['Accounts', `Sales Returns Dr · VAT payable Dr · Sundry Debtors Cr ${rs(t.total)}`, 'acc']]
+  }
+  return []
+}
+
+// pick a customer on a new document: also set salesman and the nearer godown
+function withCustomer(s, d, pid) {
+  const c = pid && s.partners.find(p => p.id === pid)
+  if (!c) return { ...d, partnerId: pid || '' }
+  return { ...d, partnerId: pid, salesmanId: d.salesmanId || c.salesmanId, godown: ['Birtamode', 'Kakarbhitta', 'Bhadrapur'].includes(c.town) ? 'BTM' : 'DMK' }
+}
+
+// what the customer has bought, owes and paid — shown while taking an order
+function CustomerHistory({ cust }) {
+  const { state: s } = useStore()
+  const v = s.company.vat, I = itemMap(s)
+  const docs = s.docs.filter(d => d.partnerId === cust.id && d.opening == null && ['SO', 'INV', 'SR'].includes(d.kind)).sort((a, b) => b.date.localeCompare(a.date))
+  const ag = aging(s, cust.id), old = ag['61-90'] + ag['90+']
+  const lastPay = s.payments.filter(p => p.kind === 'in' && p.partnerId === cust.id).sort((a, b) => b.date.localeCompare(a.date))[0]
+  const lastVisit = s.visits.filter(x => x.partnerId === cust.id && x.out).sort((a, b) => (b.date + b.in).localeCompare(a.date + a.in))[0]
+  const bought = []; docs.filter(d => d.kind === 'INV').forEach(d => d.lines.forEach(l => { if (!bought.some(b => b.itemId === l.itemId)) bought.push({ ...l, date: d.date }) }))
+  const inv90 = sum(docs.filter(d => d.kind === 'INV' && daysBetween(d.date, todayISO()) <= 90), d => docTotals(d, v).total)
+  return <details className="custhist" open>
+    <summary>History · {cust.name}</summary>
+    <div className="hstats">
+      <span>Bought (90 days) <b>{rs(inv90)}</b></span>
+      <span>Over 60 days due <b className={old ? 'red' : ''}>{rs(old)}</b></span>
+      <span>Last payment <b>{lastPay ? rs(lastPay.amount) + ' · ' + fmtDate(lastPay.date) : 'none'}</b></span>
+      <span>Last visit <b>{lastVisit ? fmtDate(lastVisit.date) + ' · ' + lastVisit.outcome : 'none'}</b></span>
+    </div>
+    <div className="hcols">
+      <div><p className="lab">Recent documents</p>
+        <ul className="hlist">{docs.slice(0, 6).map(d => <li key={d.id}><b>{d.no}</b> <span className="muted">{fmtDate(d.date)}</span> <span>{rs(docTotals(d, v).total)}</span> <Badge tone={d.kind === 'SR' ? 'warn' : d.status === 'Rejected' ? 'alert' : 'mute'}>{d.kind === 'INV' ? 'Invoice' : d.kind === 'SR' ? 'Return' : d.status}</Badge></li>)}
+          {!docs.length && <li className="muted">No orders or invoices yet.</li>}</ul></div>
+      <div><p className="lab">Last bought</p>
+        <ul className="hlist">{bought.slice(0, 6).map(b => <li key={b.itemId}><b>{I[b.itemId]?.code}</b> <span>{b.qty} × {rs(b.price)}{b.disc ? ' −' + b.disc + '%' : ''}</span> <span className="muted">{fmtDate(b.date)}</span></li>)}
+          {!bought.length && <li className="muted">Nothing invoiced yet.</li>}</ul></div>
+    </div>
+  </details>
+}
+
 const canInvoice = r => ['Owner', 'Billing'].includes(r)
 
 // Sales module shell — same layout as Purchase: Customers · Quotes · Sales Orders · Challans · Invoices · Returns
@@ -55,7 +108,7 @@ function SalesDocs({ tab, setTab }) {
   const blank = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: 'DMK', lines: [], note: '', ...(kind === 'QT' ? { validTill: addDays(todayISO(), 15) } : {}) })
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState({ 'pending-owner': 'Pending Owner', 'to-bill': 'To Bill', 'to-pick': 'To Pick' }[init] || def)
-  const [edit, setEdit] = useState(() => init === 'new-so' ? blank('SO') : init === 'new-qt' ? blank('QT') : init === 'new-inv' && canInvoice(user.role) ? blank('INV') : null)
+  const [edit, setEdit] = useState(() => init === 'new-so' ? withCustomer(s, blank('SO'), takeOrderFor()) : init === 'new-qt' ? blank('QT') : init === 'new-inv' && canInvoice(user.role) ? blank('INV') : null)
   const [view, setView] = useState(null), [ret, setRet] = useState(init === 'new-sr' ? {} : null)
   const P = partnerMap(s), v = s.company.vat, month = todayISO().slice(0, 7), today = todayISO()
   const mine = d => user.role !== 'Salesman' || d.salesmanId === user.id
@@ -79,7 +132,7 @@ function SalesDocs({ tab, setTab }) {
 
   return <div className="page">
     <div className="ph">
-      <div><h1>{HEAD[tab][0]}</h1><p className="muted">{HEAD[tab][1]}</p></div>
+      <div><h1>{HEAD[tab][0]}</h1></div>
       <div className="row">
         {tab === 'QT' && canCreate && <Btn kind="primary" onClick={() => setEdit(blank('QT'))}>New quotation</Btn>}
         {tab === 'SO' && canCreate && <Btn kind="primary" onClick={() => setEdit(blank('SO'))}>New sales order</Btn>}
@@ -118,7 +171,7 @@ function DocEditor({ doc: init, onClose }) {
   const { state: s, user, actions } = useStore()
   const [doc, setDoc] = useState(structuredClone(init)), [q, setQ] = useState('')
   const I = itemMap(s), v = s.company.vat
-  const customers = s.partners.filter(p => p.type === 'C' && (user.role !== 'Salesman' || p.salesmanId === user.id))
+  const customers = visibleCustomers(s, user)
   const cust = s.partners.find(p => p.id === doc.partnerId)
   const bal = cust ? customerBalance(s, cust.id) : 0
   const t = docTotals(doc, v), warn = doc.partnerId && doc.lines.length ? needsOwner(s, doc) : []
@@ -132,7 +185,7 @@ function DocEditor({ doc: init, onClose }) {
     foot={<><span className="tot">Total incl. VAT <b>{rs2(t.total)}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.saveDoc(doc) && onClose()}>{verb}</Btn></>}>
     <div className="form2">
       <Field label="Customer">
-        <select value={doc.partnerId} onChange={e => { const c = s.partners.find(p => p.id === e.target.value); set({ partnerId: e.target.value, salesmanId: doc.salesmanId || c?.salesmanId, godown: ['Birtamode', 'Kakarbhitta', 'Bhadrapur'].includes(c?.town) ? 'BTM' : 'DMK' }) }}>
+        <select value={doc.partnerId} onChange={e => setDoc(d => withCustomer(s, d, e.target.value))}>
           <option value="">Choose…</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name} — {c.town}</option>)}
         </select>
       </Field>
@@ -146,6 +199,7 @@ function DocEditor({ doc: init, onClose }) {
       <span className="meter"><i style={{ width: Math.min(100, (bal + t.total) / cust.creditLimit * 100) + '%' }} className={bal + t.total > cust.creditLimit ? 'over' : ''} /></span>
     </div>}
 
+    {cust && <CustomerHistory cust={cust} />}
     <div className="picker">
       <Search value={q} onChange={setQ} placeholder="Add part: type part no., name, brand or vehicle (e.g. Bolero, Gabriel)" />
       {found.length > 0 && <ul className="hits inline">{found.map(i => <li key={i.id}><button onClick={() => add(i)}><b>{i.code}</b> {i.name} <small className="muted">{i.brand} · {i.fits} · {i.stock[doc.godown] || 0} in {doc.godown} · {rs(i.price)}</small></button></li>)}</ul>}
@@ -196,6 +250,7 @@ function DocView({ id, onClose, onEdit, onReturn }) {
       {d.kind === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" onClick={() => actions.invoiceChallan(d.id)}>Raise invoice</Btn>}
       {d.kind === 'INV' && ['Owner', 'Billing', 'Store'].includes(user.role) && returned < sum(d.lines, l => l.qty) && <Btn onClick={() => onReturn(d.id)}>Sales return…</Btn>}
     </>}>
+    <Affects rows={salesAffects(s, d, t, base)} />
     {d.kind === 'SO' && d.status !== 'Rejected' && <Steps steps={flow} current={d.status} />}
     {d.note && <div className={d.status === 'Pending Owner' || d.status === 'Rejected' ? 'warn' : 'info'}>{d.kind === 'SR' ? 'Reason: ' : ''}{d.note}</div>}
     {d.kind === 'QT' && <p className="muted small">Valid till {fmtDate(d.validTill)}{d.validTill && d.status === 'Open' ? (d.validTill < todayISO() ? ' — expired' : ` — ${daysBetween(todayISO(), d.validTill)} days left`) : ''}</p>}
@@ -214,7 +269,6 @@ function DocView({ id, onClose, onEdit, onReturn }) {
       {showPrices ? <tfoot><tr><td colSpan="4" className="r">Taxable</td><td className="r">{rs2(t.sub)}</td></tr><tr><td colSpan="4" className="r">VAT 13%</td><td className="r">{rs2(t.tax)}</td></tr><tr className="big"><td colSpan="4" className="r">Total</td><td className="r">{rs2(t.total)}</td></tr></tfoot>
         : <tfoot><tr className="big"><td>Total pieces</td><td className="r">{sum(d.lines, l => l.qty)}</td></tr></tfoot>}
     </table></div>
-    {d.kind === 'DC' && <p className="muted small">Goods sent on challan — {d.status === 'Invoiced' ? 'invoiced.' : 'tax invoice still to be raised.'}</p>}
     {returned > 0 && <p className="muted small">{returned} piece{returned > 1 ? 's' : ''} returned on credit notes.</p>}
 
     {(base || children.length > 0) && <p className="muted small">Linked: {base && <>from <b>{base.no}</b> </>}{children.map(x => <b key={x.id}> → {x.no}</b>)}</p>}

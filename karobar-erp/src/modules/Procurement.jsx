@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { itemMap, partnerMap, totalStock } from '../store/calc.js'
 import { rs, inr, fmtDate, todayISO, addDays, sum, daysBetween } from '../lib/format.js'
-import { Btn, Badge, Drawer, Field, Search, Empty, Tabs, Stat } from '../components/ui.jsx'
+import { Affects, Btn, Badge, Drawer, Field, Search, Empty, Tabs, Stat } from '../components/ui.jsx'
 import { takeKept } from '../lib/intent.js'
 
 const TONE = { Pending: 'warn', Approved: 'info', Rejected: 'mute', Ordered: 'ok', Open: 'info', Awarded: 'ok' }
@@ -35,7 +35,7 @@ export function PurchaseRequests() {
   const list = (s.purchaseRequests || []).filter(r => tab === 'all' || (tab === 'open' ? ['Pending', 'Approved'].includes(r.status) : ['Ordered', 'Rejected'].includes(r.status)))
   const I = itemMap(s), pending = (s.purchaseRequests || []).filter(r => r.status === 'Pending')
   return <div className="page">
-    <div className="ph"><div><h1>Purchase requests</h1><p className="muted">Store or sales staff ask for stock; the owner approves; then it goes out for quotes or straight to a purchase order.</p></div>
+    <div className="ph"><div><h1>Purchase requests</h1></div>
       <Btn kind="primary" onClick={() => setEdit({ lines: [], needBy: addDays(todayISO(), 30), note: '' })}>New purchase request</Btn></div>
     {user.role === 'Owner' && pending.length > 0 && <p className="info">{pending.length} request{pending.length > 1 ? 's' : ''} waiting for your approval.</p>}
     <Tabs value={tab} onChange={setTab} tabs={[['open', 'Open', list.length && tab === 'open' ? list.length : undefined], ['closed', 'Done'], ['all', 'All']]} />
@@ -73,6 +73,7 @@ function PRView({ id, onClose }) {
       {pr.status === 'Pending' && user.role !== 'Owner' && <span className="muted">Waiting for the owner to approve.</span>}
     </>}>
     <Badge tone={TONE[pr.status]}>{pr.status}</Badge>
+    <Affects rows={[['Stock', 'no change'], ['Supplier', 'no change'], ['Accounts', 'no entry']]} />
     {pr.note && <p className="info">{pr.note}</p>}
     <div className="scroll"><table className="tbl"><thead><tr><th>Part</th><th className="r">Qty</th><th className="r">In stock</th><th className="r">Last ₹ rate</th></tr></thead>
       <tbody>{pr.lines.map(l => <tr key={l.itemId}><td><b>{I[l.itemId]?.code}</b> {I[l.itemId]?.name}</td><td className="r">{l.qty}</td><td className="r">{totalStock(I[l.itemId])}</td><td className="r">{inr(I[l.itemId]?.inr)}</td></tr>)}</tbody></table></div>
@@ -96,7 +97,7 @@ export function Rfqs() {
   const P = partnerMap(s), I = itemMap(s), all = s.rfqs || []
   const list = all.filter(r => tab === 'all' || (tab === 'open' ? r.status === 'Open' : r.status !== 'Open'))
   return <div className="page">
-    <div className="ph"><div><h1>Requests for quotes</h1><p className="muted">Ask several suppliers for the same parts, enter what each quotes, compare side by side and award the best — that becomes a purchase order.</p></div>
+    <div className="ph"><div><h1>Requests for quotes</h1></div>
       {['Owner', 'Accountant'].includes(user.role) && <Btn kind="primary" onClick={() => setEdit({ lines: [], supplierIds: [], dueBy: addDays(todayISO(), 5), note: '' })}>New request for quotes</Btn>}</div>
     <div className="stats"><Stat label="Open" value={all.filter(r => r.status === 'Open').length} /><Stat label="Quotes received" value={sum(all.filter(r => r.status === 'Open'), r => Object.keys(r.quotes).length) + ' of ' + sum(all.filter(r => r.status === 'Open'), r => r.supplierIds.length)} /><Stat label="Awarded" value={all.filter(r => r.status === 'Awarded').length} /></div>
     <Tabs value={tab} onChange={setTab} tabs={[['open', 'Open'], ['done', 'Awarded'], ['all', 'All']]} />
@@ -132,6 +133,7 @@ function RfqView({ id, onClose }) {
   const low = itemId => Math.min(...quoted.map(x => +r.quotes[x].rates[itemId] || Infinity))
   return <Drawer wide title={r.no} sub={`Sent ${fmtDate(r.date)} · quotes due ${fmtDate(r.dueBy)}${r.note ? ' · ' + r.note : ''}`} onClose={onClose}>
     <Badge tone={TONE[r.status]}>{r.status}</Badge>
+    <Affects rows={[['Stock', 'no change'], ['Supplier', 'no change'], ['Accounts', 'no entry']]} />
     <h4>Quote comparison (₹ per piece)</h4>
     <div className="scroll"><table className="tbl cmp">
       <thead><tr><th>Part</th><th className="r">Qty</th>{r.supplierIds.map(x => <th key={x} className="r">{P[x]?.name}{x === best && quoted.length > 1 ? ' ★' : ''}</th>)}</tr></thead>
@@ -144,7 +146,7 @@ function RfqView({ id, onClose }) {
         {can && <tr><td /><td />{r.supplierIds.map(x => <td key={x} className="r"><div className="stackbtn"><Btn className="sm" onClick={() => setEntry(x)}>{r.quotes[x] ? 'Edit quote' : 'Enter quote'}</Btn>{r.quotes[x] && <Btn className="sm" kind={x === best ? 'primary' : undefined} onClick={() => actions.awardRfq(id, x) && onClose()}>Award</Btn>}</div></td>)}</tr>}
       </tfoot>
     </table></div>
-    {best && quoted.length > 1 && r.status === 'Open' && <p className="muted small">★ {P[best]?.name} is cheapest overall. Green cells are the lowest rate per part — the cheapest supplier isn't always the fastest, so check lead times.</p>}
+    {best && quoted.length > 1 && r.status === 'Open' && <p className="muted small">★ {P[best]?.name} is cheapest overall.</p>}
     {r.status === 'Awarded' && <p className="info">Awarded to <b>{P[r.awardedTo]?.name}</b> — draft purchase order <b>{r.poNo}</b> in Purchase Orders.</p>}
     {entry && <QuoteEntry rfq={r} supplierId={entry} onClose={() => setEntry(null)} />}
   </Drawer>

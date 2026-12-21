@@ -93,3 +93,7 @@ export function Steps({ steps, current, compact }) {
   return <ol className={`steps ${compact ? 'compact' : ''}`}>{steps.map((s, i) =>
     <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''}><span>{s}</span></li>)}</ol>
 }
+
+// "Affects" strip: what a document does (or doesn't do) to stock, the party and the books
+export const Affects = ({ rows }) => <div className="affects" aria-label="Affects"><span className="lbl">Affects</span>
+  {rows.map(([what, effect, tone]) => <span key={what} className={'aff ' + (tone || 'none')}><b>{what}</b> {effect}</span>)}</div>

@@ -59,6 +59,11 @@ export default function Dashboard({ go }) {
 
       <div className="grid g-main">
         <Attention go={go} />
+        <ForexCard />
+      </div>
+
+      <div className="grid g-main">
+        <RecentActivity go={go} />
         <QuickLinks go={go} />
       </div>
 
@@ -103,10 +108,6 @@ export default function Dashboard({ go }) {
         </Card>
       </div>
 
-      <div className="grid g-main">
-        <RecentActivity go={go} />
-        <ForexCard />
-      </div>
     </div>
   )
 }

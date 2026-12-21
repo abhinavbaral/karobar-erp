@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
+import { bankLedger } from '../store/calc.js'
 import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '../store/store.jsx'
 import { rs, short, sum, fmtDate, todayISO, daysBetween } from '../lib/format.js'
-import { Btn, Badge, Drawer, Field, Search, Empty, Stat, Bars, Card } from '../components/ui.jsx'
+import { Affects, Btn, Badge, Drawer, Field, Search, Empty, Stat, Bars, Card } from '../components/ui.jsx'
 import { EXPENSE_CATEGORIES } from '../store/seed.js'
 import { takeKept } from '../lib/intent.js'
 
@@ -20,7 +21,7 @@ export function Expenses() {
   const due = (s.recurring || []).filter(r => r.active && r.next <= todayISO())
 
   return <div className="page">
-    <div className="ph"><div><h1>Expenses</h1><p className="muted">Rent, fuel, electricity and other running costs. Import clearing costs go on each purchase order's landing cost sheet instead.</p></div>
+    <div className="ph"><div><h1>Expenses</h1></div>
       {canEdit(user.role) && <Btn kind="primary" onClick={() => setEdit({})}>Record expense</Btn>}</div>
     {due.length > 0 && <p className="warn">{due.length} recurring expense{due.length > 1 ? 's are' : ' is'} due: {due.map(r => r.name).join(', ')}. {canEdit(user.role) && <button className="linkbtn" onClick={() => actions.runRecurring()}>Create them now</button>}</p>}
     <div className="grid g-main">
@@ -53,6 +54,7 @@ function ExpenseForm({ exp, onClose }) {
   const payees = [...new Set((s.expenses || []).map(x => x.paidTo).filter(Boolean))]
   return <Drawer title={exp ? 'Edit ' + exp.no : 'Record expense'} onClose={onClose}
     foot={<>{exp && <Btn kind="danger" onClick={() => actions.deleteExpense(exp.id) && onClose()}>Delete</Btn>}<span className="tot">Total <b>{rs((+e.amount || 0) + (vatOn ? +e.vat || 0 : 0))}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.saveExpense({ ...e, vat: vatOn ? e.vat : 0 }) && onClose()}>Save</Btn></>}>
+    <Affects rows={[['Stock', 'no change'], [e.mode === 'Cash' ? 'Cash in Hand' : bankLedger(s, e.bankId).replace('Bank — ', ''), (+e.amount || 0) ? `−${rs((+e.amount || 0) + (vatOn ? +e.vat || 0 : 0))}` : 'goes down', 'down'], ['Accounts', `Expense — ${e.category} Dr${vatOn ? ' · Input VAT Dr' : ''} · ${e.mode === 'Cash' ? 'Cash' : 'Bank'} Cr`, 'acc']]} />
     <div className="form2">
       <Field label="Date"><input type="date" value={e.date} onChange={x => set('date', x.target.value)} /></Field>
       <Field label="Category"><select value={e.category} onChange={x => set('category', x.target.value)}>{EXPENSE_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></Field>
@@ -76,7 +78,7 @@ export function Recurring() {
   const monthly = sum(list.filter(r => r.active), r => (r.amount + (r.vat || 0)) * ({ Weekly: 52 / 12, Monthly: 1, Quarterly: 1 / 3, Yearly: 1 / 12 }[r.frequency] || 1))
   const due = list.filter(r => r.active && r.next <= today)
   return <div className="page">
-    <div className="ph"><div><h1>Recurring expenses</h1><p className="muted">Costs that come back on a schedule. When one falls due, create it with one click — nothing is posted on its own.</p></div>
+    <div className="ph"><div><h1>Recurring expenses</h1></div>
       <div className="row">{canEdit(user.role) && due.length > 0 && <Btn kind="primary" onClick={() => actions.runRecurring()}>Create {due.length} due expense{due.length > 1 ? 's' : ''}</Btn>}
         {canEdit(user.role) && <Btn kind={due.length ? undefined : 'primary'} onClick={() => setEdit({})}>New recurring expense</Btn>}</div></div>
     <div className="stats"><Stat label="Active schedules" value={list.filter(r => r.active).length} /><Stat label="About a month" value={short(monthly)} sub="all schedules, averaged" /><Stat label="Due now" value={due.length} tone={due.length ? 'down' : ''} /></div>

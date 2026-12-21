@@ -240,3 +240,7 @@ export const salesmen = (s, activeOnly) => (s.salesmen || []).filter(m => !activ
 export const userName = (s, id) => users(s).find(u => u.id === id)?.name
 const SM_COLORS = ['#C41C24', '#1f6feb', '#d97706', '#14946a', '#7a4bd1', '#d4477a', '#0891b2', '#65a30d']
 export const smColor = (s, id) => SM_COLORS[Math.max(0, (s.salesmen || []).findIndex(m => m.id === id)) % SM_COLORS.length]
+
+// a salesman's customers are the shops on his routes; everyone else sees all customers
+export const routeCustomerIds = (s, uid) => new Set((s.routes || []).filter(r => r.salesmanId === uid).flatMap(r => r.stops))
+export const visibleCustomers = (s, user) => { const mine = user.role === 'Salesman' && routeCustomerIds(s, user.id); return s.partners.filter(p => p.type === 'C' && (!mine || mine.has(p.id))) }
