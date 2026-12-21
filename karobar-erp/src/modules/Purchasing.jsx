@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '../lib/format.js'
-import { Affects, Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
 import BankSelect from '../components/BankSelect.jsx'
 import { takeKept } from '../lib/intent.js'
@@ -135,42 +135,12 @@ function LinesEditor({ imp, lines, onChange, editable, compare, rate }) {
   </>
 }
 
-// what each step does to stock, the supplier and the books
-function PoAffects({ imp, k }) {
-  const { state: s } = useStore()
-  const L = landed(s, imp), none = ['Accounts', 'no entry'], noStock = ['Stock', 'no change'], noSup = ['Supplier', 'no change']
-  const jv = kind => imp.lc.posts?.[kind] && (s.journals || []).find(j => j.no === imp.lc.posts[kind])
-  const posted = kinds => kinds.map(jv).filter(Boolean)
-  const accs = js => js.length ? ['Accounts', js.map(j => j.no).join(', '), 'acc'] : none
-  const rows = {
-    0: [noStock, noSup, none],
-    1: [noStock, noSup, none],
-    2: [noStock, noSup, accs(posted(['margin', 'commission']))],
-    3: [noStock, noSup, none],
-    4: [noStock, noSup, ['Accounts', imp.costLocked ? 'costs go in with the purchase entry' : 'no entry']],
-    5: imp.stage === 'Received'
-      ? [['Stock', `+${sum(imp.lines, l => l.received ?? l.qty)} pcs into ${imp.godown}`, 'up'], ['Supplier', `+${rs(L.goods)} owed`, 'up'], ['Accounts', 'Inventory Dr · Sundry Creditors Cr · Clearing & Duty Payable Cr · Input VAT Dr', 'acc']]
-      : [['Stock', 'goes up when posted'], ['Supplier', 'billed when posted'], ['Accounts', 'posts with the entry']],
-    6: imp.lc.mode === 'TT' ? [noStock, noSup, none] : (() => {
-      const toSup = sum(posted(['loan', 'release']), j => sum(j.lines.filter(l => l[0] === 'Sundry Creditors (Import)'), l => l[1]))
-      return [noStock, toSup ? ['Supplier', `−${rs(toSup)} paid via bank`, 'down'] : noSup, accs(posted(['loan', 'repay', 'release']))]
-    })(),
-    7: (() => {
-      const real = imp.returns.flatMap(r => r.lines).filter(l => l.reason !== 'Short received'), val = sum(imp.returns, r => returnValue(s, imp, r))
-      return imp.returns.length ? [['Stock', real.length ? `−${sum(real, l => l.qty)} pcs out of ${imp.godown}` : 'no change (short received)', real.length ? 'down' : 'none'], ['Supplier', `−${rs(val)} bill reduced`, 'down'], ['Accounts', 'Sundry Creditors Dr · Inventory / Shortage claim Cr', 'acc']] : [noStock, noSup, none]
-    })(),
-  }
-  return <Affects rows={rows[k]} />
-}
-
-// 1 · Purchase order
 function StepPO({ imp, next }) {
   const { state: s, actions } = useStore(), can = useCan('po')
   const [f, setF] = useState({ ...imp.po, border: imp.border, godown: imp.godown, lines: imp.lines })
   const draft = imp.po.status !== 'Sent' && can, rate = imp.inrRate || s.company.inrRate
   const save = () => actions.updateImport(imp.id, { po: { terms: f.terms, payment: f.payment, expected: f.expected, notes: f.notes }, border: f.border, godown: f.godown, eta: f.expected, lines: f.lines }, 'Draft saved')
   return <Card title="1 · Purchase order" action={imp.po.status === 'Sent' ? <Badge tone="ok">Sent {fmtDate(imp.po.sentOn)}</Badge> : <Badge tone="mute">Draft</Badge>}>
-    <PoAffects imp={imp} k={0} />
     <div className="form2">
       <Field label="Supplier"><input value={s.partners.find(p => p.id === imp.supplierId)?.name || ''} disabled /></Field>
       <Field label="Expected arrival"><input type="date" value={f.expected} disabled={!draft} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
@@ -198,7 +168,6 @@ function StepPI({ imp, next }) {
   const changed = f.lines.filter(l => { const p = imp.poLines.find(x => x.itemId === l.itemId); return !p || p.qty !== l.qty || p.inrRate !== l.inrRate }).length + imp.poLines.filter(p => !f.lines.some(l => l.itemId === p.itemId)).length
   const save = () => actions.updateImport(imp.id, { pi: { no: f.no.trim(), date: f.date, validTill: f.validTill }, lines: f.lines }, 'Proforma saved')
   return <Card title="2 · Proforma invoice" action={imp.pi.accepted ? <Badge tone="ok">Accepted</Badge> : <Badge tone="warn">Waiting</Badge>}>
-    <PoAffects imp={imp} k={1} />
     <div className="form2">
       <Field label="Proforma invoice no."><input value={f.no} disabled={!edit} onChange={e => setF({ ...f, no: e.target.value })} placeholder="e.g. UM/PI/2026/0418" /></Field>
       <Field label="PI date"><input type="date" value={f.date} disabled={!edit} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
@@ -282,11 +251,6 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
         <input type="number" min="0" value={f.int} onChange={e => setF({ ...f, int: e.target.value, intEdited: true })} aria-label="Interest amount" /></Field>}
     </div>
     <Field label="Narration"><input value={f.text} onChange={e => setF({ ...f, text: e.target.value })} aria-label="Narration" /></Field>
-    <Affects rows={[
-      ['Stock', 'no change'],
-      ['Supplier', lines.some(l => l[0] === 'Sundry Creditors (Import)') ? `−${rs(amt)} owed` : 'no change', lines.some(l => l[0] === 'Sundry Creditors (Import)') ? 'down' : 'none'],
-      ...(kind === 'commission' && !imp.costLocked ? [['Landing cost', `+${rs(amt)} L/C commission`, 'up']] : []),
-      ['Accounts', lines.map(([a, dr]) => a + (dr ? ' Dr' : ' Cr')).join(' · '), 'acc']]} />
     <table className="tbl mini jvprev"><thead><tr><th>Account</th><th className="r">Debit</th><th className="r">Credit</th></tr></thead>
       <tbody>{lines.map(([a, dr, cr]) => <tr key={a}><td className={cr ? 'indent' : ''}>{cr ? 'To ' : ''}{a}</td><td className="r">{dr ? rs(dr) : ''}</td><td className="r">{cr ? rs(cr) : ''}</td></tr>)}</tbody></table>
   </Drawer>
@@ -305,7 +269,6 @@ function StepLC({ imp, next }) {
   const save = () => actions.updateImport(imp.id, { lc: { ...lc, marginAmt } }, lc.mode === 'TT' ? 'TT/RTGS details saved' : 'L/C saved')
   const posted = k => !!imp.lc.posts?.[k]
   return <Card title={lc.mode === 'TT' ? '3 · TT/RTGS' : '3 · L/C Open (Letter of Credit)'} action={<Badge tone={done ? 'ok' : 'warn'}>{lc.mode === 'TT' ? (imp.lc.ttPaidOn ? 'TT/RTGS paid' : 'TT/RTGS pending') : imp.lc.status}</Badge>}>
-    <PoAffects imp={imp} k={2} />
     <div className="seg" role="group" aria-label="Payment method">{[['LC', 'Letter of Credit'], ['TT', 'TT/RTGS']].map(([k, l]) => <button key={k} className={lc.mode === k ? 'on' : ''} disabled={!can || posted('margin') || posted('commission')} onClick={() => set({ mode: k })}>{l}</button>)}</div>
     {lc.mode === 'LC' ? <>
       <div className="form2">
@@ -349,7 +312,6 @@ function StepTrack({ imp, next }) {
   const nextKey = TRACK[at]?.[0], waiting = last && nextKey ? daysBetween(ev[last[0]], todayISO()) : 0, stuck = nextKey && last && waiting > (USUAL[nextKey] || 5)
   const save = () => actions.updateImport(imp.id, { tracking: t, eta }, ev.cleared && !imp.tracking.events.cleared ? `${imp.no} cleared from customs` : 'Tracking saved')
   return <Card title="4 · Tracking (transport)" action={stuck ? <Badge tone="alert">Stuck {waiting} days at "{last[1]}"</Badge> : <Badge tone={ev.cleared ? 'ok' : 'info'}>{last?.[1] || 'Not dispatched'}</Badge>}>
-    <PoAffects imp={imp} k={3} />
     <div className="form2">
       {F('invoiceNo', 'Commercial invoice no.')}{F('transporter', 'Transporter')}{F('lrNo', 'LR / bilty no.')}{F('vehicle', 'Vehicle no.')}{F('cartons', 'Cartons')}{F('weight', 'Gross weight (kg)')}
       <Field label="ETA"><input type="date" value={eta} disabled={!can} onChange={e => setEta(e.target.value)} /></Field>
@@ -383,7 +345,6 @@ function StepCost({ imp, next }) {
   const L = landed(s, { ...imp, expenses: exp, inrRate: rate, costBasis: basis, lines })
   const patch = { expenses: exp, inrRate: +rate, costBasis: basis, lines }
   return <Card title="5 · Landing cost sheet" action={imp.costLocked ? <Badge tone="ok">Locked</Badge> : <Badge tone="warn">Open</Badge>}>
-    <PoAffects imp={imp} k={4} />
     <div className="form2">
       <Field label="Exchange rate for this shipment (₹1 = Rs)"><input type="number" step="0.0001" value={rate} disabled={locked} onChange={e => setRate(e.target.value)} /></Field>
       <Field label="Spread clearing costs by"><select value={basis} disabled={locked} onChange={e => setBasis(e.target.value)}><option value="value">Value</option><option value="qty">Quantity</option><option value="weight">Weight</option></select></Field>
@@ -424,7 +385,6 @@ function StepEntry({ imp, next }) {
   const got = id => +(e.received[id] ?? 0)
   const shortQty = sum(L.rows, r => Math.max(0, r.qty - got(r.itemId)))
   return <Card title="6 · Purchase entry" action={posted ? <Badge tone="ok">Posted {fmtDate(imp.entry.date)}</Badge> : <Badge tone="warn">Not posted</Badge>}>
-    <PoAffects imp={imp} k={5} />
     <div className="form2">
       <Field label="Supplier bill / invoice no."><input value={e.billNo} disabled={posted || !can} onChange={x => setE({ ...e, billNo: x.target.value })} /></Field>
       <Field label="Received on"><input type="date" value={e.date} disabled={posted || !can} onChange={x => setE({ ...e, date: x.target.value })} /></Field>
@@ -472,7 +432,6 @@ function StepClose({ imp, next }) {
   const why = lc.loanAmt > 0 && !posts.loan ? 'Post the trust receipt loan' : posts.loan && !posts.repay ? 'Post the loan repayment' : held > 0 && !posts.release ? 'Post the margin release' : ''
   const close = () => actions.updateImport(imp.id, { lc: { ...lc, status: 'Retired', closedOn: lc.closedOn || todayISO() } }, 'L/C ' + (lc.no || '') + ' closed')
   return <Card title="7 · L/C closed" action={<Badge tone={closed ? 'ok' : overdue ? 'alert' : 'warn'}>{closed ? 'Closed' : overdue ? 'Loan overdue' : 'Open'}</Badge>}>
-    <PoAffects imp={imp} k={6} />
     <h4>Trust receipt / import loan</h4>
     <div className="form2">
       {L('loanNo', 'Loan no.')}{L('loanAmt', 'Loan amount (Rs)', 'number')}
@@ -513,7 +472,6 @@ function StepReturn({ imp }) {
   const avail = l => { const ord = imp.lines.find(x => x.itemId === l.itemId).qty, got = imp.entry.received[l.itemId] ?? ord; return l.reason === 'Short received' ? ord - got - done(l.itemId, true) : got - done(l.itemId, false) }
   const value = sum(r.lines, l => l.qty * imp.lines.find(x => x.itemId === l.itemId).inrRate * rate)
   return <Card title="8 · Purchase return" action={<Badge tone={imp.returns.length ? 'info' : 'mute'}>{imp.returns.length ? imp.returns.length + ' posted' : 'None'}</Badge>}>
-    <PoAffects imp={imp} k={7} />
     {imp.returns.length > 0 && <div className="scroll"><table className="tbl">
       <thead><tr><th>Debit note</th><th>Date</th><th>Parts</th><th className="r">Claim value</th><th>Status</th><th></th></tr></thead>
       <tbody>{imp.returns.map(x => <tr key={x.no}><td><b>{x.no}</b></td><td>{fmtDate(x.date)}</td>

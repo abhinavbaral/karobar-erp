@@ -311,10 +311,6 @@ td.diff, td.diff input { color: var(--alert); font-weight: 700 }
 .posted { font-size: 14px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap }
 .jvprev { margin: 12px 0 }
 
-.affects { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 10px; font-size: 13px }
-.affects .lbl { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; font-size: 11px; color: var(--mute); margin-right: 4px }
-.aff { padding: 3px 9px; border-radius: 999px; background: var(--panel) } .aff b { font-weight: 600 }
-.aff.none { color: var(--mute) } .aff.up { background: #e7f6ee; color: #146c43 } .aff.down { background: #fdecec; color: #a4262c } .aff.acc { background: #eaf0fb; color: #1d3f8f }
 .gmap { width: 100%; aspect-ratio: 100 / 92; min-height: 320px; border-radius: 10px; overflow: hidden; background: var(--panel) }
 .maplink { font-size: 13px; font-weight: 600; white-space: nowrap } .maplink.sm { margin-right: 6px }
 .regionlist li { display: flex; align-items: center; gap: 8px } .regionlist li > button:first-child { flex: 1 }

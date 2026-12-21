@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react'
-import { bankLedger } from '../store/calc.js'
 import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '../store/store.jsx'
 import { rs, short, sum, fmtDate, todayISO, daysBetween } from '../lib/format.js'
-import { Affects, Btn, Badge, Drawer, Field, Search, Empty, Stat, Bars, Card } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Search, Empty, Stat, Bars, Card } from '../components/ui.jsx'
 import { EXPENSE_CATEGORIES } from '../store/seed.js'
 import { takeKept } from '../lib/intent.js'
 
@@ -54,7 +53,6 @@ function ExpenseForm({ exp, onClose }) {
   const payees = [...new Set((s.expenses || []).map(x => x.paidTo).filter(Boolean))]
   return <Drawer title={exp ? 'Edit ' + exp.no : 'Record expense'} onClose={onClose}
     foot={<>{exp && <Btn kind="danger" onClick={() => actions.deleteExpense(exp.id) && onClose()}>Delete</Btn>}<span className="tot">Total <b>{rs((+e.amount || 0) + (vatOn ? +e.vat || 0 : 0))}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.saveExpense({ ...e, vat: vatOn ? e.vat : 0 }) && onClose()}>Save</Btn></>}>
-    <Affects rows={[['Stock', 'no change'], [e.mode === 'Cash' ? 'Cash in Hand' : bankLedger(s, e.bankId).replace('Bank — ', ''), (+e.amount || 0) ? `−${rs((+e.amount || 0) + (vatOn ? +e.vat || 0 : 0))}` : 'goes down', 'down'], ['Accounts', `Expense — ${e.category} Dr${vatOn ? ' · Input VAT Dr' : ''} · ${e.mode === 'Cash' ? 'Cash' : 'Bank'} Cr`, 'acc']]} />
     <div className="form2">
       <Field label="Date"><input type="date" value={e.date} onChange={x => set('date', x.target.value)} /></Field>
       <Field label="Category"><select value={e.category} onChange={x => set('category', x.target.value)}>{EXPENSE_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></Field>

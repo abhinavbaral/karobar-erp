@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { itemMap, partnerMap, totalStock } from '../store/calc.js'
 import { rs, inr, fmtDate, todayISO, addDays, sum, daysBetween } from '../lib/format.js'
-import { Affects, Btn, Badge, Drawer, Field, Search, Empty, Tabs, Stat } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Search, Empty, Tabs, Stat } from '../components/ui.jsx'
 import { takeKept } from '../lib/intent.js'
 
 const TONE = { Pending: 'warn', Approved: 'info', Rejected: 'mute', Ordered: 'ok', Open: 'info', Awarded: 'ok' }
@@ -73,7 +73,6 @@ function PRView({ id, onClose }) {
       {pr.status === 'Pending' && user.role !== 'Owner' && <span className="muted">Waiting for the owner to approve.</span>}
     </>}>
     <Badge tone={TONE[pr.status]}>{pr.status}</Badge>
-    <Affects rows={[['Stock', 'no change'], ['Supplier', 'no change'], ['Accounts', 'no entry']]} />
     {pr.note && <p className="info">{pr.note}</p>}
     <div className="scroll"><table className="tbl"><thead><tr><th>Part</th><th className="r">Qty</th><th className="r">In stock</th><th className="r">Last ₹ rate</th></tr></thead>
       <tbody>{pr.lines.map(l => <tr key={l.itemId}><td><b>{I[l.itemId]?.code}</b> {I[l.itemId]?.name}</td><td className="r">{l.qty}</td><td className="r">{totalStock(I[l.itemId])}</td><td className="r">{inr(I[l.itemId]?.inr)}</td></tr>)}</tbody></table></div>
@@ -133,7 +132,6 @@ function RfqView({ id, onClose }) {
   const low = itemId => Math.min(...quoted.map(x => +r.quotes[x].rates[itemId] || Infinity))
   return <Drawer wide title={r.no} sub={`Sent ${fmtDate(r.date)} · quotes due ${fmtDate(r.dueBy)}${r.note ? ' · ' + r.note : ''}`} onClose={onClose}>
     <Badge tone={TONE[r.status]}>{r.status}</Badge>
-    <Affects rows={[['Stock', 'no change'], ['Supplier', 'no change'], ['Accounts', 'no entry']]} />
     <h4>Quote comparison (₹ per piece)</h4>
     <div className="scroll"><table className="tbl cmp">
       <thead><tr><th>Part</th><th className="r">Qty</th>{r.supplierIds.map(x => <th key={x} className="r">{P[x]?.name}{x === best && quoted.length > 1 ? ' ★' : ''}</th>)}</tr></thead>

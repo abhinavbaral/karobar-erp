@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging } from '../store/calc.js'
 import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '../lib/format.js'
-import { Affects, Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
 import { takeIntent, peekIntent, takeAndKeep, takeOrderFor } from '../lib/intent.js'
 import Customers from './Customers.jsx'
@@ -20,23 +20,6 @@ const HEAD = {
   INV: ['Sales Invoices', 'Invoices raised from challans, plus direct counter sales.'],
   SR: ['Sales Returns', 'Goods coming back against an invoice. Each return is a credit note on the customer.'],
 }
-// what each sales document does to stock, the customer and the books
-function salesAffects(s, d, t, base) {
-  const pcs = sum(d.lines, l => l.qty), none = ['Accounts', 'no entry']
-  if (d.kind === 'QT') return [['Stock', 'no change'], ['Customer', 'no change'], none]
-  if (d.kind === 'SO') return [['Stock', 'no change — checked only'], ['Customer', 'no change'], none]
-  if (d.kind === 'DC') return [['Stock', `−${pcs} pcs out of ${d.godown}`, 'down'], ['Customer', d.status === 'Invoiced' ? 'billed on the invoice' : 'no change until invoiced'], none]
-  if (d.kind === 'INV') return [
-    ['Stock', base?.kind === 'DC' ? `already out on ${base.no}` : `−${pcs} pcs out of ${d.godown}`, base?.kind === 'DC' ? 'none' : 'down'],
-    ['Customer', `+${rs(t.total)} owed`, 'up'],
-    ['Accounts', `Sundry Debtors Dr ${rs(t.total)} · Sales Cr ${rs(t.sub)} · VAT payable Cr ${rs(t.tax)} · COGS / Inventory`, 'acc']]
-  if (d.kind === 'SR') {
-    const back = sum(d.lines.filter(l => l.restock), l => l.qty)
-    return [['Stock', back ? `+${back} pcs back into ${d.godown}` : 'no change — written off', back ? 'up' : 'none'], ['Customer', `−${rs(t.total)} credit`, 'down'], ['Accounts', `Sales Returns Dr · VAT payable Dr · Sundry Debtors Cr ${rs(t.total)}`, 'acc']]
-  }
-  return []
-}
-
 // pick a customer on a new document: also set salesman and the nearer godown
 function withCustomer(s, d, pid) {
   const c = pid && s.partners.find(p => p.id === pid)
@@ -250,7 +233,6 @@ function DocView({ id, onClose, onEdit, onReturn }) {
       {d.kind === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" onClick={() => actions.invoiceChallan(d.id)}>Raise invoice</Btn>}
       {d.kind === 'INV' && ['Owner', 'Billing', 'Store'].includes(user.role) && returned < sum(d.lines, l => l.qty) && <Btn onClick={() => onReturn(d.id)}>Sales return…</Btn>}
     </>}>
-    <Affects rows={salesAffects(s, d, t, base)} />
     {d.kind === 'SO' && d.status !== 'Rejected' && <Steps steps={flow} current={d.status} />}
     {d.note && <div className={d.status === 'Pending Owner' || d.status === 'Rejected' ? 'warn' : 'info'}>{d.kind === 'SR' ? 'Reason: ' : ''}{d.note}</div>}
     {d.kind === 'QT' && <p className="muted small">Valid till {fmtDate(d.validTill)}{d.validTill && d.status === 'Open' ? (d.validTill < todayISO() ? ' — expired' : ` — ${daysBetween(todayISO(), d.validTill)} days left`) : ''}</p>}
