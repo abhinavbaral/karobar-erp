@@ -1,6 +1,6 @@
 // Report catalogue in Zoho's categories. Each report: run(state, range) → { cols, rows, chart?, note?, total? }
 // or { na } when the demo has no data behind it. Columns: [label, key, type]; types: text, money, num, pct, date, days.
-import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, settle, stockValue } from '../../store/calc.js'
+import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, accType, settle, stockValue } from '../../store/calc.js'
 import { sum, daysBetween, todayISO, addDays, fmtDate } from '../../lib/format.js'
 import { GODOWNS, TOWNS } from '../../store/seed.js'
 import { userName } from '../../store/calc.js'
@@ -38,14 +38,17 @@ const NO_INDIA = na('This is an Indian statutory report (EPF/ESI/PT/TDS). Nepal 
 const NO_EXP = na('No employee expense claims module in the demo.')
 
 function jl(s, r) { // journal lines in range
-  return journal(s).filter(j => !r || inR(j.date, r)).flatMap(j => j.lines.filter(l => l[1] || l[2]).map(([acc, dr, cr]) => ({ j, acc, dr, cr, type: ACCOUNT_TYPE[acc] || 'Other' })))
+  return journal(s).filter(j => !r || inR(j.date, r)).flatMap(j => j.lines.filter(l => l[1] || l[2]).map(([acc, dr, cr]) => ({ j, acc, dr, cr, type: accType(acc) })))
 }
 function pnl(s, r) {
-  const L = jl(s, r), inc = sum(L.filter(x => x.type === 'Income'), x => x.cr - x.dr), exp = sum(L.filter(x => x.type === 'Expense'), x => x.dr - x.cr)
-  return { inc, exp, gp: inc - exp, disc: r ? sum(salesLines(s, r), x => x.gross - x.net) : 0 }
+  const L = jl(s, r), inc = sum(L.filter(x => x.type === 'Income'), x => x.cr - x.dr)
+  const cogs = sum(L.filter(x => x.acc === 'Cost of Goods Sold'), x => x.dr - x.cr), opexL = L.filter(x => x.type === 'Expense' && x.acc !== 'Cost of Goods Sold')
+  const opex = sum(opexL, x => x.dr - x.cr), byAcc = {}
+  opexL.forEach(x => { byAcc[x.acc] = (byAcc[x.acc] || 0) + x.dr - x.cr })
+  return { inc, cogs, exp: cogs, gp: inc - cogs, opex, net: inc - cogs - opex, byAcc, disc: r ? sum(salesLines(s, r), x => x.gross - x.net) : 0 }
 }
 function balances(s) { // as of today, signed natural balance per account
-  return trialBalance(s).map(a => { const t = ACCOUNT_TYPE[a.name] || 'Other', nat = ['Asset', 'Expense'].includes(t) ? a.dr - a.cr : a.cr - a.dr; return { name: a.name, type: t, bal: nat } })
+  return trialBalance(s).map(a => { const t = accType(a.name), nat = ['Asset', 'Expense'].includes(t) ? a.dr - a.cr : a.cr - a.dr; return { name: a.name, type: t, bal: nat } })
 }
 
 // ---------- report definitions ----------
@@ -56,18 +59,20 @@ const add = (cat, name, run, tags = {}) => R.push({ id: cat + ':' + name.toLower
 const plReport = (s, r) => {
   const p = pnl(s, r)
   return { cols: [['Account', 'acc'], ['Amount', 'amt', 'money']], rows: [
-    { acc: 'Operating income — Sales, spare parts', amt: p.inc }, { acc: 'Less: Cost of goods sold', amt: -p.exp },
-    { acc: 'Gross profit', amt: p.gp, strong: true }, { acc: 'Operating expenses (not tracked in demo)', amt: 0 },
-    { acc: 'Net profit', amt: p.gp, strong: true }, { acc: 'Memo: discounts given (already netted from sales)', amt: p.disc },
-  ], note: `Gross margin ${(p.gp / p.inc * 100 || 0).toFixed(1)}%. Rent, salaries and interest aren't posted in the demo, so net = gross.` }
+    { acc: 'Operating income — sales less returns', amt: p.inc }, { acc: 'Less: cost of goods sold', amt: -p.cogs },
+    { acc: 'Gross profit', amt: p.gp, strong: true },
+    ...Object.entries(p.byAcc).sort((a, b) => b[1] - a[1]).map(([a, v]) => ({ acc: '  ' + a.replace('Expense — ', '').replace('Loss on purchase returns', 'Loss on purchase returns'), amt: -v })),
+    { acc: 'Total operating expenses', amt: -p.opex, strong: true },
+    { acc: 'Net profit', amt: p.net, strong: true }, { acc: 'Memo: discounts given (already netted from sales)', amt: p.disc },
+  ], note: `Gross margin ${(p.gp / p.inc * 100 || 0).toFixed(1)}%, net margin ${(p.net / p.inc * 100 || 0).toFixed(1)}%. Salaries come in once HajiriKhata is linked.`, chart: null }
 }
 add('business_overview', 'Profit and Loss', plReport)
 add('business_overview', 'Profit and Loss (Schedule III)', na('Schedule III is the Indian Companies Act format. Nepal companies file under NFRS — use Profit and Loss.'))
 add('business_overview', 'Horizontal Profit and Loss', (s, r) => {
   const p = pnl(s, r)
   return { cols: [['Particulars (Dr)', 'a'], ['Amount', 'x', 'money'], ['Particulars (Cr)', 'b'], ['Amount', 'y', 'money']], rows: [
-    { a: 'Cost of goods sold', x: p.exp, b: 'Sales — spare parts', y: p.inc }, { a: 'Gross profit c/o', x: p.gp, b: '', y: null },
-    { a: 'Total', x: p.inc, b: 'Total', y: p.inc, strong: true }], note: 'Tally-style two-sided layout.' }
+    { a: 'Cost of goods sold', x: p.cogs, b: 'Sales less returns', y: p.inc }, { a: 'Operating expenses', x: p.opex, b: '', y: null }, { a: 'Net profit c/o', x: p.net, b: '', y: null },
+    { a: 'Total', x: p.inc, b: 'Total', y: p.inc, strong: true }], note: 'Two-sided layout: debits on the left, credits on the right.' }
 })
 add('business_overview', 'Cash Flow Statement', (s, r) => {
   const ps = s.payments.filter(p => inR(p.date, r)), P = partnerMap(s)
@@ -85,14 +90,14 @@ const bsRows = s => {
     const xs = B.filter(b => b.type === t)
     rows.push({ acc: h, amt: null, strong: true })
     xs.forEach(b => rows.push({ acc: '  ' + b.name, amt: b.bal }))
-    if (t === 'Equity') rows.push({ acc: '  Profit to date', amt: p.gp })
-    rows.push({ acc: 'Total ' + h.toLowerCase(), amt: sum(xs, b => b.bal) + (t === 'Equity' ? p.gp : 0), strong: true })
+    if (t === 'Equity') rows.push({ acc: '  Profit to date', amt: p.net })
+    rows.push({ acc: 'Total ' + h.toLowerCase(), amt: sum(xs, b => b.bal) + (t === 'Equity' ? p.net : 0), strong: true })
   })
   return rows
 }
 add('business_overview', 'Balance Sheet', s => ({ cols: [['Account', 'acc'], ['As of today', 'amt', 'money']], rows: bsRows(s), note: 'Assets = liabilities + equity. Ignores the date range — a balance sheet is a point in time.' }))
 add('business_overview', 'Horizontal Balance Sheet', s => {
-  const B = balances(s), p = pnl(s, null), L = [...B.filter(b => b.type === 'Liability'), ...B.filter(b => b.type === 'Equity'), { name: 'Profit to date', bal: p.gp }], A = B.filter(b => b.type === 'Asset')
+  const B = balances(s), p = pnl(s, null), L = [...B.filter(b => b.type === 'Liability'), ...B.filter(b => b.type === 'Equity'), { name: 'Profit to date', bal: p.net }], A = B.filter(b => b.type === 'Asset')
   const n = Math.max(L.length, A.length), rows = Array.from({ length: n }, (_, i) => ({ a: L[i]?.name || '', x: L[i]?.bal ?? null, b: A[i]?.name || '', y: A[i]?.bal ?? null }))
   rows.push({ a: 'Total', x: sum(L, b => b.bal), b: 'Total', y: sum(A, b => b.bal), strong: true })
   return { cols: [['Liabilities & equity', 'a'], ['Amount', 'x', 'money'], ['Assets', 'b'], ['Amount', 'y', 'money']], rows }
@@ -105,7 +110,7 @@ add('business_overview', 'Business Performance Ratios', (s, r) => {
   return { cols: [['Ratio', 'k'], ['Value', 'v'], ['What it means', 'm']], rows: [
     { k: 'Gross margin', v: (p.gp / p.inc * 100 || 0).toFixed(1) + '%', m: 'Profit kept from each rupee of sales' },
     { k: 'Debtor days (DSO)', v: (recv / (p.inc * 1.13 / days) || 0).toFixed(0) + ' days', m: 'How long customers take to pay, on average' },
-    { k: 'Stock days', v: (stockValue(s) / (p.exp / days) || 0).toFixed(0) + ' days', m: 'How long current stock lasts at this selling rate' },
+    { k: 'Stock days', v: (stockValue(s) / (p.cogs / days) || 0).toFixed(0) + ' days', m: 'How long current stock lasts at this selling rate' },
     { k: 'Current ratio', v: (ca / cl || 0).toFixed(2), m: 'Current assets ÷ current liabilities; under 1 is tight' },
     { k: 'Customers over credit limit', v: over + ' of ' + custs(s).length, m: 'Should be zero if approvals are enforced' },
   ], tiles: true }
@@ -119,7 +124,7 @@ add('business_overview', 'Cash Flow Forecasting', s => {
 })
 add('business_overview', 'Movement of Equity', s => {
   const B = balances(s), eq = B.find(b => b.name === 'Opening Balance Equity')?.bal || 0, p = pnl(s, null)
-  return { cols: [['Item', 'k'], ['Amount', 'v', 'money']], rows: [{ k: 'Opening equity (balances + stock)', v: eq }, { k: 'Add: profit to date', v: p.gp }, { k: 'Less: drawings / dividends (none recorded)', v: 0 }, { k: 'Closing equity', v: eq + p.gp, strong: true }] }
+  return { cols: [['Item', 'k'], ['Amount', 'v', 'money']], rows: [{ k: 'Opening equity (balances + stock)', v: eq }, { k: 'Add: profit to date', v: p.net }, { k: 'Less: drawings / dividends (none recorded)', v: 0 }, { k: 'Closing equity', v: eq + p.net, strong: true }] }
 })
 
 // Sales
@@ -131,7 +136,7 @@ add('sales', 'Order Fulfillment By Item', (s, r) => {
   const so = s.docs.filter(d => d.kind === 'SO' && inR(d.date, r) && d.status !== 'Rejected'), I = itemMap(s)
   return { cols: [['Part', 'key'], ['Ordered', 'o', 'num'], ['Invoiced', 'f', 'num'], ['Pending', 'p', 'num'], ['Fill rate', 'rate', 'pct']], rows: group(so.flatMap(d => d.lines.map(l => ({ d, l }))), x => I[x.l.itemId].code, xs => { const o = sum(xs, x => x.l.qty), f = sum(xs.filter(x => x.d.status === 'Invoiced'), x => x.l.qty); return { o, f, p: o - f, rate: f / o * 100 } }).sort(byDesc('p')), total: true }
 })
-add('sales', 'Sales Return History', na('Returns and credit notes are not built in the demo yet — a gap worth closing before go-live.'))
+add('sales', 'Sales Return History', (s, r) => { const P = partnerMap(s), I = itemMap(s); return { cols: [['Credit note', 'no'], ['Date', 'date', 'date'], ['Customer', 'c'], ['Against', 'inv'], ['Parts', 'p'], ['Back to stock', 'back', 'num'], ['Credit', 'v', 'money']], rows: s.docs.filter(d => d.kind === 'SR' && inR(d.date, r)).map(d => ({ no: d.no, date: d.date, c: P[d.partnerId]?.name, inv: s.docs.find(x => x.id === d.baseId)?.no, p: d.lines.map(l => l.qty + ' × ' + I[l.itemId]?.code).join(', '), back: sum(d.lines.filter(l => l.restock), l => l.qty), v: docTotals(d).total })), total: true } })
 add('sales', 'Sales by Category', (s, r) => ({ cols: [['Category', 'key'], ['Qty', 'q', 'num'], ['Sales', 'v', 'money'], ['Gross margin', 'gm', 'pct']], rows: group(salesLines(s, r), x => x.it.cat, xs => ({ q: sum(xs, x => x.qty), v: sum(xs, x => x.net), gm: (1 - sum(xs, x => x.cogs) / sum(xs, x => x.net)) * 100 })).sort(byDesc('v')), total: true, chart: ['key', 'v'] }))
 add('sales', 'Sales by Salesperson', (s, r) => ({ cols: [['Salesperson', 'key'], ['Invoices', 'n', 'num'], ['Customers', 'c', 'num'], ['Sales', 'v', 'money'], ['Avg discount', 'disc', 'pct']], rows: group(sales(s, r), d => sm(d.salesmanId), xs => { const ls = xs.flatMap(d => d.lines); return { n: xs.length, c: new Set(xs.map(d => d.partnerId)).size, v: sum(xs, d => docTotals(d).sub), disc: sum(ls, l => l.qty * l.price - lineNet(l)) / sum(ls, l => l.qty * l.price) * 100 } }).sort(byDesc('v')), total: true, chart: ['key', 'v'] }))
 add('sales', 'Sales Summary', (s, r) => ({ cols: [['Date', 'key', 'date'], ['Invoices', 'n', 'num'], ['Taxable', 'v', 'money'], ['VAT', 't', 'money'], ['Total', 'g', 'money']], rows: group(sales(s, r), d => d.date, xs => ({ n: xs.length, v: sum(xs, d => docTotals(d).sub), t: sum(xs, d => docTotals(d).tax), g: sum(xs, d => docTotals(d).total) })).sort((a, b) => b.key.localeCompare(a.key)), total: true }))
@@ -181,7 +186,7 @@ add('receivables', 'AR Aging Summary', s => ({ cols: [['Customer', 'c'], ...BK.m
 add('receivables', 'AR Aging Details', s => { const t = todayISO(); return { cols: [['Invoice', 'no'], ['Date', 'date', 'date'], ['Customer', 'c'], ['Due', 'due', 'date'], ['Age', 'age', 'days'], ['Bucket', 'b'], ['Open amount', 'open', 'money']], rows: custs(s).flatMap(c => settle(s, c.id).filter(x => x.open > 0.5).map(x => ({ no: x.d.no, date: x.d.date, c: c.name, due: addDays(x.d.date, c.terms || 45), age: daysBetween(x.d.date, t), b: bucket(daysBetween(x.d.date, t)), open: x.open, warn: daysBetween(x.d.date, t) > (c.terms || 45) }))).sort(byDesc('age')), total: true } })
 add('receivables', 'Invoice Details', (s, r) => { const P = partnerMap(s); return { cols: [['Invoice', 'no'], ['Date', 'date', 'date'], ['Customer', 'c'], ['Salesperson', 'sm'], ['Taxable', 'v', 'money'], ['VAT', 't', 'money'], ['Total', 'g', 'money'], ['Status', 'st']], rows: s.docs.filter(d => d.kind === 'INV' && inR(d.date, r)).map(d => { const paid = settle(s, d.partnerId).find(x => x.d.id === d.id); return { no: d.no, date: d.date, c: P[d.partnerId]?.name, sm: sm(d.salesmanId), v: docTotals(d).sub, t: docTotals(d).tax, g: docTotals(d).total, st: paid?.paidOn ? 'Paid' : paid?.open < paid?.amt ? 'Part paid' : 'Unpaid' } }).sort((a, b) => b.date.localeCompare(a.date)), total: true } })
 add('receivables', 'Sales Order Details', (s, r) => { const P = partnerMap(s); return { cols: [['Order', 'no'], ['Date', 'date', 'date'], ['Customer', 'c'], ['Status', 'st'], ['Amount', 'v', 'money'], ['Steps done', 'a', 'num']], rows: s.docs.filter(d => d.kind === 'SO' && inR(d.date, r)).map(d => ({ no: d.no, date: d.date, c: P[d.partnerId]?.name, st: d.status, v: docTotals(d).total, a: d.approvals.length })).sort((a, b) => b.date.localeCompare(a.date)), total: true } })
-add('receivables', 'Delivery Challan Details', (s, r) => { const P = partnerMap(s); return { cols: [['Order', 'no'], ['Customer', 'c'], ['Godown', 'g'], ['Packed', 'at'], ['Invoiced', 'inv']], rows: s.docs.filter(d => d.kind === 'SO' && d.approvals.some(a => a.action === 'Picked') && inR(d.date, r)).map(d => ({ no: d.no, c: P[d.partnerId]?.name, g: d.godown, at: d.approvals.find(a => a.action === 'Picked').at, inv: d.status === 'Invoiced' ? 'Yes' : 'Not yet', warn: d.status !== 'Invoiced' })), note: 'Goods packed against an order. In Nepal a challan must be followed by a VAT invoice — rows in red are packed but not billed.' } })
+add('receivables', 'Delivery Challan Details', (s, r) => { const P = partnerMap(s); return { cols: [['Challan', 'no'], ['Date', 'date', 'date'], ['Customer', 'c'], ['Godown', 'g'], ['Vehicle', 'veh'], ['Value', 'v', 'money'], ['Invoiced', 'inv']], rows: s.docs.filter(d => d.kind === 'DC' && inR(d.date, r)).map(d => ({ no: d.no, date: d.date, c: P[d.partnerId]?.name, g: d.godown, veh: d.vehicle || '—', v: docTotals(d).total, inv: d.status === 'Invoiced' ? 'Yes' : 'Not yet', warn: d.status !== 'Invoiced' })), total: true, note: 'Goods sent on challan. In Nepal a challan must be followed by a VAT invoice — rows in red are not billed yet.' } })
 add('receivables', 'Quote Details', (s, r) => { const P = partnerMap(s); return { cols: [['Quote', 'no'], ['Date', 'date', 'date'], ['Customer', 'c'], ['Status', 'st'], ['Amount', 'v', 'money']], rows: s.docs.filter(d => d.kind === 'QT' && inR(d.date, r)).map(d => ({ no: d.no, date: d.date, c: P[d.partnerId]?.name, st: d.status, v: docTotals(d).total })), total: true } })
 add('receivables', 'Quote Item Details', (s, r) => { const I = itemMap(s); return { cols: [['Quote', 'no'], ['Part', 'p'], ['Qty', 'q', 'num'], ['Rate', 'rate', 'money'], ['Disc %', 'd', 'num'], ['Net', 'n', 'money']], rows: s.docs.filter(d => d.kind === 'QT' && inR(d.date, r)).flatMap(d => d.lines.map(l => ({ no: d.no, p: I[l.itemId].code, q: l.qty, rate: l.price, d: l.disc, n: lineNet(l) }))), total: true } })
 add('receivables', 'Customer Balance Summary', s => ({ cols: [['Customer', 'c'], ['Town', 't'], ['Invoiced', 'i', 'money'], ['Received', 'r', 'money'], ['Balance', 'b', 'money'], ['Credit limit', 'l', 'money']], rows: custs(s).map(c => { const i = sum(s.docs.filter(d => d.kind === 'INV' && d.partnerId === c.id), d => docTotals(d).total), r = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === c.id), p => p.amount); return { c: c.name, t: c.town, i, r, b: i - r, l: c.creditLimit || null, warn: c.creditLimit > 0 && i - r > c.creditLimit } }).sort(byDesc('b')), total: true, chart: ['c', 'b'] }))
@@ -228,9 +233,9 @@ add('purchases', 'Purchases by Item', (s, r) => ({ cols: [['Part', 'key'], ['Qty
 add('purchases', 'Purchases by Category', (s, r) => ({ cols: [['Category', 'key'], ['Qty', 'q', 'num'], ['Landed value', 'v', 'money']], rows: group(grnLines(s, r), y => y.it.cat, xs => ({ q: sum(xs, y => y.x.qty), v: sum(xs, y => y.x.value + y.x.share) })), total: true }))
 add('purchases', 'Receives History', (s, r) => { const P = partnerMap(s); return { cols: [['GRN', 'no'], ['Date', 'd', 'date'], ['Supplier', 's'], ['Godown', 'g'], ['Border', 'b'], ['Pieces', 'q', 'num']], rows: s.imports.filter(i => i.stage === 'Received' && inR(i.receivedOn, r)).map(i => ({ no: 'GRN ' + i.no, d: i.receivedOn, s: P[i.supplierId].name, g: i.godown, b: i.border, q: sum(i.lines, l => l.qty) })) } })
 add('purchases', 'Receives History By Item', (s, r) => ({ cols: [['Part', 'p'], ['GRN', 'no'], ['Date', 'd', 'date'], ['Qty', 'q', 'num'], ['Landed / pc', 'u', 'money']], rows: grnLines(s, r).map(y => ({ p: y.it.code, no: y.i.no, d: y.i.receivedOn, q: y.x.qty, u: y.x.unit })) }))
-const expLines = (s, r) => s.imports.filter(i => inR(i.receivedOn || i.date, r)).flatMap(i => i.expenses.filter(e => +e.amt).map(e => ({ i, e })))
-add('purchases', 'Expense Details', (s, r) => ({ cols: [['Import', 'no'], ['Expense', 'e'], ['Border', 'b'], ['Amount', 'a', 'money'], ['Treatment', 't']], rows: expLines(s, r).map(({ i, e }) => ({ no: i.no, e: e.name, b: i.border, a: +e.amt, t: e.name === 'Customs VAT' ? 'Input VAT (claimable)' : 'Added to stock cost' })), total: true, note: 'Only import clearing costs are tracked in the demo; office running costs would come from accounts.' }))
-add('purchases', 'Expenses by Category', (s, r) => ({ cols: [['Expense', 'key'], ['Imports', 'n', 'num'], ['Amount', 'v', 'money']], rows: group(expLines(s, r), x => x.e.name, xs => ({ n: xs.length, v: sum(xs, x => +x.e.amt) })).sort(byDesc('v')), total: true, chart: ['key', 'v'] }))
+const expLines = (s, r) => (s.expenses || []).filter(e => inR(e.date, r))
+add('purchases', 'Expense Details', (s, r) => ({ cols: [['No.', 'no'], ['Date', 'date', 'date'], ['Category', 'c'], ['Paid to', 'to'], ['Paid by', 'm'], ['Amount', 'a', 'money'], ['VAT', 'v', 'money'], ['Total', 't', 'money']], rows: expLines(s, r).map(e => ({ no: e.no, date: e.date, c: e.category, to: e.paidTo, m: e.mode, a: e.amount, v: e.vat || 0, t: e.amount + (e.vat || 0) })).sort((a, b) => b.date.localeCompare(a.date)), total: true, note: 'Running costs. Import clearing costs are on each purchase order\'s landing cost sheet.' }))
+add('purchases', 'Expenses by Category', (s, r) => ({ cols: [['Category', 'key'], ['Entries', 'n', 'num'], ['Amount (ex-VAT)', 'v', 'money']], rows: group(expLines(s, r), e => e.category, xs => ({ n: xs.length, v: sum(xs, e => e.amount) })).sort(byDesc('v')), total: true }))
 ;['Expenses by Customer', 'Expenses by Project', 'Expenses by Employee', 'Billable Expense Details'].forEach(n => add('purchases', n, na('No expenses are billed to customers, projects or employees in this business.')))
 
 // Taxes
@@ -254,7 +259,7 @@ add('accounting', 'Day Book', (s, r) => ({ cols: jCols, rows: accRows(jl(s, r)),
 add('accounting', 'General Ledger', (s, r) => { const all = jl(s), names = [...new Set(all.map(x => x.acc))].sort(); return { cols: [['Account', 'a'], ['Opening', 'o', 'money'], ['Debit', 'dr', 'money'], ['Credit', 'cr', 'money'], ['Closing', 'c', 'money']], rows: names.map(a => { const xs = all.filter(x => x.acc === a), o = sum(xs.filter(x => x.j.date < r.from), x => x.dr - x.cr), ins = xs.filter(x => inR(x.j.date, r)), dr = sum(ins, x => x.dr), cr = sum(ins, x => x.cr); return { a, o, dr, cr, c: o + dr - cr } }), note: 'Balances shown as debit-positive.' } })
 add('accounting', 'Detailed General Ledger', (s, r) => { const rows = []; const all = jl(s); [...new Set(all.map(x => x.acc))].sort().forEach(a => { let bal = sum(all.filter(x => x.acc === a && x.j.date < r.from), x => x.dr - x.cr); rows.push({ acc: a, text: 'Opening balance', bal, strong: true }); all.filter(x => x.acc === a && inR(x.j.date, r)).sort((p, q) => p.j.date.localeCompare(q.j.date)).forEach(x => { bal += x.dr - x.cr; rows.push({ acc: a, date: x.j.date, ref: x.j.ref, text: x.j.text, dr: x.dr || null, cr: x.cr || null, bal }) }) }); return { cols: [['Account', 'acc'], ['Date', 'date', 'date'], ['Voucher', 'ref'], ['Narration', 'text'], ['Debit', 'dr', 'money'], ['Credit', 'cr', 'money'], ['Balance', 'bal', 'money']], rows, filterBy: 'acc' } })
 add('accounting', 'Journal Report', (s, r) => ({ cols: jCols, rows: accRows(jl(s, r).filter(x => !x.j.ref.startsWith('INV') && !x.j.ref.startsWith('RC'))), total: true, note: 'Non-sales vouchers: GRNs, payments, opening entries.' }))
-add('accounting', 'Trial Balance', s => ({ cols: [['Ledger', 'name'], ['Type', 'type'], ['Debit', 'dr', 'money'], ['Credit', 'cr', 'money']], rows: trialBalance(s).map(a => ({ ...a, type: ACCOUNT_TYPE[a.name] || 'Other', dr: a.dr || null, cr: a.cr || null })), total: true }))
+add('accounting', 'Trial Balance', s => ({ cols: [['Ledger', 'name'], ['Type', 'type'], ['Debit', 'dr', 'money'], ['Credit', 'cr', 'money']], rows: trialBalance(s).map(a => ({ ...a, type: accType(a.name), dr: a.dr || null, cr: a.cr || null })), total: true }))
 
 // Budgets, Currency
 add('budgets', 'Budget Vs Actuals', na('No budgets set. A monthly sales target per salesman would be the first one worth adding.'))

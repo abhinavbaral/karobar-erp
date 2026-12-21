@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
-export const Btn = ({ kind = 'ghost', className = '', ...p }) => <button className={`btn ${kind} ${className}`} {...p} />
+// type="button" unless a caller asks for submit, so buttons inside forms never submit by accident
+export const Btn = ({ kind = 'ghost', className = '', type = 'button', ...p }) => <button type={type} className={`btn ${kind} ${className}`} {...p} />
 
 const TONE = {
   'Pending Supervisor': 'warn', 'Pending Owner': 'alert', 'To Pick': 'info', 'To Bill': 'info', Invoiced: 'ok', Rejected: 'mute',
@@ -24,7 +25,7 @@ export const Card = ({ title, action, children, className = '' }) => (
 
 export function Tabs({ tabs, value, onChange }) {
   return <div className="tabs" role="tablist">{tabs.map(([k, label, n]) =>
-    <button key={k} role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{label}{n != null && <i>{n}</i>}</button>)}</div>
+    <button type="button" key={k} role="tab" aria-selected={value === k} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{label}{n != null && <i>{n}</i>}</button>)}</div>
 }
 
 export function Drawer({ title, sub, onClose, children, foot, wide }) {
@@ -36,7 +37,7 @@ export function Drawer({ title, sub, onClose, children, foot, wide }) {
   return (
     <div className="veil" onMouseDown={e => e.target === e.currentTarget && onClose()}>
       <aside className={`drawer ${wide ? 'wide' : ''}`} ref={ref} tabIndex={-1} role="dialog" aria-label={title}>
-        <header><div><h2>{title}</h2>{sub && <p>{sub}</p>}</div><button className="x" onClick={onClose} aria-label="Close">×</button></header>
+        <header><div><h2>{title}</h2>{sub && <p>{sub}</p>}</div><button type="button" className="x" onClick={onClose} aria-label="Close">×</button></header>
         <div className="body">{children}</div>
         {foot && <footer>{foot}</footer>}
       </aside>

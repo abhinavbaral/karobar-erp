@@ -9,7 +9,7 @@ const B = ['0-30', '31-60', '61-90', '90+']
 
 export default function Partners() {
   const { state: s, user } = useStore()
-  const [tab, setTab] = useState('C'), [q, setQ] = useState(''), [open, setOpen] = useState(null), [sort, setSort] = useState('overdue')
+  const tab = 'C', [q, setQ] = useState(''), [open, setOpen] = useState(null), [sort, setSort] = useState('overdue')
   const rows = useMemo(() => s.partners.filter(p => p.type === tab && (user.role !== 'Salesman' || p.salesmanId === user.id))
     .filter(p => !q || (p.name + p.town).toLowerCase().includes(q.toLowerCase()))
     .map(p => tab === 'C' ? { p, bal: customerBalance(s, p.id), ag: aging(s, p.id) } : { p, bal: supplierBalance(s, p.id) })
@@ -17,8 +17,7 @@ export default function Partners() {
   const tot = Object.fromEntries(B.map(k => [k, sum(rows, r => r.ag?.[k] || 0)]))
 
   return <div className="page">
-    <div className="ph"><div><h1>Customers & suppliers</h1><p className="muted">Credit limits, balances and age of dues for every garage and shop; payables for every manufacturer.</p></div></div>
-    <Tabs value={tab} onChange={setTab} tabs={[['C', 'Customers'], ['S', 'Suppliers (India)']]} />
+    <div className="ph"><div><h1>Customers</h1><p className="muted">Credit limits, balances and age of dues for every garage and shop. Suppliers are under Purchase → Suppliers.</p></div></div>
     {tab === 'C' && <div className="stats">{B.map(k => <Stat key={k} label={k + ' days'} value={short(tot[k])} tone={k === '90+' || k === '61-90' ? 'down' : ''} />)}</div>}
     <div className="filters">
       <Search value={q} onChange={setQ} placeholder="Name or town" />
