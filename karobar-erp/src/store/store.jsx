@@ -214,7 +214,7 @@ function makeActions(run, user) {
       })
       imp.entry = { ...e, postedOn: todayISO() }; imp.godown = e.godown; imp.stage = 'Received'; imp.receivedOn = e.date
       const short = L.rows.reduce((a, r) => a + Math.max(0, r.qty - (e.received[r.itemId] ?? r.qty)), 0)
-      return `${imp.no} received into ${e.godown}; stock and average costs updated` + (short ? ` · ${short} pcs short — raise a return/claim in step 7` : '')
+      return `${imp.no} received into ${e.godown}; stock and average costs updated` + (short ? ` · ${short} pcs short — raise a return/claim in step 8` : '')
     }),
     postReturn: (id, r) => run('Purchase return', s => {
       const imp = s.imports.find(x => x.id === id)

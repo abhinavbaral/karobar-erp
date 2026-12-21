@@ -83,9 +83,11 @@ export function receivedValue(s, imp) {
 }
 
 // ---- 7-step purchase flow
-export const PO_STEPS = ['Purchase order', 'Proforma invoice', 'L/C', 'Tracking', 'Landing cost', 'Purchase entry', 'Purchase return']
+export const PO_STEPS = ['Purchase order', 'Proforma invoice', 'L/C', 'Tracking', 'Landing cost', 'Purchase entry', 'L/C closed', 'Purchase return']
+export const STEP_DONE = 7 // all required steps done; purchase return (index 7) is optional
+export const lcClosed = imp => imp.lc?.mode === 'TT' || imp.lc?.status === 'Retired'
 export const TRACK = [['dispatched', 'Dispatched'], ['transit', 'In transit'], ['border', 'At border'], ['customs', 'Customs clearing'], ['cleared', 'Cleared']]
-// index of the step that needs doing next (6 = all done, returns optional)
+// index of the step that needs doing next (7 = all done, returns optional)
 export function poStep(imp) {
   if (imp.po?.status !== 'Sent') return 0
   if (!imp.pi?.accepted) return 1
@@ -93,7 +95,8 @@ export function poStep(imp) {
   if (!imp.tracking?.events?.cleared) return 3
   if (!imp.costLocked) return 4
   if (imp.stage !== 'Received') return 5
-  return 6
+  if (!lcClosed(imp)) return 6
+  return 7
 }
 // keep the older single `stage` field in step with the flow (cockpit, reports and inventory read it)
 export function stageOf(imp) {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
+import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
@@ -49,7 +49,7 @@ export default function Purchasing() {
           {i.po.status === 'Draft' ? <Badge tone="mute">Draft PO</Badge> : <Badge>{i.lc.mode === 'TT' ? (i.lc.ttPaidOn ? 'Retired' : 'Applied') : i.lc.status}</Badge>}
           <span className="muted">{fmtDate(i.date)} · {i.border}</span><b className="r">{inr(sum(i.lines, l => l.qty * l.inrRate))} <small className="muted">≈ {short(L.goods)}</small></b></div>
         <Steps steps={IMPORT_STAGES} current={i.po.status === 'Draft' ? '' : i.stage} compact />
-        <small className="muted">{step < 6 && <span className="nextstep">Next: {PO_STEPS[step]}</span>}{i.lc.no ? i.lc.no + ' · ' + i.lc.bank : i.lc.mode === 'TT' ? 'TT advance' : 'No L/C yet'}{left != null && step < 6 ? ` · expires in ${left} days` : ''}{i.lc.loanNo ? ` · loan ${i.lc.loanNo} ${short(i.lc.loanAmt)}` : ''}{step < 6 && i.eta ? ' · ETA ' + fmtDate(i.eta) : ''}{i.returns?.length ? ` · ${i.returns.length} return${i.returns.length > 1 ? 's' : ''}` : ''}</small>
+        <small className="muted">{step < STEP_DONE && <span className="nextstep">Next: {PO_STEPS[step]}</span>}{i.lc.no ? i.lc.no + ' · ' + i.lc.bank : i.lc.mode === 'TT' ? 'TT advance' : 'No L/C yet'}{left != null && step < 5 ? ` · expires in ${left} days` : ''}{i.lc.loanNo ? ` · loan ${i.lc.loanNo} ${short(i.lc.loanAmt)}` : ''}{step < 5 && i.eta ? ' · ETA ' + fmtDate(i.eta) : ''}{i.returns?.length ? ` · ${i.returns.length} return${i.returns.length > 1 ? 's' : ''}` : ''}</small>
       </button>
     })}</div>
     {!list.length && <Empty>No purchase orders here.</Empty>}
@@ -82,8 +82,9 @@ function PODetail({ id, onBack }) {
     : k === 3 ? (TRACK.slice().reverse().find(([e]) => imp.tracking.events[e])?.[1] || '—')
     : k === 4 ? (imp.costLocked ? 'Locked' : 'Open')
     : k === 5 ? (imp.entry ? fmtDate(imp.entry.date) : '—')
+    : k === 6 ? (imp.lc.mode === 'TT' ? 'Paid by TT' : imp.lc.status === 'Retired' ? (imp.lc.closedOn ? 'Closed ' + fmtDate(imp.lc.closedOn) : 'Closed') : imp.lc.loanAmt ? 'Loan open' : 'Open')
     : (imp.returns.length ? imp.returns.length + ' posted' : 'Optional')
-  const C = [StepPO, StepPI, StepLC, StepTrack, StepCost, StepEntry, StepReturn][step]
+  const C = [StepPO, StepPI, StepLC, StepTrack, StepCost, StepEntry, StepClose, StepReturn][step]
 
   return <div className="page">
     <div className="ph">
@@ -92,13 +93,13 @@ function PODetail({ id, onBack }) {
         <p className="muted">Ordered {fmtDate(imp.date)} · via {imp.border} · into {GODOWNS.find(g => g.id === imp.godown)?.name} · {inr(sum(imp.lines, l => l.qty * l.inrRate))} ≈ {rs(L.goods)} at ₹1 = Rs {L.rate}</p></div>
     </div>
     <ol className="postep" role="tablist">{PO_STEPS.map((n, k) => {
-      const st = k < cur || (k === 6 && imp.returns.length) ? 'done' : k === cur ? 'now' : 'todo'
+      const st = k < cur || (k === 7 && imp.returns.length) ? 'done' : k === cur ? 'now' : 'todo'
       return <li key={n}><button role="tab" aria-selected={step === k} className={st + (step === k ? ' sel' : '')} onClick={() => setStep(k)}>
         <span className="n">{st === 'done' ? '✓' : k + 1}</span><span className="t">{n}<small>{sub(k)}</small></span></button></li>
     })}</ol>
-    {step > cur && step < 6 ? <div className="na-box"><h3>Step {step + 1} isn't open yet</h3><p>Finish <b>step {cur + 1}: {PO_STEPS[cur]}</b> first.</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
-      : step === 6 && cur < 6 ? <div className="na-box"><h3>Returns open after the purchase entry</h3><p>Damaged, wrong or short-received parts are returned or claimed once the goods are entered (step 6).</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
-      : <C imp={imp} next={() => setStep(k => Math.min(6, k + 1))} />}
+    {step > cur && step < 7 && !(step === 6 && imp.stage === 'Received') ? <div className="na-box"><h3>Step {step + 1} isn't open yet</h3><p>Finish <b>step {cur + 1}: {PO_STEPS[cur]}</b> first.</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
+      : step === 7 && imp.stage !== 'Received' ? <div className="na-box"><h3>Returns open after the purchase entry</h3><p>Damaged, wrong or short-received parts are returned or claimed once the goods are entered (step 6).</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
+      : <C imp={imp} next={() => setStep(k => Math.min(7, k + 1))} />}
   </div>
 }
 
@@ -194,7 +195,7 @@ function StepLC({ imp, next }) {
     <div className="seg" role="group" aria-label="Payment method">{[['LC', 'Letter of credit'], ['TT', 'TT advance (no L/C)']].map(([k, l]) => <button key={k} className={lc.mode === k ? 'on' : ''} disabled={!can} onClick={() => set({ mode: k })}>{l}</button>)}</div>
     {lc.mode === 'LC' ? <>
       <div className="form2">
-        <Field label="Status"><select value={lc.status} disabled={!can} onChange={e => set({ status: e.target.value })}>{LC_STATES.map(x => <option key={x}>{x}</option>)}</select></Field>
+        <Field label="Status"><select value={lc.status} disabled={!can} onChange={e => set({ status: e.target.value })}>{LC_STATES.filter(x => x !== 'Retired' || lc.status === 'Retired').map(x => <option key={x}>{x}</option>)}</select></Field>
         {F('bank', 'Opening bank')}{F('no', 'L/C number')}
         {F('amountInr', 'L/C amount (₹)', 'number', '≈ ' + rs(lc.amountInr * rate) + ' · proforma ' + inr(sum(imp.lines, l => l.qty * l.inrRate)))}
         {F('margin', 'Margin %', 'number', 'Margin held ≈ ' + rs(lc.amountInr * rate * lc.margin / 100))}
@@ -204,10 +205,7 @@ function StepLC({ imp, next }) {
         {F('usance', 'Usance (days, 0 = at sight)', 'number')}
         {F('maturity', 'Maturity / payment due', 'date', lc.usance && lc.opened && !lc.maturity ? 'about ' + fmtDate(addDays(lc.opened, +lc.usance + 21)) : '')}
       </div>
-      <h4>Trust receipt / import loan</h4>
-      <div className="form2">
-        {F('loanNo', 'Loan no.')}{F('loanAmt', 'Loan amount (Rs)', 'number')}{F('interest', 'Interest % a year', 'number', lc.loanAmt ? '≈ ' + rs(lc.loanAmt * lc.interest / 1200) + ' a month' : '')}{F('loanDue', 'Loan due', 'date')}
-      </div>
+      <p className="muted small">Trust receipt / import loan and closing the L/C are in step 7, after the purchase entry.</p>
     </> : <div className="form2">
       {F('amountInr', 'TT amount (₹)', 'number', '≈ ' + rs(lc.amountInr * rate))}{F('bank', 'Remitting bank')}{F('ttRef', 'TT / SWIFT reference')}{F('ttPaidOn', 'Paid on', 'date')}
     </div>}
@@ -316,16 +314,54 @@ function StepEntry({ imp, next }) {
         <td className={'r ' + (sh ? 'red' : '')}>{sh || '—'}</td><td className="r">{rs2(r.unit)}</td><td className="r">{rs(got(r.itemId) * r.unit)}</td></tr> })}</tbody>
       <tfoot><tr className="big"><td>Total</td><td className="r">{sum(L.rows, r => r.qty)}</td><td className="r">{sum(L.rows, r => got(r.itemId))}</td><td className="r">{shortQty || '—'}</td><td /><td className="r">{rs(sum(L.rows, r => got(r.itemId) * r.unit))}</td></tr></tfoot>
     </table></div>
-    {shortQty > 0 && <p className="warn">{shortQty} pcs short. After posting, raise a "Short received" claim in step 7 so the supplier's bill is reduced.</p>}
+    {shortQty > 0 && <p className="warn">{shortQty} pcs short. After posting, raise a "Short received" claim in step 8 so the supplier's bill is reduced.</p>}
     {posted && <p className="info">Posted: stock added to {GODOWNS.find(g => g.id === imp.entry.godown)?.name}, average costs updated, supplier owed {rs(L.goods)}{imp.returns.length ? ' less returns' : ''}. Supplier balance now {rs(supplierBalance(s, imp.supplierId))}.</p>}
     <div className="endbar">
       {!posted && can && <Btn kind="primary" onClick={() => actions.postEntry(imp.id, e) && next()}>Post purchase entry</Btn>}
-      {posted && <Btn kind="primary" onClick={next}>Purchase returns →</Btn>}
+      {posted && <Btn kind="primary" onClick={next}>Next: L/C closed →</Btn>}
     </div>
   </Card>
 }
 
-// 7 · Purchase return / supplier claim
+// 7 · L/C closed: trust receipt / import loan, repaid and L/C retired
+function StepClose({ imp, next }) {
+  const { state: s, actions } = useStore(), can = useCan('po')
+  const [lc, setLc] = useState({ loanOn: imp.lc.loanOn || imp.entry?.date || '', repaidOn: '', closedOn: '', ...imp.lc })
+  const set = p => setLc(x => ({ ...x, ...p }))
+  const closed = imp.lc.status === 'Retired'
+  const F = (k, label, type = 'text', hint) => <Field label={label} hint={hint}><input type={type} value={lc[k] ?? ''} disabled={!can || closed} onChange={e => set({ [k]: type === 'number' ? +e.target.value : e.target.value })} /></Field>
+  const days = lc.loanOn ? daysBetween(lc.loanOn, lc.repaidOn || todayISO()) : 0
+  const interest = Math.round((+lc.loanAmt || 0) * (+lc.interest || 0) * Math.max(0, days) / 36500)
+  const overdue = lc.loanDue && !lc.repaidOn && lc.loanDue < todayISO()
+  if (imp.lc.mode === 'TT') return <Card title="7 · L/C closed" action={<Badge tone="ok">Paid by TT</Badge>}>
+    <p>This order was paid by TT advance, so there is no L/C or import loan to close.</p>
+    <div className="endbar"><Btn kind="primary" onClick={next}>Purchase returns →</Btn></div>
+  </Card>
+  const needRepay = lc.loanAmt > 0 && !lc.repaidOn
+  const close = () => actions.updateImport(imp.id, { lc: { ...lc, status: 'Retired', closedOn: lc.closedOn || todayISO() } }, 'L/C ' + (lc.no || '') + ' closed')
+  return <Card title="7 · L/C closed" action={<Badge tone={closed ? 'ok' : overdue ? 'alert' : 'warn'}>{closed ? 'Closed' : overdue ? 'Loan overdue' : 'Open'}</Badge>}>
+    <p className="muted small">After the goods are in, the bank's trust receipt (import loan) is repaid and the L/C is retired. {lc.no && <>L/C <b>{lc.no}</b> · {lc.bank}.</>}</p>
+    <h4>Trust receipt / import loan</h4>
+    <div className="form2">
+      {F('loanNo', 'Loan no.')}{F('loanAmt', 'Loan amount (Rs)', 'number')}
+      {F('interest', 'Interest % a year', 'number', lc.loanAmt ? '≈ ' + rs(lc.loanAmt * lc.interest / 1200) + ' a month' : '')}
+      {F('loanOn', 'Loan taken on', 'date')}
+      {F('loanDue', 'Loan due', 'date', overdue ? 'Past due — penal interest may apply' : '')}
+      {F('repaidOn', 'Loan repaid on', 'date')}
+    </div>
+    {lc.loanAmt > 0 && lc.loanOn && <p className={overdue ? 'warn' : 'info'}>Interest {lc.repaidOn ? 'paid' : 'so far'}: <b>{rs(interest)}</b> for {days} days at {lc.interest || 0}%.</p>}
+    <h4>Close the L/C</h4>
+    <div className="form2">{F('closedOn', 'L/C closed / retired on', 'date')}</div>
+    {closed && <p className="info">L/C closed {fmtDate(imp.lc.closedOn)}{imp.lc.repaidOn ? ' · loan repaid ' + fmtDate(imp.lc.repaidOn) : ''}.</p>}
+    <div className="endbar">
+      {can && !closed && <Btn onClick={() => actions.updateImport(imp.id, { lc }, 'Loan details saved')}>Save</Btn>}
+      {can && !closed && (needRepay ? <span className="muted small">Enter the date the loan was repaid, then close the L/C.</span> : <Btn kind="primary" onClick={() => close() && next()}>Close L/C</Btn>)}
+      {closed && <Btn kind="primary" onClick={next}>Purchase returns →</Btn>}
+    </div>
+  </Card>
+}
+
+// 8 · Purchase return / supplier claim
 function StepReturn({ imp }) {
   const { state: s, actions } = useStore(), can = useCan('ret')
   const L = landed(s, imp), I = itemMap(s), rate = L.rate
@@ -334,7 +370,7 @@ function StepReturn({ imp }) {
   const done = (id, short) => sum(imp.returns.flatMap(x => x.lines).filter(x => x.itemId === id && (short ? x.reason === 'Short received' : x.reason !== 'Short received')), x => x.qty)
   const avail = l => { const ord = imp.lines.find(x => x.itemId === l.itemId).qty, got = imp.entry.received[l.itemId] ?? ord; return l.reason === 'Short received' ? ord - got - done(l.itemId, true) : got - done(l.itemId, false) }
   const value = sum(r.lines, l => l.qty * imp.lines.find(x => x.itemId === l.itemId).inrRate * rate)
-  return <Card title="7 · Purchase return" action={<Badge tone={imp.returns.length ? 'info' : 'mute'}>{imp.returns.length ? imp.returns.length + ' posted' : 'None'}</Badge>}>
+  return <Card title="8 · Purchase return" action={<Badge tone={imp.returns.length ? 'info' : 'mute'}>{imp.returns.length ? imp.returns.length + ' posted' : 'None'}</Badge>}>
     {imp.returns.length > 0 && <div className="scroll"><table className="tbl">
       <thead><tr><th>Debit note</th><th>Date</th><th>Parts</th><th className="r">Claim value</th><th>Status</th><th></th></tr></thead>
       <tbody>{imp.returns.map(x => <tr key={x.no}><td><b>{x.no}</b></td><td>{fmtDate(x.date)}</td>

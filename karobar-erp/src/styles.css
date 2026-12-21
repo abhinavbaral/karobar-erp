@@ -243,7 +243,8 @@ button.stat { text-align: left; border: 2px solid transparent; font: inherit; co
 
 /* purchase order flow */
 .dots { display: flex; gap: 4px } .dots span { flex: 1; height: 6px; border-radius: 99px; background: var(--line) } .dots .done { background: var(--accent) } .dots .now { background: var(--red) }
-.postep { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px }
+.postep { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px }
+.postep button { padding: 9px 7px; gap: 6px } .postep .n { width: 22px; height: 22px; font-size: 12px }
 .postep button { width: 100%; height: 100%; display: flex; gap: 8px; align-items: flex-start; text-align: left; background: var(--panel); border: 2px solid transparent; border-radius: 10px; padding: 10px; cursor: pointer; font: inherit; color: inherit }
 .postep .n { flex: none; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 13px; background: var(--line); color: var(--ink) }
 .postep .t { font-size: 13px; font-weight: 600; line-height: 1.25 } .postep small { display: block; font-weight: 400; color: var(--mute); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere }
