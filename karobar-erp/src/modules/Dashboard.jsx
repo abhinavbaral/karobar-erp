@@ -4,7 +4,7 @@ import { docTotals, aging, stockValue, totalStock, IMPORT_STAGES, partnerMap, it
 import { short, rs, sum, addDays, todayISO, daysBetween, fmtDate } from '../lib/format.js'
 import { Card, Stat, Columns, Badge, Steps, Bars, Btn } from '../components/ui.jsx'
 import { salesmen } from '../store/calc.js'
-import { Attention, QuickLinks, RecentActivity } from './CockpitPanels.jsx'
+import { Attention, QuickLinks, RecentActivity, ForexCard } from './CockpitPanels.jsx'
 
 export default function Dashboard({ go }) {
   const { state: s, user } = useStore()
@@ -66,7 +66,7 @@ export default function Dashboard({ go }) {
         <Card title="Daily sales, last 30 days" action={<span className="muted">today in red</span>}>
           <Columns data={d.daily} fmt={rs} />
         </Card>
-        <Card title="Approvals inbox" action={<Btn onClick={() => go('transactions')}>Open orders</Btn>}>
+        <Card title="Approvals inbox" action={<Btn onClick={() => go('sales')}>Open orders</Btn>}>
           {['Pending Supervisor', 'Pending Owner', 'To Pick', 'To Bill'].map(st => {
             const list = d.pending.filter(x => x.status === st)
             return <div className="inbox" key={st}>
@@ -103,7 +103,10 @@ export default function Dashboard({ go }) {
         </Card>
       </div>
 
-      <RecentActivity go={go} />
+      <div className="grid g-main">
+        <RecentActivity go={go} />
+        <ForexCard />
+      </div>
     </div>
   )
 }
