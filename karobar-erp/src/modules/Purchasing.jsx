@@ -243,7 +243,7 @@ function PostButton({ imp, lc, kind, amount, can, onBefore, disabledWhy }) {
   const { state: s, actions } = useStore()
   const [open, setOpen] = useState(false)
   const no = imp.lc.posts?.[kind], jv = no && (s.journals || []).find(j => j.no === no)
-  if (jv) return <div className="posted"><Badge tone="ok">Posted</Badge> <b>{jv.no}</b> · {fmtDate(jv.date)} · {rs(jv.lines.reduce((a, l) => a + l[1], 0))} · {(jv.lines.map(l => l[0]).find(a => a.startsWith('Bank — ')) || jv.lines.find(l => l[1])[0]).replace('Bank — ', '')}
+  if (jv) return <div className="posted"><Badge tone="ok">Posted</Badge> <b>{jv.no}</b> · {fmtDate(jv.date)} · {rs(jv.lines.reduce((a, l) => a + l[1], 0))} · {(jv.lines.map(l => l[0]).find(a => /^(Bank|STDL) — |^Cash in Hand$/.test(a)) || jv.lines.find(l => l[1])[0]).replace('Bank — ', '')}
     {can && imp.lc.status !== 'Retired' && <button type="button" className="linkbtn" onClick={() => actions.reverseJournal(jv.no)}> Reverse</button>}</div>
   return <>
     {can && <Btn className="sm" disabled={!(amount > 0) || !!disabledWhy} title={disabledWhy || ''} onClick={() => setOpen(true)}>Post</Btn>}
@@ -259,18 +259,25 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
   const startDate = kind === 'loan' && lc.loanOn ? lc.loanOn : todayISO()
   const interestFor = d => lc.loanOn ? Math.round((+lc.loanAmt || 0) * (+lc.interest || 0) * Math.max(0, daysBetween(lc.loanOn, d)) / 36500) : 0
   const [o, setO] = useState({ to: 'bank' })
+  const canSource = ['margin', 'commission', 'repay'].includes(kind)
+  const [src, setSrc] = useState('bank'), [stdlNo, setStdlNo] = useState('')
   const [f, setF] = useState({ date: startDate, bankId: startBank, text: P.text(imp, lc, { to: 'bank' }), int: interestFor(startDate), intEdited: false })
-  const noBank = P.noBank && P.noBank(o)
+  const noBank = (P.noBank && P.noBank(o)) || (canSource && src === 'cash')
   const amt = Math.round(amount), int = Math.round(+f.int || 0)
-  const lines = P.lines({ bank: bankLedger(s, f.bankId), amt, int, imp, o }).filter(l => l[1] || l[2])
+  const stdlBank = bankAccounts(s).find(b => b.id === f.bankId)?.bank || lc.bank || 'Bank'
+  const payAcc = canSource && src === 'cash' ? 'Cash in Hand' : canSource && src === 'stdl' ? 'STDL — ' + stdlBank : bankLedger(s, f.bankId)
+  const lines = P.lines({ bank: payAcc, amt, int, imp, o }).filter(l => l[1] || l[2])
   const setDate = d => setF(x => ({ ...x, date: d, int: x.intEdited ? x.int : interestFor(d) }))
   const pickChoice = v => { setO({ to: v }); setF(x => ({ ...x, text: P.text(imp, lc, { to: v }) })) }
-  const post = () => { if (onBefore && !onBefore()) return; if (actions.postJournal({ date: f.date, text: f.text, lines, importId: imp.id, kind })) onClose() }
+  const text = f.text + (canSource && src === 'stdl' && stdlNo.trim() ? ' · STDL ' + stdlNo.trim() : '')
+  const post = () => { if (onBefore && !onBefore()) return; if (actions.postJournal({ date: f.date, text, lines, importId: imp.id, kind })) onClose() }
   return <Drawer title={P.title} sub={(lc.no || imp.no) + ' · ' + (lc.bank || '')} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={post}>Post journal</Btn></>}>
     {P.choice && <Field label={P.choice.label}><div className="seg" role="group" aria-label={P.choice.label}>{P.choice.options.map(([k, l]) => <button key={k} type="button" className={o.to === k ? 'on' : ''} onClick={() => pickChoice(k)}>{l}</button>)}</div></Field>}
+    {canSource && <Field label="Paid from"><div className="seg" role="group" aria-label="Paid from">{[['bank', 'Bank account'], ['cash', 'Cash'], ['stdl', 'STDL (short term loan)']].map(([k, l]) => <button key={k} type="button" className={src === k ? 'on' : ''} onClick={() => setSrc(k)}>{l}</button>)}</div></Field>}
     <div className="form2">
       <Field label="Date"><input type="date" value={f.date} onChange={e => setDate(e.target.value)} aria-label="Date" /></Field>
-      {!noBank && <BankSelect label={kind === 'release' ? 'Released into' : 'Paid from'} value={f.bankId} onChange={v => setF({ ...f, bankId: v })} />}
+      {!noBank && <BankSelect label={kind === 'release' ? 'Released into' : canSource && src === 'stdl' ? 'STDL from bank' : 'Paid from'} value={f.bankId} onChange={v => setF({ ...f, bankId: v })} />}
+      {canSource && src === 'stdl' && <Field label="STDL no." hint={'Posts to "STDL — ' + stdlBank + '", a loan you owe the bank'}><input value={stdlNo} onChange={e => setStdlNo(e.target.value)} placeholder="Optional" aria-label="STDL number" /></Field>}
       {P.interest && <Field label="Interest (Rs)" hint={`Worked out: ${rs(interestFor(f.date))} for ${lc.loanOn ? daysBetween(lc.loanOn, f.date) : 0} days at ${lc.interest || 0}% — change it to what the bank actually charged`}>
         <input type="number" min="0" value={f.int} onChange={e => setF({ ...f, int: e.target.value, intEdited: true })} aria-label="Interest amount" /></Field>}
     </div>

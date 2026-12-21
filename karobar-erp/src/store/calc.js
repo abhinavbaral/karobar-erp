@@ -219,9 +219,9 @@ export function settle(s, pid) {
   return invs
 }
 
-export const accType = a => ACCOUNT_TYPE[a] || (a.startsWith('Expense — ') ? 'Expense' : a.startsWith('Bank — ') ? 'Asset' : 'Other')
+export const accType = a => ACCOUNT_TYPE[a] || (a.startsWith('Expense — ') ? 'Expense' : a.startsWith('Bank — ') ? 'Asset' : a.startsWith('STDL — ') ? 'Liability' : 'Other')
 // every account a journal line may use
-export const accountList = (s, cats = []) => [...new Set([...Object.keys(ACCOUNT_TYPE), 'Cash in Hand', ...bankAccounts(s).map(b => 'Bank — ' + b.name), ...cats.map(c => 'Expense — ' + c), ...trialBalance(s).map(a => a.name)])].sort()
+export const accountList = (s, cats = []) => [...new Set([...Object.keys(ACCOUNT_TYPE), 'Cash in Hand', ...bankAccounts(s).map(b => 'Bank — ' + b.name), ...[...new Set(bankAccounts(s).map(b => b.bank).filter(Boolean))].map(b => 'STDL — ' + b), ...cats.map(c => 'Expense — ' + c), ...trialBalance(s).map(a => a.name)])].sort()
 // one account's ledger with running balance (debit positive), oldest first
 export function ledger(s, account) {
   let run = 0
