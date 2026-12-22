@@ -1,92 +1,336 @@
+// Inventory: Karobar's parts list plus LekhaKhata's stock masters (Inventory Info):
+// Stock Items (one at a time or Multiple), Stock Groups, Units, Godowns and the Stock Summary.
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { totalStock, stockValue } from '../store/calc.js'
-import { rs, short, fmtDate, sum, num } from '../lib/format.js'
-import { Btn, Badge, Drawer, Field, Search, Stat, Empty } from '../components/ui.jsx'
-import { GODOWNS } from '../store/seed.js'
+import { groupOfLedger, groupSubtree as ledgerGroupSubtree, groupByName } from '../store/groups.js'
+import { godownList, godownName, mainGodown, unitList, unitOf, groupList, stockGroupTree, stockGroupSubtree, stockDeleteBlock, itemUsed, stockSummary, itemVat, vatLabel, STD_VAT } from '../store/stock.js'
+import { rs, short, fmtDate, sum, num, todayISO } from '../lib/format.js'
+import { Btn, Badge, Drawer, Field, Search, Stat, Empty, Tabs } from '../components/ui.jsx'
 import { takeIntent } from '../lib/intent.js'
 
+const EDIT = ['Owner', 'Store']
+const FY_START = '2026-07-16'
+
+// ledgers an item's sales can count in: anything under Sales Accounts
+function salesLedgers(s) {
+  const ids = ledgerGroupSubtree(s, groupByName(s, 'Sales Accounts').id)
+  return [...new Set(['Sales — Spare Parts', ...(s.ledgers || []).filter(l => l.active !== false && ids.includes(groupOfLedger(s, l.name)?.id)).map(l => l.name)])]
+}
+const vatModeOf = r => r == null || r === '' ? 'std' : +r === 0 ? 'exempt' : 'other'
+const GroupOptions = ({ s, none = '(no group)' }) => <><option value="">{none}</option>{stockGroupTree(s).map(g => <option key={g.id} value={g.id}>{'\u00a0\u00a0\u00a0'.repeat(g.depth)}{g.name}</option>)}</>
+
 export default function Inventory() {
+  const { user } = useStore()
+  const [tab, setTab] = useState(() => takeIntent('new-item') ? 'new' : 'items')
+  const can = EDIT.includes(user.role)
+  return <div className="page">
+    <div className="ph"><div><h1>Inventory</h1></div></div>
+    <Tabs value={tab === 'new' ? 'items' : tab} onChange={setTab} tabs={[['items', 'Stock items'], ...(can ? [['multi', 'Multiple stock items']] : []), ['groups', 'Stock groups'], ['units', 'Units'], ['godowns', 'Godowns'], ['summary', 'Stock summary']]} />
+    {(tab === 'items' || tab === 'new') && <Items startNew={tab === 'new'} />}
+    {tab === 'multi' && can && <MultiItems />}
+    {tab === 'groups' && <StockGroups />}
+    {tab === 'units' && <Units />}
+    {tab === 'godowns' && <Godowns />}
+    {tab === 'summary' && <StockSummary />}
+  </div>
+}
+
+// ---------------- Stock items ----------------
+function Items({ startNew }) {
   const { state: s, user } = useStore()
-  const [q, setQ] = useState(''), [brand, setBrand] = useState(''), [cat, setCat] = useState(''), [onlyLow, setOnlyLow] = useState(() => takeIntent('low-stock'))
-  const [open, setOpen] = useState(null), [create, setCreate] = useState(() => takeIntent('new-item'))
-  const brands = [...new Set(s.items.map(i => i.brand))].sort(), cats = [...new Set(s.items.map(i => i.cat))].sort()
+  const [q, setQ] = useState(''), [brand, setBrand] = useState(''), [grp, setGrp] = useState(''), [onlyLow, setOnlyLow] = useState(() => takeIntent('low-stock'))
+  const [open, setOpen] = useState(null), [create, setCreate] = useState(startNew)
+  const G = godownList(s), brands = [...new Set(s.items.map(i => i.brand).filter(Boolean))].sort()
   const showCost = ['Owner', 'Store', 'Accountant'].includes(user.role)
+  const inGrp = grp ? new Set(stockGroupSubtree(s, grp)) : null
   const rows = useMemo(() => s.items.filter(i =>
-    (!q || (i.code + ' ' + i.name + ' ' + i.fits + ' ' + i.brand).toLowerCase().includes(q.toLowerCase())) &&
-    (!brand || i.brand === brand) && (!cat || i.cat === cat) && (!onlyLow || totalStock(i) <= i.reorder)), [s.items, q, brand, cat, onlyLow])
+    (!q || (i.code + ' ' + i.name + ' ' + (i.fits || '') + ' ' + (i.brand || '')).toLowerCase().includes(q.toLowerCase())) &&
+    (!brand || i.brand === brand) && (!inGrp || inGrp.has(i.groupId)) && (!onlyLow || totalStock(i) <= i.reorder)), [s.items, q, brand, grp, onlyLow])
   const low = s.items.filter(i => totalStock(i) <= i.reorder).length
   const inbound = itemId => sum(s.imports.filter(m => m.stage !== 'Received'), m => sum(m.lines.filter(l => l.itemId === itemId), l => l.qty))
-
-  return <div className="page">
-    <div className="ph">
-      <div><h1>Inventory</h1><p className="muted">Parts by brand, category and vehicle fitment, across both godowns. Costs are weighted-average landed cost.</p></div>
-      {['Owner', 'Store'].includes(user.role) && <Btn kind="primary" onClick={() => setCreate(true)}>Add part</Btn>}
-    </div>
+  return <>
+    <div className="row between"><span />{EDIT.includes(user.role) && <Btn kind="primary" onClick={() => setCreate(true)}>Create stock item</Btn>}</div>
     <div className="stats">
-      <Stat label="Parts in catalogue" value={s.items.length} sub={brands.length + ' brands'} />
+      <Stat label="Stock items" value={s.items.length} sub={groupList(s).length + ' groups · ' + brands.length + ' brands'} />
       {showCost && <Stat label="Stock value" value={short(stockValue(s))} sub="at landed cost" />}
-      {GODOWNS.map(g => <Stat key={g.id} label={g.name} value={num(sum(s.items, i => i.stock[g.id] || 0)) + ' pcs'} sub={showCost ? short(sum(s.items, i => (i.stock[g.id] || 0) * i.cost)) : ''} />)}
+      {G.map(g => <Stat key={g.id} label={g.name} value={num(sum(s.items, i => i.stock[g.id] || 0))} sub={showCost ? short(sum(s.items, i => (i.stock[g.id] || 0) * i.cost)) : ''} />)}
       <Stat label="At/below reorder" value={low} tone={low ? 'down' : ''} onClick={() => setOnlyLow(!onlyLow)} sub={onlyLow ? 'showing only these — tap to clear' : 'tap to filter'} />
     </div>
     <div className="filters">
       <Search value={q} onChange={setQ} placeholder="Part no., name or vehicle (e.g. Splendor)" />
+      <select value={grp} onChange={e => setGrp(e.target.value)} aria-label="Filter by stock group"><GroupOptions s={s} none="All stock groups" /></select>
       <select value={brand} onChange={e => setBrand(e.target.value)} aria-label="Brand"><option value="">All brands</option>{brands.map(b => <option key={b}>{b}</option>)}</select>
-      <select value={cat} onChange={e => setCat(e.target.value)} aria-label="Category"><option value="">All categories</option>{cats.map(b => <option key={b}>{b}</option>)}</select>
     </div>
     <div className="scroll"><table className="tbl stack">
-      <thead><tr><th>Part no.</th><th>Description</th><th>Brand</th><th>Fits</th>{GODOWNS.map(g => <th key={g.id} className="r">{g.id}</th>)}<th className="r">Inbound</th>{showCost && <th className="r">Cost</th>}<th className="r">Dealer price</th><th></th></tr></thead>
+      <thead><tr><th>Part no.</th><th>Description</th><th>Brand</th><th>Fits</th>{G.map(g => <th key={g.id} className="r">{g.id}</th>)}<th className="r">Inbound</th>{showCost && <th className="r">Cost</th>}<th className="r">Dealer price</th><th></th></tr></thead>
       <tbody>{rows.map(i => { const t = totalStock(i), inb = inbound(i.id); return <tr key={i.id} className="click" onClick={() => setOpen(i.id)}>
-        <td><b>{i.code}</b></td><td>{i.name}<br /><small className="muted">{i.cat}</small></td><td>{i.brand}</td><td>{i.fits}</td>
-        {GODOWNS.map(g => <td key={g.id} className="r">{i.stock[g.id] || 0}</td>)}
+        <td><b>{i.code}</b></td><td>{i.name}<br /><small className="muted">{i.cat || 'No group'} · {unitOf(s, i).symbol}{i.vatRate != null ? ' · VAT ' + vatLabel(i) : ''}</small></td><td>{i.brand}</td><td>{i.fits}</td>
+        {G.map(g => <td key={g.id} className="r">{i.stock[g.id] || 0}</td>)}
         <td className="r">{inb || '—'}</td>{showCost && <td className="r">{rs(i.cost)}</td>}<td className="r">{rs(i.price)}</td>
         <td>{t <= i.reorder ? <Badge tone="alert">Low</Badge> : null}</td></tr> })}</tbody>
     </table></div>
-    {!rows.length && <Empty>No parts match.</Empty>}
+    {!rows.length && <Empty>No stock items match.</Empty>}
     {open && <ItemView id={open} onClose={() => setOpen(null)} showCost={showCost} />}
     {create && <ItemEdit onClose={() => setCreate(false)} />}
-  </div>
+  </>
 }
 
 function ItemView({ id, onClose, showCost }) {
   const { state: s, user, actions } = useStore()
   const it = s.items.find(i => i.id === id)
-  const [tr, setTr] = useState({ from: 'DMK', to: 'BTM', qty: 1 }), [edit, setEdit] = useState(false)
+  const G = godownList(s)
+  const [tr, setTr] = useState({ from: G[0]?.id, to: G[1]?.id || G[0]?.id, qty: 1 }), [edit, setEdit] = useState(false)
+  if (!it) return null
   const moves = s.moves.filter(m => m.itemId === id).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 40)
-  const sold90 = -sum(s.moves.filter(m => m.itemId === id && m.qty < 0 && !m.ref.startsWith('TRF')), m => m.qty)
+  const sold90 = -sum(s.moves.filter(m => m.itemId === id && m.qty < 0 && !String(m.ref).startsWith('TRF')), m => m.qty)
   const perMonth = sold90 / 3, cover = perMonth ? totalStock(it) / perMonth : Infinity
   if (edit) return <ItemEdit item={it} onClose={() => setEdit(false)} />
-  return <Drawer wide title={`${it.code} · ${it.name}`} sub={`${it.brand} · ${it.cat} · fits ${it.fits}`} onClose={onClose}
-    foot={['Owner', 'Store'].includes(user.role) && <Btn onClick={() => setEdit(true)}>Edit part</Btn>}>
+  return <Drawer wide title={`${it.code} · ${it.name}`} sub={[it.brand, it.cat || 'No group', unitOf(s, it).symbol, it.fits && 'fits ' + it.fits].filter(Boolean).join(' · ')} onClose={onClose}
+    foot={EDIT.includes(user.role) && <Btn onClick={() => setEdit(true)}>Alter item</Btn>}>
     <div className="stats">
-      {GODOWNS.map(g => <Stat key={g.id} label={g.name} value={it.stock[g.id] || 0} />)}
+      {G.map(g => <Stat key={g.id} label={g.name} value={it.stock[g.id] || 0} />)}
       <Stat label="Sold last 90 days" value={sold90} sub={`≈ ${perMonth.toFixed(0)} a month`} />
       <Stat label="Stock cover" value={cover === Infinity ? '—' : cover.toFixed(1) + ' months'} tone={cover < 1 ? 'down' : ''} sub={`reorder at ${it.reorder}`} />
     </div>
     <div className="kv">
       {showCost && <span>Landed cost <b>{rs(it.cost)}</b></span>}<span>Dealer price <b>{rs(it.price)}</b></span><span>MRP <b>{rs(it.mrp)}</b></span>
-      {showCost && <span>Margin <b>{((it.price - it.cost) / it.price * 100).toFixed(1)}%</b></span>}<span>Supplier rate <b>₹ {it.inr}</b></span>
+      {showCost && it.price > 0 && <span>Margin <b>{((it.price - it.cost) / it.price * 100).toFixed(1)}%</b></span>}<span>Supplier rate <b>₹ {it.inr}</b></span>
+      <span>VAT <b>{vatLabel(it)}</b></span><span>Sales count in <b>{it.salesLedger || 'Sales — Spare Parts'}</b></span>
+      {it.opening && <span>Opening <b>{it.opening.qty} {unitOf(s, it).symbol} × {rs(it.opening.rate)}</b> in {godownName(s, it.opening.godown)}</span>}
     </div>
-    {['Owner', 'Store'].includes(user.role) && <div className="transfer">
+    {EDIT.includes(user.role) && G.length > 1 && <div className="transfer">
       <h4>Transfer between godowns</h4>
       <div className="row">
-        <select value={tr.from} onChange={e => setTr({ ...tr, from: e.target.value, to: e.target.value === 'DMK' ? 'BTM' : 'DMK' })} aria-label="From godown">{GODOWNS.map(g => <option key={g.id} value={g.id}>{g.id}</option>)}</select>
-        <span>→ {tr.to}</span>
+        <select value={tr.from} onChange={e => setTr({ ...tr, from: e.target.value })} aria-label="From godown">{G.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+        <span>→</span>
+        <select value={tr.to} onChange={e => setTr({ ...tr, to: e.target.value })} aria-label="To godown">{G.filter(g => g.id !== tr.from).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
         <input type="number" min="1" value={tr.qty} onChange={e => setTr({ ...tr, qty: +e.target.value })} aria-label="Quantity" />
-        <Btn kind="primary" onClick={() => actions.transfer(id, tr.from, tr.to, tr.qty)}>Move</Btn>
+        <Btn kind="primary" onClick={() => actions.transfer(id, tr.from, tr.to === tr.from ? G.find(g => g.id !== tr.from).id : tr.to, tr.qty)}>Move</Btn>
       </div>
     </div>}
-    <h4>Stock ledger</h4>
+    <h4>Stock item vouchers</h4>
     <div className="scroll"><table className="tbl"><thead><tr><th>Date</th><th>Reference</th><th>Godown</th><th className="r">In</th><th className="r">Out</th></tr></thead>
-      <tbody>{moves.map((m, i) => <tr key={i}><td>{fmtDate(m.date)}</td><td>{m.ref}</td><td>{m.godown}</td><td className="r green">{m.qty > 0 ? m.qty : ''}</td><td className="r">{m.qty < 0 ? -m.qty : ''}</td></tr>)}</tbody></table></div>
+      <tbody>{moves.map((m, i) => <tr key={i}><td>{fmtDate(m.date)}</td><td>{m.ref}</td><td>{godownName(s, m.godown)}</td><td className="r green">{m.qty > 0 ? m.qty : ''}</td><td className="r">{m.qty < 0 ? -m.qty : ''}</td></tr>)}</tbody></table></div>
   </Drawer>
 }
 
 function ItemEdit({ item, onClose }) {
-  const { actions } = useStore()
-  const [f, setF] = useState(item || { code: '', name: '', brand: '', cat: '', fits: '', unit: 'pcs', inr: 0, cost: 0, price: 0, mrp: 0, reorder: 10 })
-  const F = (k, label, type = 'text') => <Field label={label}><input type={type} value={f[k]} onChange={e => setF({ ...f, [k]: type === 'number' ? +e.target.value : e.target.value })} /></Field>
-  return <Drawer title={item ? 'Edit ' + item.code : 'Add part'} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => { if (!f.code) return; actions.saveItem(f); onClose() }}>Save</Btn></>}>
-    <div className="form2">{F('code', 'Part number')}{F('name', 'Description')}{F('brand', 'Brand')}{F('cat', 'Category')}{F('fits', 'Fits vehicle')}{F('inr', 'Supplier rate (₹)', 'number')}{F('price', 'Dealer price (Rs)', 'number')}{F('mrp', 'MRP (Rs)', 'number')}{F('reorder', 'Reorder level', 'number')}</div>
+  const { state: s, actions } = useStore()
+  const used = item ? itemUsed(s, item.id) : false
+  const [f, setF] = useState(() => ({ code: '', name: '', brand: '', fits: '', groupId: '', unit: 'pcs', inr: 0, price: 0, mrp: 0, reorder: 10, vatRate: null, salesLedger: '', ...item,
+    opening: item?.opening ? { ...item.opening } : { qty: '', rate: '', godown: mainGodown(s).id } }))
+  const [vm, setVm] = useState(vatModeOf(item?.vatRate))
+  const set = (k, v) => setF(x => ({ ...x, [k]: v }))
+  const setOp = (k, v) => setF(x => ({ ...x, opening: { ...x.opening, [k]: v } }))
+  const F = (k, label, type = 'text') => <Field label={label}><input type={type} value={f[k] ?? ''} onChange={e => set(k, type === 'number' ? +e.target.value : e.target.value)} aria-label={label} /></Field>
+  const vatRate = vm === 'std' ? null : vm === 'exempt' ? 0 : f.vatRate
+  const save = () => { if (actions.saveItem({ ...f, vatRate, opening: +f.opening.qty ? f.opening : null })) onClose() }
+  const del = () => { if (actions.deleteStockMaster('item', item.id)) onClose() }
+  const why = item && stockDeleteBlock(s, 'item', item.id)
+  return <Drawer wide title={item ? 'Alter ' + item.code : 'Create stock item'} onClose={onClose}
+    foot={<>{item && <Btn onClick={del} title={why || ''} disabled={!!why}>Delete</Btn>}<Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={save}>Save</Btn></>}>
+    <div className="form2">
+      {F('code', 'Part no.')}{F('name', 'Name')}
+      <Field label="Under (stock group)"><select value={f.groupId || ''} onChange={e => set('groupId', e.target.value)} aria-label="Stock group"><GroupOptions s={s} /></select></Field>
+      <Field label="Unit"><select value={f.unit} disabled={used} onChange={e => set('unit', e.target.value)} aria-label="Unit">{unitList(s).map(u => <option key={u.id} value={u.id}>{u.symbol}{u.name ? ' — ' + u.name : ''}</option>)}</select></Field>
+      {F('brand', 'Brand')}{F('fits', 'Fits vehicle')}
+      {F('inr', 'Supplier rate (₹)', 'number')}{F('price', 'Dealer price (Rs)', 'number')}{F('mrp', 'MRP (Rs)', 'number')}{F('reorder', 'Reorder level', 'number')}
+      <Field label="VAT"><div className="row">
+        <select value={vm} onChange={e => setVm(e.target.value)} aria-label="VAT"><option value="std">Standard {STD_VAT}%</option><option value="exempt">Exempt</option><option value="other">Other</option></select>
+        {vm === 'other' && <input type="number" min="0" max="100" step="0.01" value={f.vatRate ?? ''} onChange={e => set('vatRate', e.target.value)} placeholder="%" aria-label="VAT rate" style={{ width: 90 }} />}
+      </div></Field>
+      <Field label="Sales count in" hint="Optional: this item's sales in their own account"><select value={f.salesLedger} onChange={e => set('salesLedger', e.target.value)} aria-label="Sales count in">
+        <option value="">Sales — Spare Parts (default)</option>{salesLedgers(s).filter(l => l !== 'Sales — Spare Parts').map(l => <option key={l}>{l}</option>)}</select></Field>
+    </div>
+    <h4>Opening stock</h4>
+    {used && <p className="muted small">This item already has stock movements, so its opening stock stays as it is.</p>}
+    <div className="form2">
+      <Field label="Quantity"><input type="number" min="0" value={f.opening.qty} disabled={used} onChange={e => setOp('qty', e.target.value)} aria-label="Opening quantity" /></Field>
+      <Field label="Rate (Rs)"><input type="number" min="0" value={f.opening.rate} disabled={used} onChange={e => setOp('rate', e.target.value)} aria-label="Opening rate" /></Field>
+      <Field label="In godown"><select value={f.opening.godown} disabled={used} onChange={e => setOp('godown', e.target.value)} aria-label="Opening godown">{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+      <Field label="Value"><input value={+f.opening.qty ? rs((+f.opening.qty) * (+f.opening.rate || 0)) : ''} disabled aria-label="Opening value" /></Field>
+    </div>
   </Drawer>
 }
+
+// ---------------- Multiple Stock Items ----------------
+const MFIELDS = ['code', 'name', 'groupId', 'unit', 'oq', 'orate', 'vm', 'vo', 'salesLedger', 'price']
+function MultiItems() {
+  const { state: s, actions } = useStore()
+  const [grp, setGrp] = useState('')
+  const [gen, setGen] = useState(0)
+  return <>
+    <div className="filters">
+      <Field label="Show items under"><select value={grp} onChange={e => setGrp(e.target.value)} aria-label="Show items under"><option value="">All stock groups</option><option value="-">(no group)</option>{stockGroupTree(s).map(g => <option key={g.id} value={g.id}>{'\u00a0\u00a0\u00a0'.repeat(g.depth)}{g.name}</option>)}</select></Field>
+      <span className="muted small">Type in the empty rows to add items. Only changed rows are saved, all together.</span>
+    </div>
+    <ItemGrid key={grp + ':' + gen} grp={grp} onSaved={() => setGen(n => n + 1)} actions={actions} />
+  </>
+}
+
+function ItemGrid({ grp, onSaved, actions }) {
+  const { state: s } = useStore()
+  const ids = grp && grp !== '-' ? new Set(stockGroupSubtree(s, grp)) : null
+  const toRow = it => ({ key: it.id, id: it.id, used: itemUsed(s, it.id), code: it.code, name: it.name, groupId: it.groupId || '', unit: it.unit,
+    oq: it.opening?.qty ?? '', orate: it.opening?.rate ?? '', og: it.opening?.godown || mainGodown(s).id, vm: vatModeOf(it.vatRate), vo: it.vatRate > 0 ? String(it.vatRate) : '', salesLedger: it.salesLedger || '', price: it.price, item: it })
+  const blank = k => ({ key: 'n' + k, id: null, used: false, code: '', name: '', groupId: ids ? grp : '', unit: 'pcs', oq: '', orate: '', og: mainGodown(s).id, vm: 'std', vo: '', salesLedger: '', price: '' })
+  const [rows, setRows] = useState(() => {
+    const r = s.items.filter(it => grp === '-' ? !it.groupId : !ids || ids.has(it.groupId)).sort((a, b) => a.code.localeCompare(b.code)).map(toRow)
+    return [...r.map(x => ({ ...x, orig: { ...x } })), ...[0, 1, 2].map(blank)]
+  })
+  const [bulk, setBulk] = useState({ field: 'vm', value: 'std' })
+  const changed = r => r.id ? MFIELDS.some(k => String(r[k] ?? '') !== String(r.orig[k] ?? '')) : !!(r.code.trim() || r.name.trim())
+  const edit = (key, p) => setRows(rs => {
+    const next = rs.map(r => r.key === key ? { ...r, ...p } : r)
+    // keep a blank row at the end
+    return next[next.length - 1].code || next[next.length - 1].name ? [...next, blank(Date.now())] : next
+  })
+  const pending = rows.filter(changed)
+  const save = () => {
+    const out = pending.map(r => ({ ...(r.item || {}), id: r.id || undefined, code: r.code, name: r.name, groupId: r.groupId || null, unit: r.unit,
+      vatRate: r.vm === 'std' ? null : r.vm === 'exempt' ? 0 : (r.vo === '' ? -1 : r.vo), salesLedger: r.salesLedger, price: +r.price || r.item?.price || 0,
+      opening: +r.oq ? { qty: +r.oq, rate: +r.orate || 0, godown: r.og } : null }))
+    if (actions.saveItems(out)) onSaved()
+  }
+  const BULK = {
+    groupId: { label: 'Stock group', options: [['', '(no group)'], ...stockGroupTree(s).map(g => [g.id, g.name])] },
+    unit: { label: 'Unit', options: unitList(s).map(u => [u.id, u.symbol]) },
+    vm: { label: 'VAT', options: [['std', `Standard (${STD_VAT}%)`], ['exempt', 'Exempt']] },
+    salesLedger: { label: 'Sales count in', options: [['', 'Sales — Spare Parts'], ...salesLedgers(s).filter(l => l !== 'Sales — Spare Parts').map(l => [l, l])] },
+  }
+  const applyBulk = () => setRows(rs => rs.map(r => r.id ? { ...r, [bulk.field]: bulk.field === 'unit' && r.used ? r.unit : bulk.value, ...(bulk.field === 'vm' ? { vo: '' } : {}) } : r))
+  const del = r => { if (actions.deleteStockMaster('item', r.id)) onSaved() }
+  const SL = salesLedgers(s)
+  return <>
+    {rows.some(r => r.id) && <div className="filters bulk-bar">
+      <span className="muted small">Set on every item shown:</span>
+      <select value={bulk.field} onChange={e => setBulk({ field: e.target.value, value: BULK[e.target.value].options[0]?.[0] ?? '' })} aria-label="Field to set">{Object.entries(BULK).map(([k, b]) => <option key={k} value={k}>{b.label}</option>)}</select>
+      <select value={bulk.value} onChange={e => setBulk({ ...bulk, value: e.target.value })} aria-label="Value to set">{BULK[bulk.field].options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+      <Btn onClick={applyBulk}>Apply</Btn>
+    </div>}
+    <div className="scroll"><table className="tbl grid-multi">
+      <thead><tr><th>#</th><th>Part no.</th><th>Item name</th><th>Stock group</th><th>Unit</th><th className="r">Opening qty</th><th className="r">Rate</th><th className="r">Opening value</th><th>VAT</th><th>Sales count in</th><th className="r">Dealer price</th><th /></tr></thead>
+      <tbody>{rows.map((r, i) => <tr key={r.key} className={changed(r) ? 'edited' : ''}>
+        <td className="muted">{r.id ? i + 1 : '+'}</td>
+        <td><input value={r.code} onChange={e => edit(r.key, { code: e.target.value })} placeholder={r.id ? '' : 'New…'} aria-label={'Row ' + (i + 1) + ' part no'} /></td>
+        <td><input value={r.name} onChange={e => edit(r.key, { name: e.target.value })} aria-label={'Row ' + (i + 1) + ' name'} /></td>
+        <td><select value={r.groupId} onChange={e => edit(r.key, { groupId: e.target.value })} aria-label={'Row ' + (i + 1) + ' group'}><GroupOptions s={s} /></select></td>
+        <td><select value={r.unit} disabled={r.used} onChange={e => edit(r.key, { unit: e.target.value })} aria-label={'Row ' + (i + 1) + ' unit'}>{unitList(s).map(u => <option key={u.id} value={u.id}>{u.symbol}</option>)}</select></td>
+        <td className="r"><input type="number" min="0" value={r.oq} disabled={r.used} onChange={e => edit(r.key, { oq: e.target.value })} aria-label={'Row ' + (i + 1) + ' opening qty'} /></td>
+        <td className="r"><input type="number" min="0" value={r.orate} disabled={r.used} onChange={e => edit(r.key, { orate: e.target.value })} aria-label={'Row ' + (i + 1) + ' rate'} /></td>
+        <td className="r muted">{+r.oq ? rs(+r.oq * (+r.orate || 0)) : ''}</td>
+        <td><div className="row nowrap"><select value={r.vm} onChange={e => edit(r.key, { vm: e.target.value })} aria-label={'Row ' + (i + 1) + ' VAT'}><option value="std">Std {STD_VAT}%</option><option value="exempt">Exempt</option><option value="other">Other</option></select>
+          {r.vm === 'other' && <input type="number" value={r.vo} onChange={e => edit(r.key, { vo: e.target.value })} placeholder="%" aria-label={'Row ' + (i + 1) + ' VAT rate'} style={{ width: 60 }} />}</div></td>
+        <td><select value={r.salesLedger} onChange={e => edit(r.key, { salesLedger: e.target.value })} aria-label={'Row ' + (i + 1) + ' sales count in'}><option value="">Sales — Spare Parts</option>{SL.filter(l => l !== 'Sales — Spare Parts').map(l => <option key={l}>{l}</option>)}</select></td>
+        <td className="r"><input type="number" min="0" value={r.price} onChange={e => edit(r.key, { price: e.target.value })} aria-label={'Row ' + (i + 1) + ' dealer price'} /></td>
+        <td>{r.id && <button type="button" className="linkbtn" title={stockDeleteBlock(s, 'item', r.id) || ''} disabled={!!stockDeleteBlock(s, 'item', r.id)} onClick={() => del(r)}>Delete</button>}</td>
+      </tr>)}</tbody>
+    </table></div>
+    <div className="endbar"><span className="muted small">{rows.filter(r => r.id).length} items{pending.length ? ' · ' + pending.length + ' changed' : ''}</span>
+      <Btn kind="primary" disabled={!pending.length} onClick={save}>Save {pending.length ? pending.length + ' row' + (pending.length === 1 ? '' : 's') : ''}</Btn></div>
+  </>
+}
+
+// ---------------- Stock groups, units, godowns (masters with a side form) ----------------
+function MasterShell({ list, form, can }) {
+  return <div className={can ? 'split' : ''}><div>{list}</div>{can && <div className="card side-form">{form}</div>}</div>
+}
+
+function StockGroups() {
+  const { state: s, user, actions } = useStore()
+  const can = EDIT.includes(user.role)
+  const blank = { id: null, name: '', alias: '', parentId: '', addQty: true }
+  const [f, setF] = useState(blank)
+  const count = id => s.items.filter(i => i.groupId === id).length
+  const qtyIn = id => { const ids = stockGroupSubtree(s, id); return sum(s.items.filter(i => ids.includes(i.groupId)), totalStock) }
+  return <MasterShell can={can} list={<div className="scroll"><table className="tbl">
+    <thead><tr><th>Stock group</th><th>Alias</th><th className="r">Items</th><th className="r">Qty on hand</th><th>Add up qty</th><th /></tr></thead>
+    <tbody>{stockGroupTree(s).map(g => <tr key={g.id} className={f.id === g.id ? 'row-hi' : ''}><td style={{ paddingLeft: 12 + g.depth * 18 }}>{g.name}</td><td className="muted">{g.alias}</td>
+      <td className="r">{count(g.id) || ''}</td><td className="r">{g.addQty ? num(qtyIn(g.id)) : '—'}</td><td>{g.addQty ? 'Yes' : 'No'}</td>
+      <td>{can && <button type="button" className="linkbtn" onClick={() => setF({ ...g, parentId: g.parentId || '' })}>Alter</button>}</td></tr>)}</tbody>
+  </table>{!groupList(s).length && <Empty>No stock groups yet.</Empty>}</div>}
+    form={<>
+      <h3>{f.id ? 'Alter stock group' : 'Create stock group'}</h3>
+      <Field label="Name"><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} aria-label="Stock group name" /></Field>
+      <Field label="Alias"><input value={f.alias} onChange={e => setF({ ...f, alias: e.target.value })} aria-label="Stock group alias" /></Field>
+      <Field label="Under"><select value={f.parentId} onChange={e => setF({ ...f, parentId: e.target.value })} aria-label="Parent group"><option value="">(Primary)</option>{stockGroupTree(s).filter(g => !f.id || !stockGroupSubtree(s, f.id).includes(g.id)).map(g => <option key={g.id} value={g.id}>{'\u00a0\u00a0\u00a0'.repeat(g.depth)}{g.name}</option>)}</select></Field>
+      <label className="tog"><input type="checkbox" checked={!!f.addQty} onChange={e => setF({ ...f, addQty: e.target.checked })} />Add up quantities of items <span className="muted small">(only when they share a unit)</span></label>
+      <div className="endbar">{f.id && <Btn onClick={() => { if (actions.deleteStockMaster('group', f.id)) setF(blank) }}>Delete</Btn>}{f.id && <Btn onClick={() => setF(blank)}>New instead</Btn>}<Btn kind="primary" onClick={() => { if (actions.saveStockGroup(f)) setF(blank) }}>Save</Btn></div>
+    </>} />
+}
+
+function Units() {
+  const { state: s, user, actions } = useStore()
+  const can = EDIT.includes(user.role)
+  const blank = { id: null, symbol: '', name: '', decimals: 0 }
+  const [f, setF] = useState(blank)
+  return <MasterShell can={can} list={<div className="scroll"><table className="tbl">
+    <thead><tr><th>Symbol</th><th>Formal name</th><th className="r">Decimal places</th><th className="r">Items</th><th /></tr></thead>
+    <tbody>{unitList(s).map(u => <tr key={u.id} className={f.id === u.id ? 'row-hi' : ''}><td><b>{u.symbol}</b></td><td>{u.name}</td><td className="r">{u.decimals}</td><td className="r">{s.items.filter(i => i.unit === u.id).length || ''}</td>
+      <td>{can && <button type="button" className="linkbtn" onClick={() => setF({ ...u })}>Alter</button>}</td></tr>)}</tbody>
+  </table></div>}
+    form={<>
+      <h3>{f.id ? 'Alter unit' : 'Create unit'}</h3>
+      <Field label="Symbol"><input value={f.symbol} onChange={e => setF({ ...f, symbol: e.target.value })} placeholder="pcs, set, kg" aria-label="Unit symbol" /></Field>
+      <Field label="Formal name"><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} aria-label="Unit formal name" /></Field>
+      <Field label="Decimal places"><select value={f.decimals} onChange={e => setF({ ...f, decimals: +e.target.value })} aria-label="Decimal places">{[0, 1, 2, 3].map(n => <option key={n} value={n}>{n}</option>)}</select></Field>
+      <div className="endbar">{f.id && <Btn onClick={() => { if (actions.deleteStockMaster('unit', f.id)) setF(blank) }}>Delete</Btn>}{f.id && <Btn onClick={() => setF(blank)}>New instead</Btn>}<Btn kind="primary" onClick={() => { if (actions.saveUnit(f)) setF(blank) }}>Save</Btn></div>
+    </>} />
+}
+
+function Godowns() {
+  const { state: s, user, actions } = useStore()
+  const can = EDIT.includes(user.role)
+  const blank = { id: null, name: '' }
+  const [f, setF] = useState(blank)
+  return <MasterShell can={can} list={<div className="scroll"><table className="tbl">
+    <thead><tr><th>Godown</th><th className="r">Items in stock</th><th className="r">Qty</th><th className="r">Value</th><th /></tr></thead>
+    <tbody>{godownList(s).map(g => <tr key={g.id} className={f.id === g.id ? 'row-hi' : ''}><td><b>{g.name}</b> {g.system && <Badge tone="info">Main</Badge>} <small className="muted">{g.id}</small></td>
+      <td className="r">{s.items.filter(i => i.stock[g.id]).length}</td><td className="r">{num(sum(s.items, i => i.stock[g.id] || 0))}</td><td className="r">{short(sum(s.items, i => (i.stock[g.id] || 0) * i.cost))}</td>
+      <td>{can && <button type="button" className="linkbtn" onClick={() => setF({ ...g })}>Alter</button>}</td></tr>)}</tbody>
+  </table></div>}
+    form={<>
+      <h3>{f.id ? 'Alter godown' : 'Create godown'}</h3>
+      <Field label="Name"><input value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="e.g. Itahari depot" aria-label="Godown name" /></Field>
+      <div className="endbar">{f.id && <Btn onClick={() => { if (actions.deleteStockMaster('godown', f.id)) setF(blank) }}>Delete</Btn>}{f.id && <Btn onClick={() => setF(blank)}>New instead</Btn>}<Btn kind="primary" onClick={() => { if (actions.saveGodown(f)) setF(blank) }}>Save</Btn></div>
+    </>} />
+}
+
+// ---------------- Stock Summary ----------------
+function StockSummary() {
+  const { state: s, user } = useStore()
+  const showCost = ['Owner', 'Store', 'Accountant'].includes(user.role)
+  const [from, setFrom] = useState(FY_START), [to, setTo] = useState(todayISO()), [gd, setGd] = useState('')
+  const [open, setOpen] = useState({})
+  const rows = useMemo(() => stockSummary(s, from, to, gd), [s, from, to, gd])
+  const groups = [...stockGroupTree(s), { id: null, name: 'Not in a group', depth: 0 }]
+  const inG = id => { const ids = id ? stockGroupSubtree(s, id) : [null]; return rows.filter(r => ids.includes(r.groupId ?? null)) }
+  const sameUnit = rs => new Set(rs.map(r => r.unit)).size === 1
+  const q = (rs, k, g) => g.addQty === false || !sameUnit(rs) ? '' : num(sum(rs, r => r[k]))
+  return <>
+    <div className="filters">
+      <Field label="From"><input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="From" /></Field>
+      <Field label="To"><input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="To" /></Field>
+      <Field label="Godown"><select value={gd} onChange={e => setGd(e.target.value)} aria-label="Godown"><option value="">All godowns</option>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+    </div>
+    <div className="scroll"><table className="tbl">
+      <thead><tr><th>Particulars</th><th className="r">Opening</th><th className="r">Inwards</th><th className="r">Outwards</th><th className="r">Closing</th>{showCost && <><th className="r">Rate</th><th className="r">Value</th></>}</tr></thead>
+      <tbody>{groups.filter(g => g.depth === 0 || true).flatMap(g => {
+        const own = g.id ? rows.filter(r => r.groupId === g.id) : rows.filter(r => !r.groupId), all = inG(g.id)
+        if (!all.length) return []
+        const isOpen = open[g.id ?? 'none']
+        return [<tr key={'g' + g.id} className="strong click" onClick={() => setOpen(o => ({ ...o, [g.id ?? 'none']: !isOpen }))}>
+          <td style={{ paddingLeft: 12 + g.depth * 18 }}>{own.length ? (isOpen ? '▾ ' : '▸ ') : ''}{g.name}</td>
+          <td className="r">{q(all, 'opening', g)}</td><td className="r">{q(all, 'inQ', g)}</td><td className="r">{q(all, 'outQ', g)}</td><td className="r">{q(all, 'closing', g)}</td>
+          {showCost && <><td /><td className="r">{short(sum(all, r => r.value))}</td></>}</tr>,
+        ...(isOpen ? own.map(r => <tr key={r.id} className={r.negative ? 'warnrow' : ''}><td style={{ paddingLeft: 30 + g.depth * 18 }}><i>{r.code}</i> <small className="muted">{r.name}</small> {r.reorder && <Badge tone="alert">Reorder</Badge>}</td>
+          <td className="r muted">{r.opening}</td><td className="r muted">{r.inQ || ''}</td><td className="r muted">{r.outQ || ''}</td><td className="r">{r.closing}</td>
+          {showCost && <><td className="r muted">{rs2(r.cost)}</td><td className="r">{rs(r.value)}</td></>}</tr>) : [])]
+      })}</tbody>
+      <tfoot><tr className="big"><td>Grand total</td><td /><td /><td /><td />{showCost && <><td /><td className="r">{rs(sum(rows, r => r.value))}</td></>}</tr></tfoot>
+    </table></div>
+    <p className="muted small">Quantities add up within a group only when it says so and every item uses the same unit. Values are at weighted-average landed cost. Transfers between godowns aren't counted as in or out across all godowns.</p>
+  </>
+}
+const rs2 = v => 'Rs ' + (+v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })

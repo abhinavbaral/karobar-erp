@@ -31,7 +31,7 @@ export function Attention({ go }) {
     noCost.forEach(i => push(2, `${i.no} at customs with no clearing costs entered`, 'Landed cost will be understated when it is received', 'Enter costs', 'imports'))
     const toBill = so.filter(d => d.status === 'To Bill')
     if (toBill.length) push(1, `${toBill.length} packed order${toBill.length > 1 ? 's' : ''} not yet invoiced`, 'Goods leaving without a VAT invoice is an IRD problem', 'Bill now', 'sales', 'to-bill')
-    const stuck = so.filter(d => ['Pending Supervisor', 'To Pick'].includes(d.status) && daysBetween(d.date, t) >= 1)
+    const stuck = so.filter(d => d.step != null && !['Pending Owner', 'To Bill'].includes(d.status) && daysBetween(d.date, t) >= 1)
     if (stuck.length) push(1, `${stuck.length} order${stuck.length > 1 ? 's' : ''} waiting more than a day`, stuck.map(d => `${d.no} at "${d.status}"`).join(' · '), 'Chase', 'sales', stuck[0].status === 'To Pick' ? 'to-pick' : null)
     if (new Date().getHours() >= 10) {
       const idle = salesmen(s, true).filter(u => !s.visits.some(v => v.salesmanId === u.id && v.date === t))

@@ -88,9 +88,9 @@ export function Columns({ data, fmt = v => v, height = 180 }) {
 export const Empty = ({ children }) => <p className="empty">{children}</p>
 
 // pipeline of steps with the current one highlighted
-export function Steps({ steps, current, compact }) {
-  const at = steps.indexOf(current)
+export function Steps({ steps, current, compact, at: atIdx }) {
+  const at = atIdx ?? steps.indexOf(current)
   return <ol className={`steps ${compact ? 'compact' : ''}`}>{steps.map((s, i) =>
-    <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''}><span>{s}</span></li>)}</ol>
+    <li key={i} className={i < at ? 'done' : i === at ? 'now' : ''}><span>{s}</span></li>)}</ol>
 }
 

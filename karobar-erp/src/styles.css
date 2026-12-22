@@ -343,3 +343,17 @@ td.diff, td.diff input { color: var(--alert); font-weight: 700 }
 .dd-wrap { position: relative } .ddmenu { position: absolute; right: 0; top: 100%; z-index: 20; list-style: none; margin: 4px 0 0; padding: 4px; min-width: 230px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.15) }
 .ddmenu button { width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none; color: inherit; border-radius: 6px; cursor: pointer } .ddmenu button:hover { background: var(--panel) }
 .clearing { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px } .cl-head { margin-bottom: 8px; flex-wrap: wrap; gap: 8px } .clearing .cl-card { margin: 10px 0 }
+.grid-multi input, .grid-multi select { min-width: 0; font-size: 13px; padding: 6px 8px } .grid-multi td { padding: 4px 6px }
+.grid-multi td:nth-child(2) input { width: 120px } .grid-multi td:nth-child(3) input { width: 200px } .grid-multi td:nth-child(6) input, .grid-multi td:nth-child(7) input, .grid-multi td:nth-child(11) input { width: 90px; text-align: right }
+.grid-multi tr.edited td { background: var(--hi) } .row.nowrap { flex-wrap: nowrap } .bulk-bar { align-items: center }
+.tbl tr.warnrow td { color: #a4262c }
+
+/* sales order route */
+.qtyin { width: 90px; text-align: right; }
+tr.short td { background: color-mix(in srgb, var(--bad, #c0392b) 7%, transparent); }
+.bad { color: var(--bad, #c0392b); }
+.qtynotes ul { margin: 6px 0 0; padding-left: 18px; }
+.sendto { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 6px; padding: 10px 12px; border: 1px dashed var(--line, #ccc); border-radius: 8px; }
+.sendto select { max-width: 280px; }
+.route-tbl select { min-width: 110px; }
+.route-tbl td { vertical-align: middle; }

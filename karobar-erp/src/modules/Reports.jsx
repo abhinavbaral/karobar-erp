@@ -46,7 +46,7 @@ export default function Reports() {
         <div className="scroll"><table className="tbl stack">
           <thead><tr><th>Report name</th><th>Report category</th><th>Created by</th><th>Last visited</th></tr></thead>
           <tbody>{list.map(r => <tr key={r.id} className={'click ' + (available(r) ? '' : 'na')} onClick={() => visit(r)}>
-            <td><b>{r.name}</b>{r.added && <> <Badge tone="info">Nepal</Badge></>}{!available(r) && <> <Badge tone="mute">{r.india ? 'India only' : r.saas ? 'SaaS only' : r.hajiri ? 'HajiriKhata' : 'No data'}</Badge></>}</td>
+            <td><b>{r.name}</b>{r.added && <> <Badge tone="info">Nepal</Badge></>}{!available(r) && <> <Badge tone="mute">{r.saas ? 'SaaS only' : r.hajiri ? 'HajiriKhata' : 'No data'}</Badge></>}</td>
             <td>{catName[r.cat]}</td><td className="muted">System generated</td>
             <td className="muted">{visits[r.id] ? new Date(visits[r.id]).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'}</td>
           </tr>)}</tbody>

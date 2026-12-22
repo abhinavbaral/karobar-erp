@@ -2,7 +2,8 @@
 // or { na } when the demo has no data behind it. Columns: [label, key, type]; types: text, money, num, pct, date, days.
 import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, accType, isGross, settle, stockValue } from '../../store/calc.js'
 import { sum, daysBetween, todayISO, addDays, fmtDate } from '../../lib/format.js'
-import { GODOWNS, TOWNS } from '../../store/seed.js'
+import { TOWNS } from '../../store/seed.js'
+import { godownList } from '../../store/stock.js'
 import { userName } from '../../store/calc.js'
 
 export const CATEGORIES = [
@@ -13,7 +14,7 @@ export const CATEGORIES = [
   ['payables', 'Payables'], ['purchases', 'Purchases and Expenses'], ['taxes', 'Taxes'], ['banking', 'Banking'],
   ['projects', 'Projects and Timesheet'], ['accounting', 'Accounting'], ['budgets', 'Budgets'], ['currency', 'Currency'],
   ['activity', 'Activity'], ['automation', 'Automation'], ['payroll', 'Payroll Overview'], ['statutory', 'Statutory Reports'],
-  ['employee', 'Employee/Contractor Reports'], ['declarations', 'Declarations & Investments'], ['deductions', 'Deduction Reports'],
+  ['employee', 'Employee/Contractor Reports'], ['deductions', 'Deduction Reports'],
   ['taxes_forms', 'Taxes and Forms'], ['loans', 'Loan Reports'], ['payroll_journal', 'Payroll Journal'], ['expense_claims', 'Expense Claims'],
   ['expense_reports', 'Expense Reports'], ['reimbursements', 'Reimbursements'], ['trips', 'Trips'], ['expense_budgets', 'Employee Expense Budgets'],
   ['corporate_cards', 'Corporate Cards'], ['purchase_requests', 'Purchase Requests'],
@@ -27,14 +28,14 @@ const group = (arr, key, agg) => { const m = new Map(); arr.forEach(x => { const
 let S = null
 const sm = id => userName(S, id) || 'Counter'
 const custs = s => s.partners.filter(p => p.type === 'C')
-const openSO = s => s.docs.filter(d => d.kind === 'SO' && ['Pending Supervisor', 'Pending Owner', 'To Pick', 'To Bill'].includes(d.status))
+const openSO = s => s.docs.filter(d => d.kind === 'SO' && d.step != null)
 const BK = ['0-30', '31-60', '61-90', '90+']
 const bucket = a => a <= 30 ? '0-30' : a <= 60 ? '31-60' : a <= 90 ? '61-90' : '90+'
 const byDesc = k => (a, b) => b[k] - a[k]
 const na = reason => Object.assign(() => ({ na: reason }), { isNA: true })
 const NO_SUBS = na('Subscription metrics apply to businesses that bill recurring plans. A parts distributor sells one-off invoices, so there is nothing to measure here.')
 const NO_PAYROLL = na('Payroll lives in HajiriKhata. Link it to the ERP and these reports read its salary data.')
-const NO_INDIA = na('This is an Indian statutory report (EPF/ESI/PT/TDS). Nepal needs SSF, TDS on salary and the IRD VAT annexes instead.')
+const NO_TDS = na('Nepal TDS (withholding under the Income Tax Act): needs TDS recorded on payments and salaries — not tracked yet.')
 const NO_EXP = na('No employee expense claims module in the demo.')
 
 function jl(s, r) { // journal lines in range
@@ -67,7 +68,6 @@ const plReport = (s, r) => {
   ], note: `Gross margin ${(p.gp / p.inc * 100 || 0).toFixed(1)}%, net margin ${(p.net / p.inc * 100 || 0).toFixed(1)}%. Salaries come in once HajiriKhata is linked.`, chart: null }
 }
 add('business_overview', 'Profit and Loss', plReport)
-add('business_overview', 'Profit and Loss (Schedule III)', na('Schedule III is the Indian Companies Act format. Nepal companies file under NFRS — use Profit and Loss.'))
 add('business_overview', 'Horizontal Profit and Loss', (s, r) => {
   const p = pnl(s, r)
   return { cols: [['Particulars (Dr)', 'a'], ['Amount', 'x', 'money'], ['Particulars (Cr)', 'b'], ['Amount', 'y', 'money']], rows: [
@@ -102,7 +102,6 @@ add('business_overview', 'Horizontal Balance Sheet', s => {
   rows.push({ a: 'Total', x: sum(L, b => b.bal), b: 'Total', y: sum(A, b => b.bal), strong: true })
   return { cols: [['Liabilities & equity', 'a'], ['Amount', 'x', 'money'], ['Assets', 'b'], ['Amount', 'y', 'money']], rows }
 })
-add('business_overview', 'Balance Sheet (Schedule III)', na('Indian Schedule III format — use Balance Sheet.'))
 add('business_overview', 'Business Performance Ratios', (s, r) => {
   const days = Math.max(1, daysBetween(r.from, r.to) + 1), p = pnl(s, r), recv = sum(custs(s), c => customerBalance(s, c.id))
   const B = balances(s), ca = sum(B.filter(b => b.type === 'Asset'), b => b.bal), cl = sum(B.filter(b => b.type === 'Liability'), b => b.bal)
@@ -146,7 +145,7 @@ add('sales', 'Sales Channel Integrations Sync Summary', na('No online sales chan
 // Inventory
 const committed = s => { const m = {}; openSO(s).forEach(d => d.lines.forEach(l => { m[l.itemId] = (m[l.itemId] || 0) + l.qty })); return m }
 const inbound = s => { const m = {}; s.imports.filter(i => i.stage !== 'Received').forEach(i => i.lines.forEach(l => { m[l.itemId] = (m[l.itemId] || 0) + l.qty })); return m }
-add('inventory', 'Inventory Summary', s => { const C = committed(s), N = inbound(s); return { cols: [['Part', 'code'], ['Name', 'name'], ...GODOWNS.map(g => [g.id, g.id, 'num']), ['On hand', 'h', 'num'], ['Committed', 'c', 'num'], ['Available', 'a', 'num'], ['Inbound', 'in', 'num'], ['Reorder at', 'ro', 'num']], rows: s.items.map(i => ({ code: i.code, name: i.name, ...Object.fromEntries(GODOWNS.map(g => [g.id, i.stock[g.id] || 0])), h: totalStock(i), c: C[i.id] || 0, a: totalStock(i) - (C[i.id] || 0), in: N[i.id] || 0, ro: i.reorder, warn: totalStock(i) - (C[i.id] || 0) <= i.reorder })), total: true } })
+add('inventory', 'Inventory Summary', s => { const C = committed(s), N = inbound(s); return { cols: [['Part', 'code'], ['Name', 'name'], ...godownList(s).map(g => [g.id, g.id, 'num']), ['On hand', 'h', 'num'], ['Committed', 'c', 'num'], ['Available', 'a', 'num'], ['Inbound', 'in', 'num'], ['Reorder at', 'ro', 'num']], rows: s.items.map(i => ({ code: i.code, name: i.name, ...Object.fromEntries(godownList(s).map(g => [g.id, i.stock[g.id] || 0])), h: totalStock(i), c: C[i.id] || 0, a: totalStock(i) - (C[i.id] || 0), in: N[i.id] || 0, ro: i.reorder, warn: totalStock(i) - (C[i.id] || 0) <= i.reorder })), total: true } })
 add('inventory', 'Committed Stock Details', s => { const P = partnerMap(s), I = itemMap(s); return { cols: [['Order', 'no'], ['Date', 'date', 'date'], ['Customer', 'c'], ['Status', 'st'], ['Part', 'p'], ['Qty', 'q', 'num'], ['In godown', 'have', 'num']], rows: openSO(s).flatMap(d => d.lines.map(l => ({ no: d.no, date: d.date, c: P[d.partnerId]?.name, st: d.status, p: I[l.itemId].code, q: l.qty, have: I[l.itemId].stock[d.godown] || 0, warn: (I[l.itemId].stock[d.godown] || 0) < l.qty }))), total: true, note: 'Stock promised to approved-but-not-invoiced orders. Red = not enough in that godown.' } })
 add('inventory', 'Inventory Aging Summary', s => {
   const t = todayISO()
@@ -160,7 +159,7 @@ add('inventory', 'Inventory Adjustment Summary', s => { const ts = s.moves.filte
 add('inventory', 'Inventory Adjustment Details', s => { const I = itemMap(s), ts = s.moves.filter(m => m.ref.startsWith('TRF')); return ts.length ? { cols: [['Date', 'date', 'date'], ['Part', 'p'], ['Reference', 'ref'], ['Godown', 'g'], ['Qty', 'q', 'num'], ['Value', 'v', 'money']], rows: ts.map(m => ({ date: m.date, p: I[m.itemId].code, ref: m.ref, g: m.godown, q: m.qty, v: m.qty * I[m.itemId].cost })) } : { na: 'No adjustments yet.' } })
 add('inventory', 'Packing History', (s, r) => { const P = partnerMap(s); return { cols: [['Order', 'no'], ['Customer', 'c'], ['Godown', 'g'], ['Packed by', 'by'], ['Packed at', 'at'], ['Lines', 'n', 'num']], rows: s.docs.filter(d => d.kind === 'SO').flatMap(d => d.approvals.filter(a => a.action === 'Picked' && inR(a.at.slice(0, 10), r)).map(a => ({ no: d.no, c: P[d.partnerId]?.name, g: d.godown, by: a.by, at: a.at, n: d.lines.length }))) } })
 add('inventory', 'Shipment Details', (s, r) => { const P = partnerMap(s); return { cols: [['Invoice', 'no'], ['Date', 'date', 'date'], ['Customer', 'c'], ['Town', 'town'], ['From', 'g'], ['Pieces', 'q', 'num']], rows: sales(s, r).map(d => ({ no: d.no, date: d.date, c: P[d.partnerId]?.name, town: P[d.partnerId]?.town, g: d.godown, q: sum(d.lines, l => l.qty) })).sort((a, b) => b.date.localeCompare(a.date)), total: true, note: 'Own-vehicle delivery; one shipment per invoice.' } })
-add('inventory', 'Shipment By Item', (s, r) => ({ cols: [['Part', 'key'], ['Shipments', 'n', 'num'], ['Pieces', 'q', 'num'], ...GODOWNS.map(g => ['From ' + g.id, g.id, 'num'])], rows: group(salesLines(s, r), x => x.it.code, xs => ({ n: new Set(xs.map(x => x.d.id)).size, q: sum(xs, x => x.qty), ...Object.fromEntries(GODOWNS.map(g => [g.id, sum(xs.filter(x => x.d.godown === g.id), x => x.qty)])) })).sort(byDesc('q')), total: true }))
+add('inventory', 'Shipment By Item', (s, r) => ({ cols: [['Part', 'key'], ['Shipments', 'n', 'num'], ['Pieces', 'q', 'num'], ...godownList(s).map(g => ['From ' + g.id, g.id, 'num'])], rows: group(salesLines(s, r), x => x.it.code, xs => ({ n: new Set(xs.map(x => x.d.id)).size, q: sum(xs, x => x.qty), ...Object.fromEntries(godownList(s).map(g => [g.id, sum(xs.filter(x => x.d.godown === g.id), x => x.qty)])) })).sort(byDesc('q')), total: true }))
 add('inventory', 'Inventory Turnover By Quantity', (s, r) => { const days = daysBetween(r.from, r.to) + 1; return { cols: [['Part', 'code'], ['Sold', 'q', 'num'], ['On hand', 'h', 'num'], ['Turnover (annualised)', 't'], ['Days of stock', 'd', 'days']], rows: s.items.map(i => { const q = sum(salesLines(s, r).filter(x => x.it.id === i.id), x => x.qty), h = totalStock(i); return { code: i.code, q, h, t: h ? (q / h * 365 / days).toFixed(1) + '×' : '—', d: q ? Math.round(h / (q / days)) : 999 } }).sort(byDesc('d')), note: 'High days of stock = slow movers tying up cash.' } })
 
 // Inventory Valuation
@@ -241,7 +240,7 @@ add('purchases', 'Expenses by Category', (s, r) => ({ cols: [['Category', 'key']
 // Taxes
 add('taxes', 'VAT Summary (Nepal)', (s, r) => ({ cols: [['Month (AD)', 'key'], ['Taxable sales', 'v', 'money'], ['Output VAT', 'o', 'money'], ['Input VAT (customs)', 'i', 'money'], ['Net payable', 'n', 'money']], rows: (() => { const m = {}; sales(s, r).forEach(d => { const k = d.date.slice(0, 7); m[k] = m[k] || { v: 0, o: 0, i: 0 }; m[k].v += docTotals(d).sub; m[k].o += docTotals(d).tax }); s.imports.filter(i => i.stage === 'Received' && inR(i.receivedOn, r)).forEach(i => { const k = i.receivedOn.slice(0, 7); m[k] = m[k] || { v: 0, o: 0, i: 0 }; m[k].i += landed(s, i).vatPaid }); return Object.entries(m).map(([key, x]) => ({ key, ...x, n: x.o - x.i })).sort((a, b) => b.key.localeCompare(a.key)) })(), total: true, note: 'Added — not in Zoho\'s list. IRD returns go by BS month; the real build buckets by BS date.' }), { added: true })
 add('taxes', 'Sales Register (Annex 13)', (s, r) => { const P = partnerMap(s); return { cols: [['Date', 'date', 'date'], ['Invoice', 'no'], ['Buyer', 'b'], ['Buyer PAN', 'pan'], ['Taxable', 'v', 'money'], ['VAT', 't', 'money']], rows: sales(s, r).map(d => ({ date: d.date, no: d.no, b: P[d.partnerId]?.name, pan: P[d.partnerId]?.pan, v: docTotals(d).sub, t: docTotals(d).tax })).sort((a, b) => a.date.localeCompare(b.date)), total: true, note: 'Added — IRD sales book format.' } }, { added: true })
-;['TDS Summary', 'TDS Receivable Summary', 'TCS Payable Summary (Form No. 27EQ)'].forEach(n => add('taxes', n, NO_INDIA, { india: true }))
+;['TDS Summary', 'TDS Receivable Summary'].forEach(n => add('taxes', n, NO_TDS))
 
 // Banking
 add('banking', 'Reconciliation Status', na('Bank statements are not imported in the demo. Receipts by bank are listed under Payments Received.'))
@@ -280,14 +279,13 @@ add('activity', 'Pending Inventory Valuations', s => { const P = partnerMap(s), 
 // Automation
 ;['Scheduled Date Based Workflow Rules', 'Scheduled Time Based Workflow Actions', 'Workflow Execution Logs'].forEach(n => add('automation', n, na('No automation rules configured. The approval chain is built in rather than a configurable workflow.')))
 
-// Payroll & HR (HajiriKhata) and India statutory
+// Payroll & HR (HajiriKhata) and Nepal statutory
 ;['Payroll Summary', 'Salary Register - Monthly', 'Employees Salary Statement', 'Employees Pay Summary', 'Payroll Liability Summary', 'Leave Encashment Summary', 'Loss Of Pay Summary', 'Variable Pay Earnings Report', 'Scheduled Earning Summary'].forEach(n => add('payroll', n, NO_PAYROLL, { hajiri: true }))
-;['EPF Summary', 'EPF ECR Report', 'ESI Summary', 'ESI Monthly summary', 'Professional Tax Summary', 'Employee-wise Professional Tax Report', 'Annual Professional Tax Report', 'Labour Welfare Fund Summary'].forEach(n => add('statutory', n, NO_INDIA, { india: true }))
-;['Compensation Details', 'Reimbursement Claim Summary', 'Employee Perquisites Summary', 'Full and Final Settlement Report', 'Employees Salary Revisions', 'Salary Revision History', 'Salary Withhold Report'].forEach(n => add('employee', n, NO_PAYROLL, { hajiri: true }))
-;['FBP declaration Report', 'Investment Declaration Report', 'Proof of Investment Report'].forEach(n => add('declarations', n, NO_INDIA, { india: true }))
+add('statutory', 'SSF / Provident Fund Summary', NO_PAYROLL, { hajiri: true })
+;['Compensation Details', 'Reimbursement Claim Summary', 'Full and Final Settlement Report', 'Employees Salary Revisions', 'Salary Revision History', 'Salary Withhold Report'].forEach(n => add('employee', n, NO_PAYROLL, { hajiri: true }))
 ;['Benefits & Deductions Summary', 'Employee Deductions Summary', 'Employee Benefits Summary', 'Employee Donations Summary'].forEach(n => add('deductions', n, NO_PAYROLL, { hajiri: true }))
-;['TDS Deduction summary', 'Form 24Q'].forEach(n => add('taxes_forms', n, NO_INDIA, { india: true }))
-;['Loan Outstanding Summary', 'Loan Perquisite Summary', 'Loan Perquisite Projection', 'Loan Summary Report'].forEach(n => add('loans', n, NO_PAYROLL, { hajiri: true }))
+add('taxes_forms', 'TDS Deduction summary', NO_TDS)
+;['Loan Outstanding Summary', 'Loan Summary Report'].forEach(n => add('loans', n, NO_PAYROLL, { hajiri: true }))
 add('payroll_journal', 'Payroll Journal Summary', NO_PAYROLL, { hajiri: true })
 
 // Expense management

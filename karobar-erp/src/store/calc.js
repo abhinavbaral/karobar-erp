@@ -9,7 +9,8 @@ export function docTotals(doc, vat = 0.13) {
   if (doc.opening != null) return { sub: doc.opening, disc: 0, tax: 0, total: doc.opening }
   const gross = sum(doc.lines, l => l.qty * l.price)
   const sub = sum(doc.lines, lineNet)
-  const tax = sub * vat
+  // a line carries its item's own VAT rate when it isn't the standard one (exempt items: 0)
+  const tax = sum(doc.lines, l => lineNet(l) * (l.vat != null ? l.vat : vat))
   return { gross, disc: gross - sub, sub, tax, total: sub + tax }
 }
 
@@ -181,7 +182,10 @@ export function journal(s) {
     const t = docTotals(d, v)
     if (d.opening != null) { rows.push({ date: d.date, ref: d.no, text: 'Opening balance ' + P[d.partnerId]?.name, lines: [['Sundry Debtors', t.total, 0], ['Opening Balance Equity', 0, t.total]] }); return }
     const I = itemMap(s), cogs = sum(d.lines, l => l.qty * (I[l.itemId]?.cost || 0))
-    rows.push({ date: d.date, ref: d.no, text: 'Sales to ' + P[d.partnerId]?.name, lines: [['Sundry Debtors', t.total, 0], ['Sales — Spare Parts', 0, t.sub], ['VAT Payable (Output)', 0, t.tax], ['Cost of Goods Sold', cogs, 0], ['Inventory', 0, cogs]] })
+    // sales go to each item's own sales ledger ("Sales count in"), else Sales — Spare Parts
+    const by = {}; d.lines.forEach(l => { const a = I[l.itemId]?.salesLedger || 'Sales — Spare Parts'; by[a] = (by[a] || 0) + lineNet(l) })
+    const salesLines = d.opening != null ? [['Sales — Spare Parts', 0, t.sub]] : Object.entries(by).map(([a, v]) => [a, 0, v])
+    rows.push({ date: d.date, ref: d.no, text: 'Sales to ' + P[d.partnerId]?.name, lines: [['Sundry Debtors', t.total, 0], ...salesLines, ['VAT Payable (Output)', 0, t.tax], ['Cost of Goods Sold', cogs, 0], ['Inventory', 0, cogs]] })
   })
   ;(s.expenses || []).forEach(e => {
     const acc = payLedger(s, e)

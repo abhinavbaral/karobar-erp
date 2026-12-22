@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useStore } from '../store/store.jsx'
 import { docTotals, aging, stockValue, totalStock, IMPORT_STAGES, partnerMap, itemMap, landed } from '../store/calc.js'
 import { short, rs, sum, addDays, todayISO, daysBetween, fmtDate } from '../lib/format.js'
+import { orderStatuses } from '../store/route.js'
 import { Card, Stat, Columns, Badge, Steps, Bars, Btn } from '../components/ui.jsx'
 import { salesmen } from '../store/calc.js'
 import { Attention, QuickLinks, RecentActivity, ForexCard } from './CockpitPanels.jsx'
@@ -26,7 +27,7 @@ export default function Dashboard({ go }) {
     const openLC = s.imports.filter(i => i.stage !== 'Received' && ['Opened', 'Docs received', 'Applied'].includes(i.lc.status))
     const lcExposure = sum(openLC, i => i.lc.amountInr * s.company.inrRate)
     const loans = sum(s.imports.filter(i => i.lc.loanAmt && i.lc.status !== 'Retired'), i => i.lc.loanAmt)
-    const pending = s.docs.filter(x => x.kind === 'SO' && ['Pending Supervisor', 'Pending Owner', 'To Pick', 'To Bill'].includes(x.status))
+    const pending = s.docs.filter(x => x.kind === 'SO' && x.step != null)
     const low = s.items.filter(i => totalStock(i) <= i.reorder).map(i => ({ ...i, have: totalStock(i), inbound: sum(s.imports.filter(m => m.stage !== 'Received'), m => sum(m.lines.filter(l => l.itemId === i.id), l => l.qty)) }))
     const smToday = salesmen(s, true).map(u => {
       const vs = s.visits.filter(x => x.salesmanId === u.id && x.date === today)
@@ -72,7 +73,7 @@ export default function Dashboard({ go }) {
           <Columns data={d.daily} fmt={rs} />
         </Card>
         <Card title="Approvals inbox" action={<Btn onClick={() => go('sales')}>Open orders</Btn>}>
-          {['Pending Supervisor', 'Pending Owner', 'To Pick', 'To Bill'].map(st => {
+          {orderStatuses(s).filter(st => st !== 'Invoiced').map(st => {
             const list = d.pending.filter(x => x.status === st)
             return <div className="inbox" key={st}>
               <Badge>{st}</Badge><b>{list.length}</b>

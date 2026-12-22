@@ -3,7 +3,7 @@ import { useStore } from '../store/store.jsx'
 import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, CUSTOMS_VAT, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
-import { GODOWNS } from '../store/seed.js'
+import { godownList, godownName, mainGodown } from '../store/stock.js'
 import BankSelect from '../components/BankSelect.jsx'
 import { CATS, costName, sheetFromImport, exportClearingExcel, exportCostSheetExcel, clearingPrintHtml } from '../store/clearing.js'
 import { takeKept } from '../lib/intent.js'
@@ -62,12 +62,12 @@ export default function Purchasing() {
 function NewPO({ onClose, onCreated }) {
   const { state: s, actions } = useStore()
   const sups = s.partners.filter(p => p.type === 'S')
-  const [f, setF] = useState({ supplierId: sups[0]?.id || '', border: 'Kakarbhitta', godown: 'DMK', expected: addDays(todayISO(), 45) })
+  const [f, setF] = useState({ supplierId: sups[0]?.id || '', border: 'Kakarbhitta', godown: mainGodown(s).id, expected: addDays(todayISO(), 45) })
   return <Drawer title="New purchase order" sub="Starts as a draft — add parts on the next screen" onClose={onClose}
     foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.newImport(f) && onCreated()}>Create draft</Btn></>}>
     <Field label="Supplier"><select value={f.supplierId} onChange={e => setF({ ...f, supplierId: e.target.value })}>{sups.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
     <Field label="Border point"><select value={f.border} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>
-    <Field label="Receive into"><select value={f.godown} onChange={e => setF({ ...f, godown: e.target.value })}>{GODOWNS.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+    <Field label="Receive into"><select value={f.godown} onChange={e => setF({ ...f, godown: e.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
     <Field label="Expected arrival"><input type="date" value={f.expected} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
   </Drawer>
 }
@@ -92,7 +92,7 @@ function PODetail({ id, onBack }) {
     <div className="ph">
       <div><button className="back" onClick={onBack}>← Purchase orders</button>
         <h1>{imp.no} · {P[imp.supplierId]?.name}</h1>
-        <p className="muted">Ordered {fmtDate(imp.date)} · via {imp.border} · into {GODOWNS.find(g => g.id === imp.godown)?.name} · {inr(sum(imp.lines, l => l.qty * l.inrRate))} ≈ {rs(L.goods)} at ₹1 = Rs {L.rate}</p></div>
+        <p className="muted">Ordered {fmtDate(imp.date)} · via {imp.border} · into {godownName(s, imp.godown)} · {inr(sum(imp.lines, l => l.qty * l.inrRate))} ≈ {rs(L.goods)} at ₹1 = Rs {L.rate}</p></div>
     </div>
     <ol className="postep" role="tablist">{PO_STEPS.map((n, k) => {
       const st = k < cur || (k === 7 && imp.returns.length) ? 'done' : k === cur ? 'now' : 'todo'
@@ -146,7 +146,7 @@ function StepPO({ imp, next }) {
       <Field label="Supplier"><input value={s.partners.find(p => p.id === imp.supplierId)?.name || ''} disabled /></Field>
       <Field label="Expected arrival"><input type="date" value={f.expected} disabled={!draft} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
       <Field label="Border point"><select value={f.border} disabled={!draft} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>
-      <Field label="Receive into"><select value={f.godown} disabled={!draft} onChange={e => setF({ ...f, godown: e.target.value })}>{GODOWNS.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+      <Field label="Receive into"><select value={f.godown} disabled={!draft} onChange={e => setF({ ...f, godown: e.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
       <Field label="Delivery terms"><input value={f.terms} disabled={!draft} onChange={e => setF({ ...f, terms: e.target.value })} /></Field>
       <Field label="Payment terms"><input value={f.payment} disabled={!draft} onChange={e => setF({ ...f, payment: e.target.value })} /></Field>
       <Field label="Notes to supplier"><input value={f.notes || ''} disabled={!draft} onChange={e => setF({ ...f, notes: e.target.value })} placeholder="Packing, marking, documents needed…" /></Field>
@@ -457,7 +457,7 @@ function StepEntry({ imp, next }) {
     <div className="form2">
       <Field label="Supplier bill / invoice no."><input value={e.billNo} disabled={posted || !can} onChange={x => setE({ ...e, billNo: x.target.value })} /></Field>
       <Field label="Received on"><input type="date" value={e.date} disabled={posted || !can} onChange={x => setE({ ...e, date: x.target.value })} /></Field>
-      <Field label="Into godown"><select value={e.godown} disabled={posted || !can} onChange={x => setE({ ...e, godown: x.target.value })}>{GODOWNS.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+      <Field label="Into godown"><select value={e.godown} disabled={posted || !can} onChange={x => setE({ ...e, godown: x.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
     </div>
     <div className="scroll"><table className="tbl lines">
       <thead><tr><th>Part</th><th className="r">Proforma qty</th><th className="r">Received</th><th className="r">Short</th><th className="r">Landed / pc</th><th className="r">Stock value</th></tr></thead>
@@ -468,7 +468,7 @@ function StepEntry({ imp, next }) {
       <tfoot><tr className="big"><td>Total</td><td className="r">{sum(L.rows, r => r.qty)}</td><td className="r">{sum(L.rows, r => got(r.itemId))}</td><td className="r">{shortQty || '—'}</td><td /><td className="r">{rs(sum(L.rows, r => got(r.itemId) * r.unit))}</td></tr></tfoot>
     </table></div>
     {shortQty > 0 && <p className="warn">{shortQty} pcs short. After posting, raise a "Short received" claim in step 8 so the supplier's bill is reduced.</p>}
-    {posted && <p className="info">Posted: stock added to {GODOWNS.find(g => g.id === imp.entry.godown)?.name}, average costs updated, supplier owed {rs(L.goods)}{imp.returns.length ? ' less returns' : ''}. Supplier balance now {rs(supplierBalance(s, imp.supplierId))}.</p>}
+    {posted && <p className="info">Posted: stock added to {godownName(s, imp.entry.godown)}, average costs updated, supplier owed {rs(L.goods)}{imp.returns.length ? ' less returns' : ''}. Supplier balance now {rs(supplierBalance(s, imp.supplierId))}.</p>}
     <div className="endbar">
       {!posted && can && <Btn kind="primary" onClick={() => actions.postEntry(imp.id, e) && next()}>Post purchase entry</Btn>}
       {posted && <Btn kind="primary" onClick={next}>Next: L/C closed →</Btn>}

@@ -1,8 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { seedGroups, groupById, groupSubtree, groupOfLedger, groupDeleteBlock } from './groups.js'
+import { migrateStock, godownList, godownName, mainGodown, unitList, groupList as stockGroups, stockGroupSubtree, stockDeleteBlock, itemUsed } from './stock.js'
 import { makeSeed, USERS, seedSalesmen, seedRegions, seedPurchase, seedBanks } from './seed.js'
 import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT } from './calc.js'
 import { todayISO, nowHM } from '../lib/format.js'
+import { orderRoute, routeOf, stepStatus, stepTitle, canActStep, routeError, enteredBy, placeOnRoute, DEFAULT_ROUTE, fmtQty } from './route.js'
+import { unitOf } from './stock.js'
 
 const KEY = 'karobar-erp-v1'
 const Ctx = createContext(null)
@@ -23,13 +26,58 @@ const migrate = st => {
     docs.push({ ...structuredClone(d), id: 'dc-' + d.id, kind: 'DC', no, status: 'Not invoiced', baseId: d.id, approvals: [], vehicle: '', driver: '', note: '' })
     d.lines.forEach(l => { const it = items.find(i => i.id === l.itemId); if (it) { it.stock[d.godown] = (it.stock[d.godown] || 0) - l.qty; moves.push({ date: d.date, itemId: it.id, godown: d.godown, qty: -l.qty, ref: no }) } })
   })
+  const route = st.orderRoute || DEFAULT_ROUTE
+  docs.forEach((d, i) => { docs[i] = placeOnRoute(d, route) })
   const pur = st.expenses ? {} : seedPurchase(todayISO())
-  return { ...st, ...pur, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })) }
+  return { ...st, ...pur, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
 }
 
 function load() {
   try { const raw = localStorage.getItem(KEY); if (raw) { const st = JSON.parse(raw); if (!st.salesmen) st.salesmen = seedSalesmen(); return migrate(st) } } catch { /* storage blocked */ }
   return migrate(makeSeed())
+}
+
+
+// create or alter one stock item (shared by the single form and the Multiple Stock Items grid)
+const FY_START = '2026-07-16'
+function saveOneItem(s, item) {
+  const code = (item.code || '').trim(), name = (item.name || '').trim()
+  if (!code) throw new Error('Give the item a part no.')
+  if (!name) throw new Error('Give the item a name.')
+  if (s.items.some(i => i.id !== item.id && i.code.toLowerCase() === code.toLowerCase())) throw new Error('Part no. ' + code + ' is already used by another item.')
+  const unit = s.units.find(u => u.id === item.unit)
+  if (!unit) throw new Error('Choose a unit for the item.')
+  if (item.groupId && !s.stockGroups.some(g => g.id === item.groupId)) throw new Error('That stock group does not exist.')
+  if (item.vatRate != null && item.vatRate !== '' && (!Number.isFinite(+item.vatRate) || +item.vatRate < 0 || +item.vatRate > 100)) throw new Error('VAT rate must be between 0 and 100.')
+  for (const [k, what] of [['reorder', 'Reorder level'], ['price', 'Dealer price'], ['mrp', 'MRP'], ['inr', 'Supplier rate']]) if (+item[k] < 0) throw new Error(what + ' can’t be negative.')
+  const op = item.opening && +item.opening.qty ? { qty: +item.opening.qty, rate: +item.opening.rate || 0, godown: item.opening.godown || mainGodown(s).id } : null
+  if (op) {
+    if (op.qty < 0 || op.rate < 0) throw new Error('Opening quantity and rate can’t be negative.')
+    const f = 10 ** unit.decimals
+    if (Math.round(op.qty * f) !== op.qty * f) throw new Error(unit.symbol + ' allows ' + unit.decimals + ' decimal place' + (unit.decimals === 1 ? '' : 's') + '.')
+    if (!s.godowns.some(g => g.id === op.godown)) throw new Error('That godown does not exist.')
+  }
+  const group = s.stockGroups.find(g => g.id === item.groupId)
+  const rec = { code, name, brand: (item.brand || '').trim(), fits: (item.fits || '').trim(), unit: unit.id, groupId: item.groupId || null, cat: group?.name || '',
+    inr: +item.inr || 0, price: +item.price || 0, mrp: +item.mrp || 0, reorder: +item.reorder || 0,
+    vatRate: item.vatRate === '' || item.vatRate == null ? null : +item.vatRate, salesLedger: item.salesLedger || '' }
+  const was = item.id && s.items.find(i => i.id === item.id)
+  const setOpening = it => {
+    s.moves = s.moves.filter(m => !(m.itemId === it.id && String(m.ref).startsWith('OPENING')))
+    it.stock = Object.fromEntries(s.godowns.map(g => [g.id, 0])); it.opening = op
+    if (op) { it.stock[op.godown] = op.qty; it.cost = op.rate; s.moves.push({ date: FY_START, itemId: it.id, godown: op.godown, qty: op.qty, ref: 'OPENING' }) }
+  }
+  if (was) {
+    const used = itemUsed(s, was.id), sameOpening = JSON.stringify(was.opening || null) === JSON.stringify(op)
+    if (!sameOpening && used) throw new Error(was.code + ' already has stock movements, so its opening stock can’t change. Use a stock adjustment instead.')
+    if (was.unit !== rec.unit && used) throw new Error(was.code + ' is already used, so its unit can’t change.')
+    Object.assign(was, rec)
+    if (!sameOpening) setOpening(was)
+    return was.code + ' updated'
+  }
+  const it = { ...rec, id: 'i' + Date.now() + Math.random().toString(36).slice(2, 6), cost: 0, stock: {}, opening: null }
+  s.items.push(it); setOpening(it)
+  return code + ' added'
 }
 
 export function StoreProvider({ children }) {
@@ -68,7 +116,7 @@ function createPO(s, f) {
   if (!f.supplierId) throw new Error('Choose a supplier')
   const no = 'IMP-' + String(s.seq.IMP++).padStart(3, '0')
       s.imports.unshift({
-        id: 'im' + Date.now(), no, flow: 2, date: todayISO(), supplierId: f.supplierId, border: f.border || 'Kakarbhitta', godown: f.godown || 'DMK', eta: f.expected || '',
+        id: 'im' + Date.now(), no, flow: 2, date: todayISO(), supplierId: f.supplierId, border: f.border || 'Kakarbhitta', godown: f.godown || mainGodown(s).id, eta: f.expected || '',
         stage: 'PO sent', inrRate: s.company.inrRate, costBasis: 'value', lines: f.lines || [], poLines: [],
         po: { status: 'Draft', sentOn: '', terms: 'FOR border, Indian side', payment: 'Irrevocable LC at sight', expected: f.expected || '', notes: '' },
         pi: { no: '', date: '', validTill: '', accepted: false },
@@ -83,7 +131,33 @@ function createPO(s, f) {
 const nextNo = (s, k) => k + '-' + String(s.seq[k]++).padStart(4, '0')
 
 function makeActions(run, user) {
-  const stamp = (doc, step, action, note) => doc.approvals.push({ step, by: user.name, at: todayISO() + ' ' + nowHM(), action, note })
+  const stamp = (doc, step, action, note) => doc.approvals.push({ step, by: user.name, role: user.role, at: todayISO() + ' ' + nowHM(), action, note })
+  const curStepOf = (s, d) => (d.kind === 'SO' && d.step != null ? routeOf(s, d)[d.step] : null)
+  // move to step i, skipping steps set to "only when over limits" when the order is within them
+  const goStep = (s, d, i) => {
+    const R = routeOf(s, d)
+    while (i < R.length - 1 && R[i].when === 'flagged' && !needsOwner(s, d).length) { d.approvals.push({ step: R[i].role, by: 'System', at: todayISO() + ' ' + nowHM(), action: 'Skipped', note: 'Within credit limit and discount' }); i++ }
+    d.step = i; d.status = stepStatus(R[i])
+  }
+  // qty edits at a step: every change is noted with who made it and who set the old figure
+  const applyQty = (s, d, qty, st) => {
+    let n = 0
+    for (const l of d.lines) {
+      if (qty[l.itemId] == null || qty[l.itemId] === '') continue
+      const to = +qty[l.itemId], it = s.items.find(i => i.id === l.itemId), u = unitOf(s, it)
+      if (!(to >= 0) || !isFinite(to)) throw new Error(`${it.code}: enter a quantity of 0 or more`)
+      if (Math.round(to * 10 ** u.decimals) !== to * 10 ** u.decimals) throw new Error(`${it.code}: ${u.symbol} takes ${u.decimals ? 'up to ' + u.decimals + ' decimals' : 'whole numbers only'}`)
+      if (to === l.qty) continue
+      const prev = [...d.changes].reverse().find(c => c.itemId === l.itemId)
+      const c = { itemId: l.itemId, code: it.code, from: l.qty, to, by: user.name, role: user.role, step: st.role, at: todayISO() + ' ' + nowHM(), enteredBy: enteredBy(s, d), fromBy: prev ? prev.by + ' (' + prev.role + ')' : '' }
+      d.changes.push(c); stamp(d, st.role, 'Changed qty', `${it.code} ${fmtQty(l.qty)} → ${fmtQty(to)}`); l.qty = to; n++
+    }
+    if (n) {
+      d.lines = d.lines.filter(l => l.qty > 0)
+      if (!d.lines.length) throw new Error('That would leave the order empty — reject it instead')
+    }
+    return n
+  }
   return {
     saveDoc: (doc) => run('Saved', s => {
       if (!doc.partnerId) throw new Error('Pick a customer first')
@@ -98,51 +172,88 @@ function makeActions(run, user) {
         if (short.length) throw new Error(`Not enough stock in ${d.godown} for ${short.map(l => s.items.find(i => i.id === l.itemId).code).join(', ')}`)
         d.no = nextNo(s, 'INV'); d.status = 'Invoiced'; d.direct = true
         d.lines.forEach(l => { const it = s.items.find(i => i.id === l.itemId); it.stock[d.godown] -= l.qty; s.moves.push({ date: d.date, itemId: it.id, godown: d.godown, qty: -l.qty, ref: d.no }) })
-        s.docs.push(d); return `Sales invoice ${d.no} raised; stock issued from ${d.godown}`
+        s.docs.push(d); return `Sales invoice ${d.no} raised; stock issued from ${godownName(s, d.godown)}`
       }
-      d.no = nextNo(s, d.kind); d.status = d.kind === 'QT' ? 'Open' : 'Pending Supervisor'
+      d.no = nextNo(s, d.kind); d.by = user.name
+      if (d.kind === 'QT') d.status = 'Open'
+      else { d.route = structuredClone(orderRoute(s)); d.changes = []; goStep(s, d, 0) }
       s.docs.push(d)
       return (d.kind === 'QT' ? 'Quotation ' : 'Sales order ') + d.no + ' created'
     }),
     quoteToOrder: (id) => run('Converted', s => {
       const q = s.docs.find(d => d.id === id); q.status = 'Converted'
       const no = nextNo(s, 'SO')
-      s.docs.push({ ...structuredClone(q), id: 'so' + Date.now(), kind: 'SO', no, date: todayISO(), status: 'Pending Supervisor', baseId: q.id, approvals: [], validTill: undefined })
+      const so = { ...structuredClone(q), id: 'so' + Date.now(), kind: 'SO', no, date: todayISO(), baseId: q.id, approvals: [], validTill: undefined, by: user.name, route: structuredClone(orderRoute(s)), changes: [] }
+      goStep(s, so, 0); s.docs.push(so)
       return `${q.no} copied to ${no}`
     }),
     approve: (id, extra = {}) => run('Approved', s => {
-      const d = s.docs.find(x => x.id === id), r = user.role
-      if (d.status === 'Pending Supervisor' && ['Supervisor', 'Owner'].includes(r)) {
-        stamp(d, 'Supervisor', 'Approved')
+      const d = s.docs.find(x => x.id === id), st = curStepOf(s, d), r = user.role
+      if (!st) throw new Error(`${d.no} is "${d.status}" — nothing to approve`)
+      if (!canActStep(user, st)) throw new Error(`${d.no} is waiting for ${stepTitle(st).replace(/ (approves|packs|invoices)$/, '')}`)
+      const changed = extra.qty ? applyQty(s, d, extra.qty, st) : 0
+      const owner = r === 'Owner' && st.role !== 'Owner' ? ' (by owner)' : ''
+      if (st.kind === 'review') {
+        stamp(d, st.role, 'Approved', (changed ? changed + ' qty change' + (changed > 1 ? 's' : '') : '') + owner)
+        goStep(s, d, d.step + 1)
+        return `${d.no} approved — now with ${stepTitle(curStepOf(s, d)).replace(/ (approves|packs|invoices)$/, '')}`
+      }
+      if (st.kind === 'pack') { // packing makes the delivery challan; stock leaves the godown here
         const why = needsOwner(s, d)
-        if (why.length && r !== 'Owner') { d.status = 'Pending Owner'; d.note = why.join('; '); return d.no + ' sent to owner — ' + why[0] }
-        d.status = 'To Pick'; return d.no + ' approved, sent to store'
-      }
-      if (d.status === 'Pending Owner' && r === 'Owner') { stamp(d, 'Owner', 'Approved', d.note); d.status = 'To Pick'; return d.no + ' approved by owner' }
-      if (d.status === 'To Pick' && ['Store', 'Owner'].includes(r)) { // packing makes the delivery challan; stock leaves the godown here
+        if (why.length && r !== 'Owner' && !d.approvals.some(x => x.step === 'Owner' && x.action === 'Approved')) throw new Error(why[0] + ' — the owner has to approve this order before it is packed')
         const short = d.lines.filter(l => (s.items.find(i => i.id === l.itemId).stock[d.godown] || 0) < l.qty)
-        if (short.length) throw new Error(`Not enough stock in ${d.godown} for ${short.map(l => s.items.find(i => i.id === l.itemId).code).join(', ')}`)
+        if (short.length) throw new Error(`Not enough stock in ${godownName(s, d.godown)} for ${short.map(l => s.items.find(i => i.id === l.itemId).code).join(', ')} — lower the quantity or ask the owner`)
         const no = nextNo(s, 'DC')
-        s.docs.push({ ...structuredClone(d), id: 'dc' + Date.now(), kind: 'DC', no, date: todayISO(), status: 'Not invoiced', baseId: d.id, approvals: [], vehicle: extra.vehicle || '', driver: extra.driver || '', note: '' })
+        s.docs.push({ ...structuredClone(d), id: 'dc' + Date.now(), kind: 'DC', no, date: todayISO(), status: 'Not invoiced', baseId: d.id, approvals: [], route: undefined, step: undefined, changes: undefined, vehicle: extra.vehicle || '', driver: extra.driver || '', note: '' })
         d.lines.forEach(l => { const it = s.items.find(i => i.id === l.itemId); it.stock[d.godown] -= l.qty; s.moves.push({ date: todayISO(), itemId: it.id, godown: d.godown, qty: -l.qty, ref: no }) })
-        stamp(d, 'Store', 'Picked', 'Challan ' + no); d.status = 'To Bill'; return `${d.no} packed — challan ${no} made, stock issued`
+        stamp(d, st.role, 'Picked', 'Challan ' + no + owner); goStep(s, d, d.step + 1)
+        return `${d.no} packed — challan ${no} made, stock issued`
       }
-      if (d.status === 'To Bill' && ['Billing', 'Owner'].includes(r)) {
-        const dc = s.docs.find(x => x.kind === 'DC' && x.baseId === d.id && x.status === 'Not invoiced')
-        stamp(d, 'Billing', 'Invoiced')
-        const no = nextNo(s, 'INV')
-        s.docs.push({ ...structuredClone(d), id: 'inv' + Date.now(), kind: 'INV', no, date: todayISO(), status: 'Invoiced', baseId: dc?.id || d.id, soId: d.id, approvals: [], note: '' })
-        if (dc) dc.status = 'Invoiced'
-        d.status = 'Invoiced'; return `Sales invoice ${no} raised from ${dc ? 'challan ' + dc.no : d.no}`
-      }
-      throw new Error(`${r} can't act on an order that is "${d.status}"`)
+      const dc = s.docs.find(x => x.kind === 'DC' && x.baseId === d.id && x.status === 'Not invoiced')
+      if (!dc) throw new Error(`${d.no} has no challan yet — it has to be packed first`)
+      stamp(d, st.role, 'Invoiced', owner.trim())
+      const no = nextNo(s, 'INV')
+      s.docs.push({ ...structuredClone(dc), id: 'inv' + Date.now(), kind: 'INV', no, date: todayISO(), status: 'Invoiced', baseId: dc.id, soId: d.id, approvals: [], note: '' })
+      dc.status = 'Invoiced'; d.status = 'Invoiced'; d.step = null
+      return `Sales invoice ${no} raised from challan ${dc.no}`
+    }),
+    // change quantities without moving the order on (the person whose step it is, or the owner)
+    saveOrderQty: (id, qty) => run('Quantities saved', s => {
+      const d = s.docs.find(x => x.id === id), st = curStepOf(s, d)
+      if (!st || !canActStep(user, st) || !st.editQty) throw new Error('Quantities can only be changed at a step that allows it')
+      const n = applyQty(s, d, qty, st)
+      if (!n) throw new Error('No quantity was changed')
+      return `${n} quantit${n > 1 ? 'ies' : 'y'} changed on ${d.no}`
+    }),
+    // owner moves one order to another step of its route
+    sendOrderTo: (id, to, why) => run('Order moved', s => {
+      if (user.role !== 'Owner') throw new Error('Only the owner can move an order to another step')
+      const d = s.docs.find(x => x.id === id), R = routeOf(s, d)
+      if (d.step == null) throw new Error(d.no + ' is closed')
+      const packAt = R.findIndex(x => x.kind === 'pack'), packed = s.docs.some(x => x.kind === 'DC' && x.baseId === d.id)
+      if (!(to >= 0 && to < R.length) || to === d.step) throw new Error('Choose a different step')
+      if (packed && to <= packAt) throw new Error('Already packed — stock has left the godown, so it can only go to a step after packing')
+      if (!packed && to > packAt) throw new Error('Not packed yet — it can’t skip the pack step')
+      stamp(d, 'Owner', 'Sent to ' + stepTitle(R[to]), (why || '').trim())
+      d.step = to; d.status = stepStatus(R[to])
+      return `${d.no} sent to ${stepTitle(R[to]).replace(/ (approves|packs|invoices)$/, '')}`
+    }),
+    saveOrderRoute: (route) => run('Route saved', s => {
+      if (user.role !== 'Owner') throw new Error('Only the owner can change the approval route')
+      const clean = route.map((x, i) => ({ id: x.id || 'r' + Date.now().toString(36) + i, kind: x.kind, role: x.role, userId: x.userId || '', editQty: !!x.editQty && x.kind !== 'bill', when: x.kind === 'review' ? (x.when || 'always') : 'always' }))
+      const err = routeError(clean); if (err) throw new Error(err)
+      s.orderRoute = clean
+      return 'Approval route saved — new orders follow it'
     }),
     invoiceChallan: (dcId) => run('Invoiced', s => {
       const dc = s.docs.find(x => x.id === dcId), so = s.docs.find(x => x.id === dc.baseId)
       if (dc.status !== 'Not invoiced') throw new Error(dc.no + ' is already invoiced')
+      const at = so && curStepOf(s, so)
+      if (at && at.kind !== 'bill') throw new Error(`${so.no} is still waiting for ${stepTitle(at).replace(/ (approves|packs|invoices)$/, '')} before billing`)
+      if (at && !canActStep(user, at)) throw new Error(`Invoicing ${so.no} is for ${stepTitle(at).replace(/ invoices$/, '')}`)
       const no = nextNo(s, 'INV')
       s.docs.push({ ...structuredClone(dc), id: 'inv' + Date.now(), kind: 'INV', no, date: todayISO(), status: 'Invoiced', baseId: dc.id, soId: so?.id, approvals: [], note: '' })
-      dc.status = 'Invoiced'; if (so) { so.status = 'Invoiced'; stamp(so, 'Billing', 'Invoiced') }
+      dc.status = 'Invoiced'; if (so) { so.status = 'Invoiced'; so.step = null; stamp(so, at?.role || 'Billing', 'Invoiced') }
       return `Sales invoice ${no} raised from challan ${dc.no}`
     }),
     salesReturn: (r) => run('Sales return', s => {
@@ -162,7 +273,12 @@ function makeActions(run, user) {
       return `Credit note ${no} against ${inv.no}` + (srLines.some(l => l.restock) ? ' — good parts back in stock' : '')
     }),
     reject: (id, reason) => run('Rejected', s => {
-      const d = s.docs.find(x => x.id === id); stamp(d, user.role, 'Rejected', reason); d.status = 'Rejected'; d.note = reason
+      const d = s.docs.find(x => x.id === id), st = curStepOf(s, d)
+      if (d.kind === 'SO') {
+        if (!st || !canActStep(user, st)) throw new Error(`You can't reject ${d.no} at this step`)
+        if (s.docs.some(x => x.kind === 'DC' && x.baseId === d.id)) throw new Error(`${d.no} is already packed — take the goods back with a sales return instead`)
+      }
+      stamp(d, user.role, 'Rejected', reason); d.status = 'Rejected'; d.note = reason; if (d.kind === 'SO') d.step = null
       return d.no + ' rejected'
     }),
     receipt: (p) => run('Receipt', s => {
@@ -217,7 +333,7 @@ function makeActions(run, user) {
       })
       imp.entry = { ...e, postedOn: todayISO() }; imp.godown = e.godown; imp.stage = 'Received'; imp.receivedOn = e.date
       const short = L.rows.reduce((a, r) => a + Math.max(0, r.qty - (e.received[r.itemId] ?? r.qty)), 0)
-      return `${imp.no} received into ${e.godown}; stock and average costs updated` + (short ? ` · ${short} pcs short — raise a return/claim in step 8` : '')
+      return `${imp.no} received into ${godownName(s, e.godown)}; stock and average costs updated` + (short ? ` · ${short} pcs short — raise a return/claim in step 8` : '')
     }),
     postReturn: (id, r) => run('Purchase return', s => {
       const imp = s.imports.find(x => x.id === id)
@@ -246,14 +362,66 @@ function makeActions(run, user) {
     settleReturn: (id, no) => run('Claim settled', s => { const r = s.imports.find(x => x.id === id).returns.find(x => x.no === no); r.status = 'Settled'; r.settledOn = todayISO(); return no + ' marked settled' }),
     transfer: (itemId, from, to, qty) => run('Transfer', s => {
       const it = s.items.find(i => i.id === itemId)
-      if (!(qty > 0) || it.stock[from] < qty) throw new Error('Not enough stock in ' + from)
+      const nm = id => s.godowns.find(g => g.id === id)?.name || id
+      if (from === to) throw new Error('Choose two different godowns')
+      if (!(qty > 0) || (it.stock[from] || 0) < qty) throw new Error('Not enough stock in ' + nm(from))
       it.stock[from] -= qty; it.stock[to] = (it.stock[to] || 0) + qty
-      s.moves.push({ date: todayISO(), itemId, godown: from, qty: -qty, ref: 'TRF → ' + to }, { date: todayISO(), itemId, godown: to, qty, ref: 'TRF ← ' + from })
-      return `Moved ${qty} × ${it.code} ${from} → ${to}`
+      s.moves.push({ date: todayISO(), itemId, godown: from, qty: -qty, ref: 'TRF → ' + nm(to) }, { date: todayISO(), itemId, godown: to, qty, ref: 'TRF ← ' + nm(from) })
+      return `Moved ${qty} × ${it.code} from ${nm(from)} to ${nm(to)}`
     }),
-    saveItem: (item) => run('Item saved', s => {
-      if (item.id) { Object.assign(s.items.find(i => i.id === item.id), item); return item.code + ' updated' }
-      s.items.push({ ...item, id: 'i' + Date.now(), stock: { DMK: 0, BTM: 0 } }); return item.code + ' added'
+    // ---- stock masters (from LekhaKhata): items, groups, units, godowns
+    saveItem: (item) => run('Item saved', s => saveOneItem(s, item)),
+    // Multiple Stock Items: every changed row together, all or nothing
+    saveItems: (rows) => run('Items saved', s => {
+      const bad = []
+      rows.forEach((r, k) => { try { saveOneItem(s, r) } catch (e) { bad.push('Row ' + (k + 1) + ' (' + (r.code || r.name || 'new') + '): ' + e.message) } })
+      if (bad.length) throw new Error(bad.join(' · '))
+      return rows.length + ' item' + (rows.length === 1 ? '' : 's') + ' saved'
+    }),
+    saveStockGroup: (g) => run('Stock group saved', s => {
+      const name = (g.name || '').trim(), alias = (g.alias || '').trim()
+      if (!name) throw new Error('Give the stock group a name.')
+      if (s.stockGroups.some(x => x.id !== g.id && [x.name, x.alias].filter(Boolean).some(n => n.toLowerCase() === name.toLowerCase()))) throw new Error('There is already a stock group called ' + name + '.')
+      if (alias && s.stockGroups.some(x => x.id !== g.id && [x.name, x.alias].filter(Boolean).some(n => n.toLowerCase() === alias.toLowerCase()))) throw new Error('The alias ' + alias + ' is already used by another stock group.')
+      const parentId = g.parentId || null
+      if (parentId && !s.stockGroups.some(x => x.id === parentId)) throw new Error('That parent group does not exist.')
+      if (g.id && parentId && stockGroupSubtree(s, g.id).includes(parentId)) throw new Error('A group can’t sit under itself.')
+      const rec = { name, alias: alias.toLowerCase() === name.toLowerCase() ? '' : alias, parentId, addQty: !!g.addQty }
+      const was = g.id && s.stockGroups.find(x => x.id === g.id)
+      if (was) { Object.assign(was, rec); s.items.filter(i => i.groupId === was.id).forEach(i => { i.cat = name }) }
+      else s.stockGroups.push({ id: 'sg' + Date.now(), ...rec })
+      return 'Stock group "' + name + '" saved'
+    }),
+    saveUnit: (u) => run('Unit saved', s => {
+      const symbol = (u.symbol || '').trim(), decimals = Number(u.decimals ?? 0)
+      if (!symbol) throw new Error('Give the unit a symbol, like pcs, set or kg.')
+      if (symbol.length > 12) throw new Error('Keep the symbol short (12 letters at most).')
+      if (!Number.isInteger(decimals) || decimals < 0 || decimals > 3) throw new Error('Decimal places are 0 to 3.')
+      if (s.units.some(x => x.id !== u.id && x.symbol.toLowerCase() === symbol.toLowerCase())) throw new Error('There is already a unit ' + symbol + '.')
+      const was = u.id && s.units.find(x => x.id === u.id)
+      if (was) {
+        const f = 10 ** decimals, frac = q => Math.round(q * f) !== q * f
+        if (decimals < was.decimals && s.items.some(i => i.unit === was.id && (Object.values(i.stock).some(frac) || s.moves.some(m => m.itemId === i.id && frac(m.qty))))) throw new Error('Some quantities in ' + was.symbol + ' already use more decimal places.')
+        Object.assign(was, { symbol, name: (u.name || '').trim(), decimals })
+      } else s.units.push({ id: 'u' + Date.now(), symbol, name: (u.name || '').trim(), decimals })
+      return 'Unit ' + symbol + ' saved'
+    }),
+    saveGodown: (g) => run('Godown saved', s => {
+      const name = (g.name || '').trim()
+      if (!name) throw new Error('Give the godown a name.')
+      if (s.godowns.some(x => x.id !== g.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('There is already a godown called ' + name + '.')
+      const was = g.id && s.godowns.find(x => x.id === g.id)
+      if (was) was.name = name
+      else { const id = 'G' + Date.now().toString(36).toUpperCase(); s.godowns.push({ id, name, system: false }); s.items.forEach(i => { i.stock[id] = 0 }) }
+      return 'Godown "' + name + '" saved'
+    }),
+    deleteStockMaster: (kind, id) => run('Deleted', s => {
+      const why = stockDeleteBlock(s, kind, id)
+      if (why) throw new Error(why)
+      if (kind === 'item') { const it = s.items.find(i => i.id === id); s.items = s.items.filter(i => i !== it); s.moves = s.moves.filter(m => m.itemId !== id); return it.code + ' deleted' }
+      if (kind === 'group') { const g = s.stockGroups.find(x => x.id === id); s.stockGroups = s.stockGroups.filter(x => x !== g); return 'Stock group "' + g.name + '" deleted' }
+      if (kind === 'unit') { const u = s.units.find(x => x.id === id); s.units = s.units.filter(x => x !== u); return 'Unit ' + u.symbol + ' deleted' }
+      const g = s.godowns.find(x => x.id === id); s.godowns = s.godowns.filter(x => x !== g); s.items.forEach(i => { delete i.stock[id] }); return 'Godown "' + g.name + '" deleted'
     }),
     checkIn: (salesmanId, partnerId) => run('Check-in', s => {
       if (s.visits.some(v => v.salesmanId === salesmanId && !v.out)) throw new Error('Check out of the current shop first')

@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { NAV } from '../App.jsx'
-import { ROLES } from '../store/seed.js'
+import { ROLES, USERS } from '../store/seed.js'
+import { orderRoute, STEP_KINDS, ROUTE_ROLES, routeError, stepTitle } from '../store/route.js'
 import { Btn, Card, Field, Badge } from '../components/ui.jsx'
 import { bankAccounts, trialBalance } from '../store/calc.js'
 import { rs } from '../lib/format.js'
@@ -26,6 +27,7 @@ export default function Settings() {
         {sure ? <div className="row"><Btn kind="danger" onClick={() => { reset(); setSure(false) }}>Yes, reset everything</Btn><Btn onClick={() => setSure(false)}>Cancel</Btn></div> : <Btn onClick={() => setSure(true)}>Reset demo data</Btn>}
       </Card>
     </div>
+    <OrderRoute />
     <BankAccounts />
     <Card title="Who sees which module">
       <div className="scroll"><table className="tbl matrix"><thead><tr><th>Module</th>{ROLES.map(r => <th key={r}>{r}</th>)}</tr></thead>
@@ -59,5 +61,39 @@ function BankAccounts() {
       </div>
       <div className="row"><Btn kind="primary" onClick={() => actions.saveBankAccount(f) && setF(null)}>Save account</Btn><Btn onClick={() => setF(null)}>Cancel</Btn></div>
     </div>}
+  </Card>
+}
+
+// Sales order approval route — owner decides the order of steps and who each goes to
+function OrderRoute() {
+  const { state: s, user, actions } = useStore()
+  const [r, setR] = useState(() => structuredClone(orderRoute(s)))
+  const owner = user.role === 'Owner'
+  const set = (i, k, v) => setR(x => x.map((st, j) => j !== i ? st : { ...st, [k]: v, ...(k === 'role' ? { userId: '' } : {}), ...(k === 'kind' && v !== 'review' ? { when: 'always' } : {}), ...(k === 'kind' && v === 'bill' ? { editQty: false } : {}) }))
+  const move = (i, by) => setR(x => { const y = [...x], [a] = y.splice(i, 1); y.splice(i + by, 0, a); return y })
+  const err = routeError(r), dirty = JSON.stringify(r) !== JSON.stringify(orderRoute(s))
+  const openOld = s.docs.filter(d => d.kind === 'SO' && d.step != null && JSON.stringify(d.route) !== JSON.stringify(orderRoute(s))).length
+  return <Card title="Sales order approval route" action={owner && <Btn onClick={() => setR(x => [...x.slice(0, -1), { id: '', kind: 'review', role: 'Supervisor', userId: '', editQty: true, when: 'always' }, ...x.slice(-1)])}>Add approval step</Btn>}>
+    <p className="muted small">A salesman's order goes through these steps in order. Steps that can change quantities show the stock in hand next to each line, and every change is noted with who made it. Orders already on their way keep the route they started with; the owner can move one with “Send to…” on the order.</p>
+    <div className="scroll"><table className="tbl route-tbl">
+      <thead><tr><th>#</th><th>Step</th><th>Goes to</th><th>Person</th><th>Can change qty</th><th>When</th><th></th></tr></thead>
+      <tbody>
+        <tr className="muted"><td>0</td><td colSpan="6">Salesman (or anyone who makes orders) enters the order</td></tr>
+        {r.map((st, i) => <tr key={i}>
+          <td>{i + 1}</td>
+          <td><select disabled={!owner} value={st.kind} onChange={e => set(i, 'kind', e.target.value)} aria-label={`Step ${i + 1} action`}>{Object.entries(STEP_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></td>
+          <td><select disabled={!owner} value={st.role} onChange={e => set(i, 'role', e.target.value)} aria-label={`Step ${i + 1} role`}>{ROUTE_ROLES.map(x => <option key={x}>{x}</option>)}</select></td>
+          <td><select disabled={!owner} value={st.userId} onChange={e => set(i, 'userId', e.target.value)} aria-label={`Step ${i + 1} person`}><option value="">Anyone in {st.role}</option>{USERS.filter(u => u.role === st.role).map(u => <option key={u.id} value={u.id}>{u.name}</option>)}</select></td>
+          <td>{st.kind !== 'bill' ? <label className="tog"><input type="checkbox" disabled={!owner} checked={!!st.editQty} onChange={e => set(i, 'editQty', e.target.checked)} aria-label={`Step ${i + 1} can change qty`} />Yes</label> : <span className="muted">—</span>}</td>
+          <td>{st.kind === 'review' ? <select disabled={!owner} value={st.when} onChange={e => set(i, 'when', e.target.value)} aria-label={`Step ${i + 1} when`}><option value="always">Every order</option><option value="flagged">Only over credit limit / discount</option></select> : <span className="muted">Every order</span>}</td>
+          <td className="r nowrap">{owner && <><Btn className="sm" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move step ${i + 1} up`}>↑</Btn><Btn className="sm" disabled={i === r.length - 1} onClick={() => move(i, 1)} aria-label={`Move step ${i + 1} down`}>↓</Btn><Btn className="sm" kind="danger" onClick={() => setR(x => x.filter((_, j) => j !== i))} aria-label={`Remove step ${i + 1}`}>×</Btn></>}</td>
+        </tr>)}
+      </tbody>
+    </table></div>
+    <p className="small"><b>Route:</b> Salesman → {r.map(x => stepTitle(x) + (x.when === 'flagged' ? ' (only over limits)' : '')).join(' → ')}</p>
+    {err && <div className="warn">{err}</div>}
+    {openOld > 0 && <p className="muted small">{openOld} open order{openOld > 1 ? 's are' : ' is'} on an earlier route.</p>}
+    {owner ? <div className="row"><Btn kind="primary" disabled={!dirty || !!err} onClick={() => actions.saveOrderRoute(r)}>Save route</Btn>{dirty && <Btn onClick={() => setR(structuredClone(orderRoute(s)))}>Undo changes</Btn>}</div>
+      : <p className="muted small">Only the owner can change the route.</p>}
   </Card>
 }
