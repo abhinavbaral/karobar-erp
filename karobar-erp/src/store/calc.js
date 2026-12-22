@@ -1,4 +1,5 @@
 // Derived numbers. Nothing here mutates state; the UI and actions both read from these.
+import { natureType, isGross } from './groups.js'
 import { sum, daysBetween, todayISO } from '../lib/format.js'
 import { USERS } from './seed.js'
 
@@ -174,7 +175,10 @@ export function journal(s) {
   })
   s.imports.filter(i => i.stage === 'Received').forEach(i => {
     const L = landed(s, i), got = receivedValue(s, i)
-    rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Purchase entry — ' + P[i.supplierId]?.name, lines: [['Inventory', got, 0], ['Shortage claim (supplier)', L.total - got, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors (Import)', 0, L.goods], ['Clearing & Duty Payable', 0, L.capitalised + L.vatPaid]] })
+    // L/C commission posted earlier sits in its own ledger until the goods come in; the entry clears it into stock cost
+    const cj = (s.journals || []).find(j => j.importId === i.id && j.kind === 'commission' && /Bank Commission$/.test(j.lines[0][0]))
+    const comm = cj ? Math.min(cj.lines[0][1], L.capitalised) : 0
+    rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Purchase entry — ' + P[i.supplierId]?.name, lines: [['Inventory', got, 0], ['Shortage claim (supplier)', L.total - got, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors (Import)', 0, L.goods], ['Clearing & Duty Payable', 0, L.capitalised + L.vatPaid - comm], ...(comm ? [[cj.lines[0][0], 0, comm]] : [])] })
     ;(i.returns || []).forEach(r => {
       const sup = returnValue(s, i, r), unit = id => L.rows.find(x => x.itemId === id)?.unit || 0
       const inv = sum(r.lines.filter(l => l.reason !== 'Short received'), l => l.qty * unit(l.itemId)), short = sum(r.lines.filter(l => l.reason === 'Short received'), l => l.qty * unit(l.itemId))
@@ -183,6 +187,8 @@ export function journal(s) {
   })
   // journal vouchers: manual entries and the L/C posts (margin, commission, release)
   ;(s.journals || []).forEach(j => rows.push({ date: j.date, ref: j.no, text: j.text, lines: j.lines, jv: true }))
+  // opening balances of ledgers the owner created
+  ;(s.ledgers || []).filter(l => +l.opening).forEach(l => rows.push({ date: '2026-07-16', ref: 'OPEN-' + l.id, text: 'Opening balance ' + l.name, lines: +l.opening > 0 ? [[l.name, +l.opening, 0], ['Opening Balance Equity', 0, +l.opening]] : [['Opening Balance Equity', -l.opening, 0], [l.name, 0, -l.opening]] }))
   // bank opening balances
   bankAccounts(s).filter(b => +b.opening).forEach(b => rows.push({ date: b.openingDate || '2026-07-16', ref: 'OPEN-' + b.id, text: 'Opening balance ' + bankLabel(b), lines: +b.opening > 0 ? [['Bank — ' + b.name, +b.opening, 0], ['Opening Balance Equity', 0, +b.opening]] : [['Opening Balance Equity', -b.opening, 0], ['Bank — ' + b.name, 0, -b.opening]] }))
   // opening stock, so Inventory never runs negative and the balance sheet balances
@@ -219,9 +225,22 @@ export function settle(s, pid) {
   return invs
 }
 
-export const accType = a => ACCOUNT_TYPE[a] || (a.startsWith('Expense — ') ? 'Expense' : a.startsWith('Bank — ') ? 'Asset' : a.startsWith('STDL — ') ? 'Liability' : 'Other')
+// with the company state, the type comes from the ledger's group (Chart of accounts); without it, from the name
+export const accType = (a, s) => s ? natureType(s, a) : ACCOUNT_TYPE[a] || (a.startsWith('Expense — ') ? 'Expense' : a.startsWith('Bank — ') ? 'Asset' : a.startsWith('STDL — ') ? 'Liability' : /^L\/C .+ (Margin Held|Bank Commission)$/.test(a) ? 'Asset' : 'Other')
 // every account a journal line may use
-export const accountList = (s, cats = []) => [...new Set([...Object.keys(ACCOUNT_TYPE), 'Cash in Hand', ...bankAccounts(s).map(b => 'Bank — ' + b.name), ...[...new Set(bankAccounts(s).map(b => b.bank).filter(Boolean))].map(b => 'STDL — ' + b), ...cats.map(c => 'Expense — ' + c), ...trialBalance(s).map(a => a.name)])].sort()
+// the two ledgers every L/C has: its margin and its bank commission
+export const marginLedger = (imp, lc = imp.lc) => `L/C ${(lc.no || imp.no).trim()} Margin Held`
+export const commissionLedger = (imp, lc = imp.lc) => `L/C ${(lc.no || imp.no).trim()} Bank Commission`
+export const lcLedgers = s => s.imports.filter(i => i.lc?.mode === 'LC' && i.lc.no).flatMap(i => [marginLedger(i), commissionLedger(i)])
+export const accountList = (s, cats = []) => {
+  const off = new Set((s.ledgers || []).filter(l => l.active === false).map(l => l.name))
+  const used = new Set(trialBalance(s).map(a => a.name))
+  const legacy = ['L/C Margin Held'] // the shared margin ledger from before each L/C had its own
+  return [...new Set([...Object.keys(ACCOUNT_TYPE).filter(a => !legacy.includes(a) || used.has(a)), 'Cash in Hand', ...bankAccounts(s).map(b => 'Bank — ' + b.name), ...[...new Set(bankAccounts(s).map(b => b.bank).filter(Boolean))].map(b => 'STDL — ' + b), ...cats.map(c => 'Expense — ' + c), ...(s.ledgers || []).map(l => l.name), ...lcLedgers(s), ...trialBalance(s).map(a => a.name)])].filter(a => !off.has(a)).sort()
+}
+// every ledger name the books know: built-in ones that have been used or can be posted to, and the owner's own
+export const allLedgerNames = (s, cats = []) => [...new Set([...accountList(s, cats), ...(s.ledgers || []).map(l => l.name)])].sort()
+export { isGross }
 // one account's ledger with running balance (debit positive), oldest first
 export function ledger(s, account) {
   let run = 0

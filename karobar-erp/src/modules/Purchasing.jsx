@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
+import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
@@ -192,18 +192,25 @@ function PctAmt({ label, base, pct, amt, onChange, disabled, hint }) {
 }
 
 // what a post button will write, so the accountant sees it before confirming
+// each L/C keeps its margin in its own ledger: "L/C EU104SI0957 Margin Held"
+const pct = v => (+v ? +(+v).toFixed(2) + '% ' : '')
+const from = x => x.src === 'cash' ? 'paid in cash' : x.src === 'stdl' ? 'paid from STDL' + (x.stdlNo ? ' ' + x.stdlNo : '') + ' (' + x.bankName + ')' : 'paid from ' + x.bankName
+// narrations in the Tally way ("Being ..."), written from the figures; the accountant can still edit them
 const POSTS = {
-  margin: { title: 'Post margin held', text: (imp, lc) => `Margin held for L/C ${lc.no || imp.no}`, lines: ({ bank, amt }) => [['L/C Margin Held', amt, 0], [bank, 0, amt]] },
-  commission: { title: 'Post bank commission', text: (imp, lc) => `L/C commission — ${lc.no || imp.no}`, lines: ({ bank, amt, imp }) => [[imp.costLocked ? 'Bank Charges' : 'Clearing & Duty Payable', amt, 0], [bank, 0, amt]] },
+  margin: { title: 'Post margin held', text: (imp, lc, x) => `Being ${pct(lc.margin)}margin held on L/C ${lc.no || imp.no} with ${lc.bank || 'the bank'}, ${from(x)}.`,
+    lines: ({ bank, amt, imp, lc }) => [[marginLedger(imp, lc), amt, 0], [bank, 0, amt]] },
+  commission: { title: 'Post bank commission', text: (imp, lc, x) => `Being ${pct(lc.commPct)}bank commission on L/C ${lc.no || imp.no} charged by ${lc.bank || 'the bank'}, ${from(x)}.`,
+    lines: ({ bank, amt, imp, lc }) => [[imp.costLocked ? 'Bank Charges' : commissionLedger(imp, lc), amt, 0], [bank, 0, amt]] },
   release: {
-    title: 'Post margin release', text: (imp, lc, o) => o.to === 'supplier' ? `Margin of L/C ${lc.no || imp.no} used to pay the supplier` : `Margin released on closing L/C ${lc.no || imp.no}`,
+    title: 'Post margin release', text: (imp, lc, x) => x.to === 'supplier' ? `Being margin of L/C ${lc.no || imp.no} applied by ${lc.bank || 'the bank'} towards payment to the supplier.` : `Being margin of L/C ${lc.no || imp.no} released by ${lc.bank || 'the bank'} into ${x.bankName} on closing the L/C.`,
     choice: { key: 'to', label: 'Margin goes to', options: [['bank', 'Back to a bank account'], ['supplier', 'Used to pay the supplier']] },
     noBank: o => o.to === 'supplier',
-    lines: ({ bank, amt, o }) => [[o.to === 'supplier' ? 'Sundry Creditors (Import)' : bank, amt, 0], ['L/C Margin Held', 0, amt]],
+    lines: ({ bank, amt, o, held }) => [[o.to === 'supplier' ? 'Sundry Creditors (Import)' : bank, amt, 0], [held, 0, amt]],
   },
-  loan: { title: 'Post trust receipt loan', text: (imp, lc) => `Trust receipt loan ${lc.loanNo || ''} — bank paid the supplier for L/C ${lc.no || imp.no}`, noBank: () => true, lines: ({ amt }) => [['Sundry Creditors (Import)', amt, 0], ['Trust Receipt Loan', 0, amt]] },
+  loan: { title: 'Post trust receipt loan', text: (imp, lc) => `Being trust receipt loan ${lc.loanNo || ''} availed from ${lc.bank || 'the bank'} at ${+lc.interest || 0}% a year to pay the supplier against L/C ${lc.no || imp.no}.`.replace('loan  ', 'loan '),
+    noBank: () => true, lines: ({ amt }) => [['Sundry Creditors (Import)', amt, 0], ['Trust Receipt Loan', 0, amt]] },
   repay: {
-    title: 'Post loan repayment', text: (imp, lc) => `Trust receipt loan ${lc.loanNo || ''} repaid with interest — L/C ${lc.no || imp.no}`, interest: true,
+    title: 'Post loan repayment', text: (imp, lc, x) => `Being trust receipt loan ${lc.loanNo || ''} of L/C ${lc.no || imp.no} repaid with interest of ${rs(x.int || 0)} for ${x.days} days, ${from(x)}.`.replace('loan  ', 'loan '), interest: true,
     lines: ({ bank, amt, int }) => [['Trust Receipt Loan', amt, 0], ['Interest on Import Loan', int, 0], [bank, 0, amt + int]],
   },
 }
@@ -230,15 +237,17 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
   const [o, setO] = useState({ to: 'bank' })
   const canSource = ['margin', 'commission', 'repay'].includes(kind)
   const [src, setSrc] = useState('bank'), [stdlNo, setStdlNo] = useState('')
-  const [f, setF] = useState({ date: startDate, bankId: startBank, text: P.text(imp, lc, { to: 'bank' }), int: interestFor(startDate), intEdited: false })
+  const [f, setF] = useState({ date: startDate, bankId: startBank, text: '', textEdited: false, int: interestFor(startDate), intEdited: false })
   const noBank = (P.noBank && P.noBank(o)) || (canSource && src === 'cash')
   const amt = Math.round(amount), int = Math.round(+f.int || 0)
   const stdlBank = bankAccounts(s).find(b => b.id === f.bankId)?.bank || lc.bank || 'Bank'
   const payAcc = canSource && src === 'cash' ? 'Cash in Hand' : canSource && src === 'stdl' ? 'STDL — ' + stdlBank : bankLedger(s, f.bankId)
-  const lines = P.lines({ bank: payAcc, amt, int, imp, o }).filter(l => l[1] || l[2])
+  const held = marginJv ? marginJv.lines[0][0] : marginLedger(imp, lc) // release goes back to the ledger the margin went into
+  const lines = P.lines({ bank: payAcc, amt, int, imp, o, lc, held }).filter(l => l[1] || l[2])
   const setDate = d => setF(x => ({ ...x, date: d, int: x.intEdited ? x.int : interestFor(d) }))
-  const pickChoice = v => { setO({ to: v }); setF(x => ({ ...x, text: P.text(imp, lc, { to: v }) })) }
-  const text = f.text + (canSource && src === 'stdl' && stdlNo.trim() ? ' · STDL ' + stdlNo.trim() : '')
+  const pickChoice = v => setO({ to: v })
+  const auto = P.text(imp, lc, { to: o.to, src: canSource ? src : 'bank', stdlNo: stdlNo.trim(), bankName: canSource && src === 'stdl' ? stdlBank : (bankAccounts(s).find(b => b.id === f.bankId)?.name || 'the bank'), int, days: lc.loanOn ? daysBetween(lc.loanOn, f.date) : 0 })
+  const text = f.textEdited ? f.text : auto
   const post = () => { if (onBefore && !onBefore()) return; if (actions.postJournal({ date: f.date, text, lines, importId: imp.id, kind })) onClose() }
   return <Drawer title={P.title} sub={(lc.no || imp.no) + ' · ' + (lc.bank || '')} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={post}>Post journal</Btn></>}>
     {P.choice && <Field label={P.choice.label}><div className="seg" role="group" aria-label={P.choice.label}>{P.choice.options.map(([k, l]) => <button key={k} type="button" className={o.to === k ? 'on' : ''} onClick={() => pickChoice(k)}>{l}</button>)}</div></Field>}
@@ -250,9 +259,11 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
       {P.interest && <Field label="Interest (Rs)" hint={`Worked out: ${rs(interestFor(f.date))} for ${lc.loanOn ? daysBetween(lc.loanOn, f.date) : 0} days at ${lc.interest || 0}% — change it to what the bank actually charged`}>
         <input type="number" min="0" value={f.int} onChange={e => setF({ ...f, int: e.target.value, intEdited: true })} aria-label="Interest amount" /></Field>}
     </div>
-    <Field label="Narration"><input value={f.text} onChange={e => setF({ ...f, text: e.target.value })} aria-label="Narration" /></Field>
+    <Field label="Narration" hint={f.textEdited ? <button type="button" className="linkbtn" onClick={() => setF({ ...f, textEdited: false })}>Use the suggested narration</button> : 'Filled in from the figures — edit if needed'}>
+      <textarea rows="2" value={text} onChange={e => setF({ ...f, text: e.target.value, textEdited: true })} aria-label="Narration" /></Field>
     <table className="tbl mini jvprev"><thead><tr><th>Account</th><th className="r">Debit</th><th className="r">Credit</th></tr></thead>
-      <tbody>{lines.map(([a, dr, cr]) => <tr key={a}><td className={cr ? 'indent' : ''}>{cr ? 'To ' : ''}{a}</td><td className="r">{dr ? rs(dr) : ''}</td><td className="r">{cr ? rs(cr) : ''}</td></tr>)}</tbody></table>
+      <tbody>{lines.map(([a, dr, cr]) => <tr key={a}><td className={cr ? 'indent' : ''}>{cr ? 'To ' : ''}{a}</td><td className="r">{dr ? rs(dr) : ''}</td><td className="r">{cr ? rs(cr) : ''}</td></tr>)}</tbody>
+      <tfoot><tr><td colSpan="3" className="narr"><i>({text})</i></td></tr></tfoot></table>
   </Drawer>
 }
 

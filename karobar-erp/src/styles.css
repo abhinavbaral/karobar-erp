@@ -323,3 +323,9 @@ td.diff, td.diff input { color: var(--alert); font-weight: 700 }
 .custhist summary { cursor: pointer; font-weight: 600 } .hstats { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 8px 0; font-size: 13px }
 .hcols { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px } .hlist { list-style: none; margin: 0; padding: 0; font-size: 13px; display: grid; gap: 4px }
 .hlist li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start } @media (max-width: 900px) { .split { grid-template-columns: minmax(0, 1fr) } }
+.side-form { position: sticky; top: 12px; display: grid; gap: 10px } .side-form h3 { margin: 0 }
+.tbl tr.strong td { font-weight: 600 } .tbl tr.row-hi td { background: var(--hi) } .tbgroup tr.gsub td:first-child { font-weight: 600 }
+.ledgerform { display: grid; gap: 12px; max-width: 760px }
+.jvprev .narr { font-weight: 400; color: var(--mute); white-space: normal; padding-top: 8px }
+.linkbtn.tree { font-weight: inherit; color: inherit } .tbl tr.ledrow td { font-size: 14px }

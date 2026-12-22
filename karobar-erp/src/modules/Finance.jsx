@@ -4,6 +4,7 @@ import { journal, trialBalance, docTotals, landed, accountList, ledger, bankAcco
 import { EXPENSE_CATEGORIES } from '../store/seed.js'
 import { rs, fmtDate, sum, todayISO } from '../lib/format.js'
 import { Tabs, Stat, Search, Btn, Field, Empty } from '../components/ui.jsx'
+import { Ledgers, Groups, GroupedTrialBalance } from './ChartOfAccounts.jsx'
 
 export default function Finance() {
   const { state: s, user } = useStore()
@@ -26,7 +27,7 @@ export default function Finance() {
       <Stat label="Output VAT this month" value={rs(out)} />
       <Stat label="Input VAT this month" value={rs(inp)} sub={'Net payable ' + rs(out - inp)} tone={out - inp > 0 ? 'down' : ''} />
     </div>
-    <Tabs value={tab} onChange={setTab} tabs={[['day', 'Day book'], ...(canJv ? [['jv', 'Journal entry']] : []), ['ledger', 'Ledger'], ['tb', 'Trial balance'], ['vat', 'VAT summary']]} />
+    <Tabs value={tab} onChange={setTab} tabs={[['day', 'Day book'], ...(canJv ? [['jv', 'Journal entry']] : []), ['ledgers', 'Ledgers'], ['groups', 'Groups'], ['tb', 'Trial balance'], ['vat', 'VAT summary']]} />
     {tab === 'day' && <>
       <Search value={q} onChange={setQ} placeholder="Voucher or party" />
       <div className="journal">{rows.slice(0, 50).map((j, i) => <div className="jv" key={i}>
@@ -34,13 +35,11 @@ export default function Finance() {
         <table className="tbl mini"><tbody>{j.lines.filter(l => l[1] || l[2]).map(([a, dr, cr], k) => <tr key={k}><td className={cr ? 'indent' : ''}>{cr ? 'To ' : ''}<button type="button" className="linkbtn" onClick={() => openLedger(a)}>{a}</button></td><td className="r">{dr ? rs(dr) : ''}</td><td className="r">{cr ? rs(cr) : ''}</td></tr>)}</tbody></table>
       </div>)}</div>
     </>}
-    {tab === 'tb' && <div className="scroll"><table className="tbl">
-      <thead><tr><th>Ledger</th><th className="r">Debit</th><th className="r">Credit</th></tr></thead>
-      <tbody>{TB.map(a => <tr key={a.name} className="click" onClick={() => openLedger(a.name)}><td>{a.name}</td><td className="r">{a.dr ? rs(a.dr) : ''}</td><td className="r">{a.cr ? rs(a.cr) : ''}</td></tr>)}</tbody>
-      <tfoot><tr className="big"><td>Total</td><td className="r">{rs(sum(TB, a => a.dr))}</td><td className="r">{rs(sum(TB, a => a.cr))}</td></tr></tfoot>
-    </table></div>}
+    {tab === 'tb' && <GroupedTrialBalance openStatement={openLedger} />}
     {tab === 'jv' && canJv && <JournalEntry onPosted={() => setTab('day')} />}
-    {tab === 'ledger' && <Ledger acc={acc} setAcc={setAcc} />}
+    {tab === 'ledgers' && <Ledgers openStatement={openLedger} />}
+    {tab === 'groups' && <Groups openStatement={openLedger} />}
+    {tab === 'ledger' && <><Btn onClick={() => setTab('ledgers')}>← Ledgers</Btn><Ledger acc={acc} setAcc={setAcc} /></>}
     {tab === 'vat' && <VatTable />}
   </div>
 }
@@ -96,10 +95,10 @@ function JournalEntry({ onPosted }) {
 // one account, every entry, running balance — built from the journal, so it is always up to date
 function Ledger({ acc, setAcc }) {
   const { state: s } = useStore()
-  const accounts = useMemo(() => trialBalance(s).map(a => a.name), [s])
+  const accounts = useMemo(() => [...new Set([...(acc ? [acc] : []), ...trialBalance(s).map(a => a.name)])].sort(), [s, acc])
   const cur = acc || accounts.find(a => a.startsWith('Bank — ')) || accounts[0]
   const rows = useMemo(() => ledger(s, cur), [s, cur])
-  const t = accType(cur), credNature = ['Liability', 'Equity', 'Income'].includes(t)
+  const t = accType(cur, s), credNature = ['Liability', 'Equity', 'Income'].includes(t)
   const show = b => { const v = credNature ? -b : b; return rs(Math.abs(v)) + (v < 0 ? (credNature ? ' Dr' : ' Cr') : (credNature ? ' Cr' : ' Dr')) }
   return <>
     <div className="filters"><Field label="Ledger"><select value={cur} onChange={e => setAcc(e.target.value)} aria-label="Ledger account">{accounts.map(a => <option key={a}>{a}</option>)}</select></Field></div>
