@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react'
+import { seedGroups, groupById, groupSubtree, groupOfLedger, groupDeleteBlock } from './groups.js'
 import { makeSeed, USERS, seedSalesmen, seedRegions, seedPurchase, seedBanks } from './seed.js'
-import { needsOwner, landed, totalStock, users, normalizeImport, stageOf } from './calc.js'
+import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT } from './calc.js'
 import { todayISO, nowHM } from '../lib/format.js'
 
 const KEY = 'karobar-erp-v1'
@@ -23,7 +24,7 @@ const migrate = st => {
     d.lines.forEach(l => { const it = items.find(i => i.id === l.itemId); if (it) { it.stock[d.godown] = (it.stock[d.godown] || 0) - l.qty; moves.push({ date: d.date, itemId: it.id, godown: d.godown, qty: -l.qty, ref: no }) } })
   })
   const pur = st.expenses ? {} : seedPurchase(todayISO())
-  return { ...st, ...pur, regions, salesmen, docs, moves, items, bankAccounts: st.bankAccounts || seedBanks(), journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)) }
+  return { ...st, ...pur, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })) }
 }
 
 function load() {
@@ -290,6 +291,67 @@ function makeActions(run, user) {
       if (!r.towns.length) throw new Error('Add at least one town to the region')
       if (r.id) Object.assign(s.regions.find(x => x.id === r.id), { ...r, name }); else s.regions.push({ ...r, name, id: 'rg' + Date.now() })
       return `Region "${name}" saved with ${r.towns.length} town${r.towns.length > 1 ? 's' : ''}`
+    }),
+    // ---- chart of accounts (groups and ledgers), rules as in LekhaKhata / Tally
+    saveGroup: (g) => run('Group saved', s => {
+      const name = (g.name || '').trim()
+      if (!name) throw new Error('Group name is required.')
+      const parent = groupById(s, g.parentId)
+      if (!parent) throw new Error('Choose the group this one sits under.')
+      if (s.groups.some(x => x.name.toLowerCase() === name.toLowerCase() && x.id !== g.id)) throw new Error(`A group named "${name}" already exists.`)
+      if (g.id) {
+        const before = groupById(s, g.id)
+        if (before.system) throw new Error('Built-in groups cannot be changed.')
+        if (groupSubtree(s, g.id).includes(parent.id)) throw new Error('A group cannot sit under itself.')
+        // nature and gross follow the new parent, for this group and everything under it
+        groupSubtree(s, g.id).forEach(id => { const x = groupById(s, id); x.nature = parent.nature; x.gross = parent.gross })
+        Object.assign(before, { name, parentId: parent.id })
+      } else s.groups.push({ id: 'g' + Date.now(), name, parentId: parent.id, nature: parent.nature, gross: parent.gross, sort: parent.sort, system: false })
+      return `Group "${name}" saved`
+    }),
+    deleteGroup: (id, usedNames) => run('Group deleted', s => {
+      const why = groupDeleteBlock(s, id, usedNames)
+      if (why) throw new Error(why)
+      const name = groupById(s, id).name
+      s.groups = s.groups.filter(g => g.id !== id)
+      return `Group "${name}" deleted`
+    }),
+    saveLedger: (l, usedNames) => run('Ledger saved', s => {
+      const name = (l.name || '').trim()
+      if (!name) throw new Error('Ledger name is required.')
+      if (!groupById(s, l.groupId)) throw new Error('Choose a group for the ledger.')
+      const days = l.creditDays === '' || l.creditDays == null ? 0 : Number(l.creditDays)
+      if (!Number.isInteger(days) || days < 0 || days > 3650) throw new Error('Credit period is a number of days, 0 to 3650.')
+      if (l.builtIn) { // a ledger the app posts to: only its group can change, and only to one of the same nature
+        const was = groupOfLedger(s, name), to = groupById(s, l.groupId)
+        if (was && was.nature !== to.nature) throw new Error(`${name} is ${({ A: 'an asset', L: 'a liability', I: 'an income', E: 'an expense' })[was.nature]} ledger; move it only to a group of the same kind.`)
+        s.ledgerGroups = { ...s.ledgerGroups, [name]: l.groupId }
+        return `${name} moved to ${groupById(s, l.groupId).name}`
+      }
+      if (usedNames.some(n => n.toLowerCase() === name.toLowerCase() && n !== l.origName) || s.ledgers.some(x => x.name.toLowerCase() === name.toLowerCase() && x.id !== l.id))
+        throw new Error(`A ledger named "${name}" already exists.`)
+      const opening = Math.round((+l.opening || 0) * 100) / 100
+      const before = l.id && s.ledgers.find(x => x.id === l.id)
+      if (before && before.active !== false && l.active === false) {
+        const bal = l.balance - (+before.opening || 0) + opening
+        if (Math.abs(bal) > 0.005) throw new Error(`${name} still has a balance of Rs ${Math.abs(bal).toLocaleString('en-IN')} ${bal > 0 ? 'Dr' : 'Cr'}. Clear it first, then mark it not in use.`)
+      }
+      const rec = { name, groupId: l.groupId, opening, pan: (l.pan || '').trim(), phone: (l.phone || '').trim(), address: (l.address || '').trim(), creditDays: days, active: l.active !== false }
+      if (before) {
+        // a rename carries the ledger's journal lines with it
+        if (before.name !== name) s.journals.forEach(j => j.lines.forEach(x => { if (x[0] === before.name) x[0] = name }))
+        Object.assign(before, rec)
+      } else s.ledgers.push({ id: 'l' + Date.now(), ...rec, active: true })
+      return `Ledger "${name}" saved`
+    }),
+    deleteLedger: (id) => run('Ledger deleted', s => {
+      const l = s.ledgers.find(x => x.id === id)
+      if (!l) throw new Error('Only ledgers you created can be deleted; built-in ones stay.')
+      const n = s.journals.filter(j => j.lines.some(x => x[0] === l.name)).length
+      if (n) throw new Error(`${l.name} is used in ${n} journal${n === 1 ? '' : 's'}, so it stays to keep your history intact. You can mark it not in use instead.`)
+      if (+l.opening) throw new Error(`${l.name} has an opening balance. Set it to zero first, so your opening balances still match.`)
+      s.ledgers = s.ledgers.filter(x => x !== l)
+      return `Ledger "${l.name}" deleted`
     }),
     // ---- bank accounts and journal vouchers
     saveBankAccount: (b) => run('Bank account saved', s => {

@@ -1,6 +1,6 @@
 // Report catalogue in Zoho's categories. Each report: run(state, range) → { cols, rows, chart?, note?, total? }
 // or { na } when the demo has no data behind it. Columns: [label, key, type]; types: text, money, num, pct, date, days.
-import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, accType, settle, stockValue } from '../../store/calc.js'
+import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, accType, isGross, settle, stockValue } from '../../store/calc.js'
 import { sum, daysBetween, todayISO, addDays, fmtDate } from '../../lib/format.js'
 import { GODOWNS, TOWNS } from '../../store/seed.js'
 import { userName } from '../../store/calc.js'
@@ -38,17 +38,17 @@ const NO_INDIA = na('This is an Indian statutory report (EPF/ESI/PT/TDS). Nepal 
 const NO_EXP = na('No employee expense claims module in the demo.')
 
 function jl(s, r) { // journal lines in range
-  return journal(s).filter(j => !r || inR(j.date, r)).flatMap(j => j.lines.filter(l => l[1] || l[2]).map(([acc, dr, cr]) => ({ j, acc, dr, cr, type: accType(acc) })))
+  return journal(s).filter(j => !r || inR(j.date, r)).flatMap(j => j.lines.filter(l => l[1] || l[2]).map(([acc, dr, cr]) => ({ j, acc, dr, cr, type: accType(acc, s) })))
 }
 function pnl(s, r) {
   const L = jl(s, r), inc = sum(L.filter(x => x.type === 'Income'), x => x.cr - x.dr)
-  const cogs = sum(L.filter(x => x.acc === 'Cost of Goods Sold'), x => x.dr - x.cr), opexL = L.filter(x => x.type === 'Expense' && x.acc !== 'Cost of Goods Sold')
+  const g = x => isGross(s, x.acc), cogs = sum(L.filter(x => x.type === 'Expense' && g(x)), x => x.dr - x.cr), opexL = L.filter(x => x.type === 'Expense' && !g(x))
   const opex = sum(opexL, x => x.dr - x.cr), byAcc = {}
   opexL.forEach(x => { byAcc[x.acc] = (byAcc[x.acc] || 0) + x.dr - x.cr })
   return { inc, cogs, exp: cogs, gp: inc - cogs, opex, net: inc - cogs - opex, byAcc, disc: r ? sum(salesLines(s, r), x => x.gross - x.net) : 0 }
 }
 function balances(s) { // as of today, signed natural balance per account
-  return trialBalance(s).map(a => { const t = accType(a.name), nat = ['Asset', 'Expense'].includes(t) ? a.dr - a.cr : a.cr - a.dr; return { name: a.name, type: t, bal: nat } })
+  return trialBalance(s).map(a => { const t = accType(a.name, s), nat = ['Asset', 'Expense'].includes(t) ? a.dr - a.cr : a.cr - a.dr; return { name: a.name, type: t, bal: nat } })
 }
 
 // ---------- report definitions ----------
@@ -259,7 +259,7 @@ add('accounting', 'Day Book', (s, r) => ({ cols: jCols, rows: accRows(jl(s, r)),
 add('accounting', 'General Ledger', (s, r) => { const all = jl(s), names = [...new Set(all.map(x => x.acc))].sort(); return { cols: [['Account', 'a'], ['Opening', 'o', 'money'], ['Debit', 'dr', 'money'], ['Credit', 'cr', 'money'], ['Closing', 'c', 'money']], rows: names.map(a => { const xs = all.filter(x => x.acc === a), o = sum(xs.filter(x => x.j.date < r.from), x => x.dr - x.cr), ins = xs.filter(x => inR(x.j.date, r)), dr = sum(ins, x => x.dr), cr = sum(ins, x => x.cr); return { a, o, dr, cr, c: o + dr - cr } }), note: 'Balances shown as debit-positive.' } })
 add('accounting', 'Detailed General Ledger', (s, r) => { const rows = []; const all = jl(s); [...new Set(all.map(x => x.acc))].sort().forEach(a => { let bal = sum(all.filter(x => x.acc === a && x.j.date < r.from), x => x.dr - x.cr); rows.push({ acc: a, text: 'Opening balance', bal, strong: true }); all.filter(x => x.acc === a && inR(x.j.date, r)).sort((p, q) => p.j.date.localeCompare(q.j.date)).forEach(x => { bal += x.dr - x.cr; rows.push({ acc: a, date: x.j.date, ref: x.j.ref, text: x.j.text, dr: x.dr || null, cr: x.cr || null, bal }) }) }); return { cols: [['Account', 'acc'], ['Date', 'date', 'date'], ['Voucher', 'ref'], ['Narration', 'text'], ['Debit', 'dr', 'money'], ['Credit', 'cr', 'money'], ['Balance', 'bal', 'money']], rows, filterBy: 'acc' } })
 add('accounting', 'Journal Report', (s, r) => ({ cols: jCols, rows: accRows(jl(s, r).filter(x => !x.j.ref.startsWith('INV') && !x.j.ref.startsWith('RC'))), total: true, note: 'Non-sales vouchers: GRNs, payments, opening entries.' }))
-add('accounting', 'Trial Balance', s => ({ cols: [['Ledger', 'name'], ['Type', 'type'], ['Debit', 'dr', 'money'], ['Credit', 'cr', 'money']], rows: trialBalance(s).map(a => ({ ...a, type: accType(a.name), dr: a.dr || null, cr: a.cr || null })), total: true }))
+add('accounting', 'Trial Balance', s => ({ cols: [['Ledger', 'name'], ['Type', 'type'], ['Debit', 'dr', 'money'], ['Credit', 'cr', 'money']], rows: trialBalance(s).map(a => ({ ...a, type: accType(a.name, s), dr: a.dr || null, cr: a.cr || null })), total: true }))
 
 // Budgets, Currency
 add('budgets', 'Budget Vs Actuals', na('No budgets set. A monthly sales target per salesman would be the first one worth adding.'))

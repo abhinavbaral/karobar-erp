@@ -329,3 +329,17 @@ td.diff, td.diff input { color: var(--alert); font-weight: 700 }
 .ledgerform { display: grid; gap: 12px; max-width: 760px }
 .jvprev .narr { font-weight: 400; color: var(--mute); white-space: normal; padding-top: 8px }
 .linkbtn.tree { font-weight: inherit; color: inherit } .tbl tr.ledrow td { font-size: 14px }
+.cl-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 14px 0 }
+.cl-card h3 { margin: 0 0 10px }
+.cl-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; padding: 10px; background: var(--panel); border-radius: 10px; margin-bottom: 12px }
+.cl-add > .field { min-width: 160px }
+.cl-list { display: grid; gap: 8px }
+.cl-exp { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px }
+.cl-exp > b { width: 170px; font-size: 13px } .cl-exp > input { width: 150px; margin-left: auto } .cl-exp > span { margin-left: auto }
+.basis { display: flex; flex-wrap: wrap; gap: 4px } .basis button { font-size: 11px; font-weight: 600; text-transform: uppercase; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--mute); cursor: pointer }
+.basis button.on { background: var(--ink); color: var(--bg); border-color: var(--ink) } .basis button:disabled { cursor: default }
+.cl-table input { width: 92px; text-align: right } .cl-table td:nth-child(2) input { width: 150px; text-align: left } .cl-table td:nth-child(3) input, .cl-table td:nth-child(4) input { width: 100px; text-align: left }
+.cl-table th { white-space: nowrap; font-size: 12px }
+.dd-wrap { position: relative } .ddmenu { position: absolute; right: 0; top: 100%; z-index: 20; list-style: none; margin: 4px 0 0; padding: 4px; min-width: 230px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.15) }
+.ddmenu button { width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none; color: inherit; border-radius: 6px; cursor: pointer } .ddmenu button:hover { background: var(--panel) }
+.clearing { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px } .cl-head { margin-bottom: 8px; flex-wrap: wrap; gap: 8px } .clearing .cl-card { margin: 10px 0 }

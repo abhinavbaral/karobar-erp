@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
+import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, CUSTOMS_VAT, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
 import { GODOWNS } from '../store/seed.js'
 import BankSelect from '../components/BankSelect.jsx'
+import { CATS, costName, sheetFromImport, exportClearingExcel, exportCostSheetExcel, clearingPrintHtml } from '../store/clearing.js'
 import { takeKept } from '../lib/intent.js'
 
 const LC_STATES = ['Not applied', 'Applied', 'Opened', 'Amended', 'Docs received', 'Accepted', 'Retired']
@@ -98,9 +99,9 @@ function PODetail({ id, onBack }) {
       return <li key={n}><button role="tab" aria-selected={step === k} className={st + (step === k ? ' sel' : '')} onClick={() => setStep(k)}>
         <span className="n">{st === 'done' ? '✓' : k + 1}</span><span className="t">{n}<small>{sub(k)}</small></span></button></li>
     })}</ol>
-    {step > cur && step < 7 && !(step === 6 && imp.stage === 'Received') ? <div className="na-box"><h3>Step {step + 1} isn't open yet</h3><p>Finish <b>step {cur + 1}: {PO_STEPS[cur]}</b> first.</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
+    {step > cur && step < 7 && !(step === 6 && imp.stage === 'Received') && !(step === 4 && cur >= 3) ? <div className="na-box"><h3>Step {step + 1} isn't open yet</h3><p>Finish <b>step {cur + 1}: {PO_STEPS[cur]}</b> first.</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
       : step === 7 && imp.stage !== 'Received' ? <div className="na-box"><h3>Returns open after the purchase entry</h3><p>Damaged, wrong or short-received parts are returned or claimed once the goods are entered (step 6).</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
-      : <C imp={imp} next={() => setStep(k => Math.min(7, k + 1))} />}
+      : <C key={step} imp={imp} next={() => setStep(k => Math.min(7, k + 1))} />}
   </div>
 }
 
@@ -350,42 +351,99 @@ function StepTrack({ imp, next }) {
 // 5 · Landing cost sheet
 function StepCost({ imp, next }) {
   const { state: s, actions } = useStore(), can = useCan('po')
-  const [exp, setExp] = useState(imp.expenses.map(e => ({ ...e, vat: e.vat ?? e.name === 'Customs VAT' })))
-  const [rate, setRate] = useState(imp.inrRate || s.company.inrRate), [basis, setBasis] = useState(imp.costBasis || 'value'), [lines, setLines] = useState(imp.lines)
   const locked = imp.costLocked || !can, I = itemMap(s)
-  const L = landed(s, { ...imp, expenses: exp, inrRate: rate, costBasis: basis, lines })
-  const patch = { expenses: exp, inrRate: +rate, costBasis: basis, lines }
-  return <Card title="5 · Landing cost sheet" action={imp.costLocked ? <Badge tone="ok">Locked</Badge> : <Badge tone="warn">Open</Badge>}>
+  // costs: the fixed Customs VAT, then every other cost with its own spread
+  const [exp, setExp] = useState(() => withCustomsVat(imp.expenses).map(e => e.name === CUSTOMS_VAT ? e : { ...e, basis: costBasis(imp, e) }))
+  const [rate, setRate] = useState(imp.inrRate || s.company.inrRate), [lines, setLines] = useState(imp.lines)
+  const [nk, setNk] = useState(''), [nn, setNn] = useState(''), [nb, setNb] = useState('value'), [na, setNa] = useState('')
+  const [msg, setMsg] = useState(''), [menu, setMenu] = useState(false)
+  const cur = { ...imp, expenses: exp, inrRate: +rate, lines }
+  const L = landed(s, cur)
+  const vat = exp.find(e => e.name === CUSTOMS_VAT), costs = exp.filter(e => e.name !== CUSTOMS_VAT)
+  const patch = { expenses: exp, inrRate: +rate, lines }
+  const setCost = (name, p) => setExp(x => x.map(e => e.name === name ? { ...e, ...p } : e))
+  const setLine = (id, p) => setLines(x => x.map(l => l.itemId === id ? { ...l, ...p } : l))
+  const lcComm = name => name === 'L/C commission' && imp.lc.posts?.commission // posted from step 3: amount fixed here
+  const addCost = () => {
+    const other = nk === '__other', label = other ? nn.trim() : CATS.find(c => c.key === nk)?.label
+    if (!label) return
+    const name = other ? label : costName({ label })
+    if (exp.some(e => e.name.toLowerCase() === name.toLowerCase())) return setMsg(name + ' is already on this order')
+    setExp(x => [...x, { name, amt: nb === 'only' ? 0 : +na || 0, basis: nb, vat: false, ...(nb === 'only' ? { only: {} } : {}) }])
+    setNk(''); setNn(''); setNa(''); setNb('value'); setMsg('')
+  }
+  const sheet = () => sheetFromImport(s, cur)
+  const printOut = costOnly => { const w = window.open('', '_blank'); if (!w) return setMsg('Printing opens a new window, which this preview blocks. Allow pop-ups, or print from the hosted app.'); w.document.write(clearingPrintHtml(s, sheet(), costOnly)); w.document.close() }
+
+  return <Card title="5 · Landing cost sheet" action={<div className="row">
+      <div className="dd-wrap"><Btn className="sm" onClick={() => setMenu(m => !m)}>Export ▾</Btn>
+        {menu && <ul className="ddmenu" onMouseLeave={() => setMenu(false)}>
+          <li><button type="button" onClick={() => { setMenu(false); exportClearingExcel(s, sheet()) }}>Full sheet — Excel</button></li>
+          <li><button type="button" onClick={() => { setMenu(false); exportCostSheetExcel(s, sheet()) }}>Cost sheet only — Excel</button></li>
+          <li><button type="button" onClick={() => { setMenu(false); printOut(false) }}>Full sheet — print / PDF</button></li>
+          <li><button type="button" onClick={() => { setMenu(false); printOut(true) }}>Cost sheet only — print / PDF</button></li>
+        </ul>}</div>
+      {imp.costLocked ? <Badge tone="ok">Locked</Badge> : <Badge tone="warn">Open</Badge>}</div>}>
     <div className="form2">
-      <Field label="Exchange rate for this shipment (₹1 = Rs)"><input type="number" step="0.0001" value={rate} disabled={locked} onChange={e => setRate(e.target.value)} /></Field>
-      <Field label="Spread clearing costs by"><select value={basis} disabled={locked} onChange={e => setBasis(e.target.value)}><option value="value">Value</option><option value="qty">Quantity</option><option value="weight">Weight</option></select></Field>
+      <Field label="Exchange rate for this shipment (₹1 = Rs)"><input type="number" step="0.0001" value={rate} disabled={locked} onChange={e => setRate(e.target.value)} aria-label="Exchange rate" /></Field>
+      <Field label="Customs VAT (Rs)" hint="Input VAT · fixed amount from the PP, not spread into cost"><input type="number" min="0" value={vat?.amt ?? 0} disabled={locked} onChange={e => setCost(CUSTOMS_VAT, { amt: +e.target.value })} aria-label="Customs VAT" /></Field>
     </div>
-    <h4>Clearing & import costs</h4>
-    <div className="exp">{exp.map((e, k) => <div key={k} className="exp-row3">
-      <input value={e.name} disabled={locked} aria-label="Cost name" onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, name: ev.target.value } : x))} />
-      <input type="number" value={e.amt} disabled={locked} aria-label={e.name + ' amount'} onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, amt: +ev.target.value } : x))} />
-      <label className="tog"><input type="checkbox" checked={!!e.vat} disabled={locked} onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, vat: ev.target.checked } : x))} />Input VAT</label>
-      {!locked && <button className="x" aria-label={'Remove ' + e.name} onClick={() => setExp(exp.filter((_, j) => j !== k))}>×</button>}
-    </div>)}
-      {!locked && <Btn className="sm" onClick={() => setExp([...exp, { name: 'Other', amt: 0, vat: false }])}>+ Add cost</Btn>}
-    </div>
-    <div className="scroll"><table className="tbl">
-      <thead><tr><th>Part</th><th className="r">Qty</th>{basis === 'weight' && <th className="r">Weight kg</th>}<th className="r">₹ amount</th><th className="r">NPR value</th><th className="r">+ costs</th><th className="r">Landed total</th><th className="r">Landed / pc</th><th className="r">Selling</th><th className="r">Margin</th></tr></thead>
-      <tbody>{L.rows.map((r, k) => { const it = I[r.itemId], m = it?.price ? (it.price - r.unit) / it.price * 100 : 0; return <tr key={r.itemId}>
-        <td><b>{it?.code}</b><br /><small className="muted">{it?.name}</small></td><td className="r">{r.qty}</td>
-        {basis === 'weight' && <td className="r"><input type="number" value={r.weight || ''} disabled={locked} onChange={e => setLines(lines.map((l, j) => j === k ? { ...l, weight: +e.target.value } : l))} aria-label={it?.code + ' weight'} /></td>}
-        <td className="r">{inr(r.qty * r.inrRate)}</td><td className="r">{rs(r.value)}</td><td className="r">{rs(r.share)}</td><td className="r">{rs(r.total)}</td>
-        <td className="r"><b>{rs2(r.unit)}</b></td><td className="r">{rs(it?.price)}</td><td className={'r ' + (m < 15 ? 'red' : '')}>{m.toFixed(1)}%</td></tr> })}</tbody>
-      <tfoot><tr className="big"><td>Total</td><td className="r">{sum(L.rows, r => r.qty)}</td>{basis === 'weight' && <td className="r">{sum(lines, l => +l.weight || 0)}</td>}<td className="r">{inr(sum(L.rows, r => r.qty * r.inrRate))}</td><td className="r">{rs(L.goods)}</td><td className="r">{rs(L.capitalised)}</td><td className="r">{rs(L.total)}</td><td colSpan="3" /></tr></tfoot>
-    </table></div>
+
+    <section className="cl-card">
+      <h3>Expense totals</h3>
+      {!locked && <div className="cl-add">
+        <Field label="Expense"><select value={nk} onChange={e => { const k = e.target.value; setNk(k); setNb(CATS.find(c => c.key === k)?.basis || 'value') }} aria-label="Expense to add">
+          <option value="">Select expense…</option>
+          {CATS.filter(c => !exp.some(e => e.name.toLowerCase() === costName(c).toLowerCase())).map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
+          <option value="__other">Other (type a name)…</option>
+        </select></Field>
+        {nk === '__other' && <Field label="Name"><input value={nn} onChange={e => setNn(e.target.value)} aria-label="New expense name" /></Field>}
+        <Field label="Spread by"><Bases value={nb} onChange={setNb} /></Field>
+        <Field label={nb === 'each' ? 'Amount per part' : 'Total amount'}><input type="number" min="0" disabled={nb === 'only'} value={nb === 'only' ? '' : na} onChange={e => setNa(e.target.value)} placeholder={nb === 'only' ? 'Per part, below' : '0'} aria-label="New expense amount" /></Field>
+        <Btn onClick={addCost} disabled={!nk}>+ Add</Btn>
+      </div>}
+      {msg && <p className="warn">{msg}</p>}
+      <div className="cl-list">{costs.map(e => <div key={e.name} className="cl-exp">
+        <b>{e.name}</b>
+        <Bases value={e.basis} disabled={locked} onChange={b => setCost(e.name, { basis: b, ...(b === 'only' ? { only: e.only || {} } : {}) })} />
+        {e.basis === 'only' ? <span className="muted small">Typed per part · {rs(L.colTotals[e.name] || 0)}</span>
+          : <input type="number" min="0" value={e.amt} disabled={locked || lcComm(e.name)} onChange={ev => setCost(e.name, { amt: +ev.target.value })} aria-label={e.name + ' amount'} placeholder={e.basis === 'each' ? 'Per part' : 'Total'} />}
+        {lcComm(e.name) ? <span className="muted small">posted in step 3</span> : !locked && <button type="button" className="x" aria-label={'Remove ' + e.name} onClick={() => setExp(x => x.filter(y => y.name !== e.name))}>×</button>}
+      </div>)}
+        {!costs.length && <p className="muted small">No expenses yet. Choose one above and press Add.</p>}</div>
+    </section>
+
+    <section className="cl-card">
+      <h3>Shipment</h3>
+      <div className="scroll"><table className="tbl cl-table">
+        <thead><tr><th>Part</th><th className="r">Qty</th><th className="r">₹ amount</th><th className="r">NPR value</th><th className="r">Weight</th><th className="r">CTN</th>
+          {costs.map(e => <th key={e.name} className="r">{e.name.toUpperCase()}</th>)}<th className="r">+ costs</th><th className="r">Landed total</th><th className="r">Landed / pc</th><th className="r">Selling</th><th className="r">Margin</th></tr></thead>
+        <tbody>{L.rows.map(r => { const it = I[r.itemId], m = it?.price ? (it.price - r.unit) / it.price * 100 : 0; return <tr key={r.itemId}>
+          <td><b>{it?.code}</b><br /><small className="muted">{it?.name}</small></td><td className="r">{r.qty}</td>
+          <td className="r">{inr(r.qty * r.inrRate)}</td><td className="r">{rs(r.value)}</td>
+          <td className="r"><input type="number" min="0" value={r.weight || ''} disabled={locked} onChange={e => setLine(r.itemId, { weight: +e.target.value })} aria-label={it?.code + ' weight'} /></td>
+          <td className="r"><input type="number" min="0" value={r.ctn || ''} disabled={locked} onChange={e => setLine(r.itemId, { ctn: +e.target.value })} aria-label={it?.code + ' cartons'} /></td>
+          {costs.map(e => <td key={e.name} className="r">{e.basis === 'only'
+            ? <input type="number" min="0" value={e.only?.[r.itemId] ?? ''} disabled={locked} onChange={ev => setCost(e.name, { only: { ...(e.only || {}), [r.itemId]: +ev.target.value } })} aria-label={it?.code + ' ' + e.name} />
+            : <span className="muted">{rs(r.vals[e.name])}</span>}</td>)}
+          <td className="r">{rs(r.share)}</td><td className="r">{rs(r.total)}</td><td className="r"><b>{rs2(r.unit)}</b></td><td className="r">{rs(it?.price)}</td><td className={'r ' + (m < 15 ? 'red' : '')}>{m.toFixed(1)}%</td></tr> })}</tbody>
+        <tfoot><tr className="big"><td>Total</td><td className="r">{sum(L.rows, r => r.qty)}</td><td className="r">{inr(sum(L.rows, r => r.qty * r.inrRate))}</td><td className="r">{rs(L.goods)}</td><td className="r">{L.weight || ''}</td><td className="r">{L.ctn || ''}</td>
+          {costs.map(e => <td key={e.name} className="r">{rs(L.colTotals[e.name] || 0)}</td>)}<td className="r">{rs(L.capitalised)}</td><td className="r">{rs(L.total)}</td><td colSpan="3" /></tr></tfoot>
+      </table></div>
+      {L.unspread.length > 0 && <p className="warn">{L.unspread.map(e => e.name).join(', ')} {L.unspread.length === 1 ? 'spreads' : 'spread'} by {L.unspread.map(e => e.basis === 'ctn' ? 'cartons' : 'weight').filter((x, i, a) => a.indexOf(x) === i).join(' / ')}, but none {L.unspread.length === 1 ? 'is' : 'are'} entered above — {rs(sum(L.unspread, e => +e.amt || 0))} isn't in the landed cost yet.</p>}
+    </section>
+
     <div className="totals"><span>Goods {rs(L.goods)}</span><span>Costs added {rs(L.capitalised)} ({(L.pct * 100).toFixed(1)}% of goods)</span><span>Input VAT {rs(L.vatPaid)}</span><span><b>Landed {rs(L.total)}</b></span></div>
-    {basis === 'weight' && !sum(lines, l => +l.weight || 0) && <p className="warn">Enter weights per line, or costs can't be spread by weight.</p>}
     <div className="endbar">
-      {!imp.costLocked && can && <><Btn onClick={() => actions.updateImport(imp.id, patch, 'Cost sheet saved')}>Save</Btn><Btn kind="primary" onClick={() => { if (actions.updateImport(imp.id, { ...patch, costLocked: true }, 'Landing cost sheet locked')) next() }}>Lock cost sheet</Btn></>}
+      {!imp.costLocked && can && <><Btn onClick={() => actions.updateImport(imp.id, patch, 'Cost sheet saved')}>Save</Btn><Btn kind="primary" disabled={L.unspread.length > 0} onClick={() => { if (actions.updateImport(imp.id, { ...patch, costLocked: true }, 'Landing cost sheet locked')) next() }}>Lock cost sheet</Btn></>}
       {imp.costLocked && imp.stage !== 'Received' && can && <Btn onClick={() => actions.updateImport(imp.id, { costLocked: false }, 'Cost sheet unlocked')}>Unlock</Btn>}
       {imp.costLocked && <Btn kind="primary" onClick={next}>Next: purchase entry →</Btn>}
     </div>
   </Card>
+}
+
+function Bases({ value, onChange, disabled }) {
+  return <div className="basis" role="group" aria-label="Spread by">{COST_BASES.map(([k, l, h]) => <button key={k} type="button" title={h} disabled={disabled} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>)}</div>
 }
 
 // 6 · Purchase entry (GRN + supplier bill)

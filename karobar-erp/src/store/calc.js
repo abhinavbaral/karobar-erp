@@ -63,22 +63,45 @@ export function needsOwner(s, doc) {
   return reasons
 }
 
-// Landing cost sheet. Rate is per shipment; clearing costs are spread by value, quantity or weight.
+// Landing cost sheet. Rate is per shipment.
 // Customs VAT is input tax (claimable), so it is never part of stock cost.
-export const isInputVat = e => e.vat ?? e.name === 'Customs VAT'
+// Customs VAT is fixed: always input VAT, an exact amount per shipment (from its PP), never spread into cost
+export const CUSTOMS_VAT = 'Customs VAT'
+export const isInputVat = e => e.name === CUSTOMS_VAT || !!e.vat
+// every import carries a Customs VAT line, first in its cost sheet
+export const withCustomsVat = exps => exps.some(e => e.name === CUSTOMS_VAT) ? exps.map(e => e.name === CUSTOMS_VAT ? { ...e, vat: true } : e) : [{ name: CUSTOMS_VAT, amt: 0, vat: true }, ...exps]
+// Each cost spreads over the parts by its own basis, as in the Clearing app:
+//   each - the amount on every part line   value - by share of NPR value   only - typed per part
+//   weight - by share of weight            ctn - by share of cartons
+// Older orders had one basis for the whole sheet (imp.costBasis); a cost without its own uses that.
+export const COST_BASES = [['each', 'Each', 'Same amount on every part'], ['value', 'Value', 'Divide by value'], ['only', 'Only', 'Typed per part'], ['weight', 'Weight', 'Divide by weight'], ['ctn', 'Cartoon', 'Divide by cartons']]
+export const costBasis = (imp, e) => e.basis || (imp.costBasis === 'weight' ? 'weight' : imp.costBasis === 'qty' ? 'qty' : 'value')
 export function landed(s, imp) {
-  const rate = +imp.inrRate || s.company.inrRate, basis = imp.costBasis || 'value'
+  const rate = +imp.inrRate || s.company.inrRate
   const goods = sum(imp.lines, l => l.qty * l.inrRate * rate)
-  const capitalised = sum(imp.expenses.filter(e => !isInputVat(e)), e => +e.amt || 0)
+  const W = sum(imp.lines, l => +l.weight || 0), C = sum(imp.lines, l => +l.ctn || 0), Q = sum(imp.lines, l => l.qty)
+  const costs = imp.expenses.filter(e => !isInputVat(e))
   const vatPaid = sum(imp.expenses.filter(isInputVat), e => +e.amt || 0)
-  const weight = sum(imp.lines, l => +l.weight || 0), qty = sum(imp.lines, l => l.qty)
+  const part = (e, l, value) => {
+    const b = costBasis(imp, e), amt = +e.amt || 0
+    if (b === 'each') return amt
+    if (b === 'only') return +(e.only?.[l.itemId]) || 0
+    if (b === 'weight') return W ? (+l.weight || 0) / W * amt : 0
+    if (b === 'ctn') return C ? (+l.ctn || 0) / C * amt : 0
+    if (b === 'qty') return Q ? l.qty / Q * amt : 0
+    return goods ? value / goods * amt : 0
+  }
   const rows = imp.lines.map(l => {
-    const value = l.qty * l.inrRate * rate
-    const part = basis === 'weight' && weight ? (+l.weight || 0) / weight : basis === 'qty' && qty ? l.qty / qty : goods ? value / goods : 0
-    const share = capitalised * part
-    return { ...l, value, share, total: value + share, unit: l.qty ? (value + share) / l.qty : 0 }
+    const value = l.qty * l.inrRate * rate, vals = {}
+    costs.forEach(e => { vals[e.name] = part(e, l, value) })
+    const share = sum(Object.values(vals), v => v)
+    return { ...l, value, vals, share, total: value + share, unit: l.qty ? (value + share) / l.qty : 0 }
   })
-  return { rate, basis, goods, capitalised, vatPaid, total: goods + capitalised, rows, pct: goods ? capitalised / goods : 0 }
+  const capitalised = sum(rows, r => r.share)
+  const colTotals = Object.fromEntries(costs.map(e => [e.name, sum(rows, r => r.vals[e.name])]))
+  // a cost spread by weight or cartons with none entered adds nothing: say so
+  const unspread = costs.filter(e => (+e.amt || 0) > 0 && ((costBasis(imp, e) === 'weight' && !W) || (costBasis(imp, e) === 'ctn' && !C)))
+  return { rate, goods, capitalised, vatPaid, total: goods + capitalised, rows, colTotals, unspread, weight: W, ctn: C, pct: goods ? capitalised / goods : 0 }
 }
 // value of goods actually received (short-received lines are claimed back from the supplier)
 export function receivedValue(s, imp) {

@@ -22,7 +22,7 @@ export default function Purchase({ go }) {
   const [view, setView] = useState(() => {
     const hit = Object.keys(INTENT_VIEW).find(k => takeAndKeep(k))
     if (hit) return INTENT_VIEW[hit]
-    try { return localStorage.getItem(KEY) || 'orders' } catch { return 'orders' }
+    try { const v = localStorage.getItem(KEY); return VIEWS[v] ? v : 'orders' } catch { return 'orders' }
   })
   const [open, setOpen] = useState(null), bar = useRef()
   useEffect(() => { try { localStorage.setItem(KEY, view) } catch { /* ignore */ } }, [view])
