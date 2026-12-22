@@ -92,7 +92,7 @@ function SalesDocs({ tab, setTab }) {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState({ 'pending-owner': 'Pending Owner', 'to-bill': 'To Bill', 'to-pick': 'To Pick' }[init] || def)
   const [edit, setEdit] = useState(() => init === 'new-so' ? withCustomer(s, blank('SO'), takeOrderFor()) : init === 'new-qt' ? blank('QT') : init === 'new-inv' && canInvoice(user.role) ? blank('INV') : null)
-  const [view, setView] = useState(null), [ret, setRet] = useState(init === 'new-sr' ? {} : null)
+  const [view, setView] = useState(null), [ret, setRet] = useState(init === 'new-sr' ? {} : null), [openList, setOpenList] = useState(false)
   const P = partnerMap(s), v = s.company.vat, month = todayISO().slice(0, 7), today = todayISO()
   const mine = d => user.role !== 'Salesman' || d.salesmanId === user.id
   const qtStatus = d => d.status === 'Open' && d.validTill && d.validTill < today ? 'Expired' : d.status
@@ -124,7 +124,7 @@ function SalesDocs({ tab, setTab }) {
       </div>
     </div>
 
-    <div className="stats">{tiles.map(([k, l, n, val]) => <button key={k} className={'stat click' + (tab === k ? ' sel' : '')} onClick={() => { setTab(k); setQ('') }}><span className="lab">{l}</span><b>{n}</b><small>{val}</small></button>)}</div>
+    <div className="stats">{tiles.map(([k, l, n, val]) => <button key={k} className={'stat click' + (tab === k ? ' sel' : '')} onClick={() => { setTab(k); setQ(''); if (k === 'SO') setOpenList(true) }} title={k === 'SO' ? 'Show the open orders with amounts' : undefined}><span className="lab">{l}</span><b>{n}</b><small>{val}</small></button>)}</div>
 
     {tab === 'SO' && <div className="chips">{['all', ...orderStatuses(s), 'Rejected'].map(st => <button key={st} className={filter === st ? 'on' : ''} onClick={() => setFilter(st)}>{st === 'all' ? 'All' : st}{st !== 'all' && st !== 'Invoiced' && <i>{counts(st)}</i>}</button>)}</div>}
     <Search value={q} onChange={setQ} placeholder={`Filter ${NAME[tab]}s by number or customer`} />
@@ -146,6 +146,7 @@ function SalesDocs({ tab, setTab }) {
     {docs.length > 80 && <p className="muted small">Showing latest 80 of {docs.length}.</p>}
 
     {edit && <DocEditor doc={edit} onClose={() => setEdit(null)} />}
+    {openList && <OpenOrders orders={openSo} onClose={() => setOpenList(false)} onOpen={id => { setOpenList(false); setView(id) }} />}
     {view && <DocView id={view} onClose={() => setView(null)} onEdit={d => { setView(null); setEdit(d) }} onReturn={invId => { setView(null); setRet({ invoiceId: invId }) }} />}
     {ret && <ReturnForm preset={ret.invoiceId} onClose={() => setRet(null)} />}
   </div>
@@ -313,5 +314,46 @@ function ReturnForm({ preset, onClose }) {
       </table></div>
       <Field label="Reason"><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Wrong part ordered, fitment issue, damaged in delivery…" /></Field>
     </>}
+  </Drawer>
+}
+
+// Open orders tile → every open order with its amount, grouped by where it is waiting
+function OpenOrders({ orders, onClose, onOpen }) {
+  const { state: s } = useStore()
+  const P = partnerMap(s), v = s.company.vat, today = todayISO()
+  const [by, setBy] = useState('step')
+  const rows = orders.map(d => {
+    const st = curStep(s, d), t = docTotals(d, v)
+    const since = (d.approvals.filter(a => a.by !== 'System').slice(-1)[0]?.at || d.date).slice(0, 10)
+    return { d, t, st, waitFor: st ? stepTitle(st).replace(/ (approves|packs|invoices)$/, '') : d.status, days: daysBetween(since, today), pcs: sum(d.lines, l => l.qty) }
+  })
+  const keyOf = r => by === 'step' ? (r.st ? (r.st.kind === 'pack' ? 'To pack' : r.st.kind === 'bill' ? 'To invoice' : 'To approve') + ' — ' + r.waitFor : r.d.status) : by === 'salesman' ? (userName(s, r.d.salesmanId) || 'No salesman') : (P[r.d.partnerId]?.name || '—')
+  const groups = [...new Set(rows.map(keyOf))].map(k => ({ k, rs: rows.filter(r => keyOf(r) === k).sort((a, b) => b.days - a.days) }))
+  if (by !== 'step') groups.sort((a, b) => sum(b.rs, r => r.t.total) - sum(a.rs, r => r.t.total))
+  const total = sum(rows, r => r.t.total), taxable = sum(rows, r => r.t.sub), late = rows.filter(r => r.days >= 2)
+
+  return <Drawer wide title={`Open orders · ${orders.length}`} sub={`${rs2(total)} incl. VAT · ${rs2(taxable)} before VAT`} onClose={onClose}>
+    <div className="stats">
+      <div className="stat"><span className="lab">Total value</span><b>{rs(total)}</b><small>{rows.length} orders · {fmtQty(sum(rows, r => r.pcs))} pcs</small></div>
+      <div className="stat"><span className="lab">Waiting 2+ days</span><b>{late.length}</b><small>{rs(sum(late, r => r.t.total))}</small></div>
+      <div className="stat"><span className="lab">Qty changed on the way</span><b>{rows.filter(r => r.d.changes?.length).length}</b><small>orders</small></div>
+    </div>
+    <div className="chips">{[['step', 'By where it is waiting'], ['salesman', 'By salesman'], ['customer', 'By customer']].map(([k, l]) => <button key={k} className={by === k ? 'on' : ''} onClick={() => setBy(k)}>{l}</button>)}</div>
+    <div className="scroll"><table className="tbl">
+      <thead><tr><th>No.</th><th>Date</th><th>Customer</th><th>Salesman</th><th>Waiting for</th><th className="r">Days</th><th className="r">Items · pcs</th><th className="r">Amount</th></tr></thead>
+      {groups.map(g => <tbody key={g.k}>
+        <tr className="strong"><td colSpan="7">{g.k} <span className="muted">· {g.rs.length}</span></td><td className="r">{rs2(sum(g.rs, r => r.t.total))}</td></tr>
+        {g.rs.map(({ d, t, waitFor, days, pcs }) => <tr key={d.id} className="click" onClick={() => onOpen(d.id)}>
+          <td><b>{d.no}</b>{d.changes?.length > 0 && <> <Badge tone="warn">Qty changed</Badge></>}</td><td>{fmtDate(d.date)}</td>
+          <td>{P[d.partnerId]?.name}<br /><small className="muted">{P[d.partnerId]?.town}</small></td>
+          <td>{userName(s, d.salesmanId) || '—'}</td><td>{waitFor}</td>
+          <td className={'r' + (days >= 2 ? ' bad' : '')}>{days}</td>
+          <td className="r">{d.lines.length} · {fmtQty(pcs)}</td><td className="r">{rs2(t.total)}</td>
+        </tr>)}
+      </tbody>)}
+      <tfoot><tr className="big"><td colSpan="7" className="r">Total of {rows.length} open orders</td><td className="r">{rs2(total)}</td></tr></tfoot>
+    </table></div>
+    {!rows.length && <Empty>No open orders.</Empty>}
+    <p className="muted small">Amounts include VAT. Days count from the last step that acted on the order. Click an order to open it.</p>
   </Drawer>
 }

@@ -18,7 +18,7 @@ const editRoles = { po: ['Owner', 'Accountant'], track: ['Owner', 'Accountant', 
 export default function Purchasing() {
   const { state: s, user, actions } = useStore()
   const [open, setOpen] = useState(null), [create, setCreate] = useState(() => takeKept('new-import')), [tab, setTab] = useState('active'), [q, setQ] = useState('')
-  const [wantNew, setWantNew] = useState(false)
+  const [wantNew, setWantNew] = useState(false), [claims, setClaims] = useState(false)
   useEffect(() => { if (wantNew && s.imports[0]?.po?.status === 'Draft') { setOpen(s.imports[0].id); setWantNew(false) } }, [s.imports, wantNew])
   const P = partnerMap(s), today = todayISO()
   if (open && s.imports.some(i => i.id === open)) return <PODetail id={open} onBack={() => setOpen(null)} />
@@ -40,7 +40,7 @@ export default function Purchasing() {
       <Stat label="Open purchase orders" value={active.length} sub={short(sum(active, i => landed(s, i).goods)) + ' goods value'} />
       <Stat label="Open L/C exposure" value={short(exposure)} sub={soon.length ? `${soon.length} expiring within 30 days` : 'none expiring soon'} tone={soon.length ? 'down' : ''} />
       <Stat label="TR / import loans" value={short(sum(loans, i => i.lc.loanAmt))} sub={`≈ ${short(sum(loans, i => i.lc.loanAmt * i.lc.interest / 1200))} interest a month`} />
-      <Stat label="Open supplier claims" value={short(sum(openClaims))} sub={`${openClaims.length} return${openClaims.length === 1 ? '' : 's'} not yet settled`} />
+      <Stat label="Open supplier claims" value={short(sum(openClaims))} sub={`${openClaims.length} return${openClaims.length === 1 ? '' : 's'} not yet settled · details`} onClick={() => setClaims(true)} />
     </div>
     <div className="filters"><Search value={q} onChange={setQ} placeholder="PO, supplier, PI or L/C number" /></div>
     <Tabs value={tab} onChange={setTab} tabs={[['active', 'Active', active.length], ['done', 'Received', s.imports.length - active.length], ['all', 'All']]} />
@@ -55,6 +55,7 @@ export default function Purchasing() {
       </button>
     })}</div>
     {!list.length && <Empty>No purchase orders here.</Empty>}
+    {claims && <SupplierClaims onClose={() => setClaims(false)} onOpen={id => { setClaims(false); setOpen(id) }} />}
     {create && <NewPO onClose={() => setCreate(false)} onCreated={() => { setCreate(false); setWantNew(true) }} />}
   </div>
 }
@@ -563,4 +564,46 @@ function StepReturn({ imp }) {
       <div className="endbar"><span className="tot">Supplier bill reduced by <b>{rs(value)}</b></span><Btn kind="primary" disabled={!value} onClick={() => { if (actions.postReturn(imp.id, r)) setR(blank()) }}>Post return</Btn></div>
     </> : !imp.returns.length && <Empty>No returns on this purchase order.</Empty>}
   </Card>
+}
+
+// Open supplier claims tile → every purchase return / debit note, by supplier
+function SupplierClaims({ onClose, onOpen }) {
+  const { state: s, actions } = useStore(), can = useCan('ret')
+  const [show, setShow] = useState('Claimed')
+  const P = partnerMap(s), I = itemMap(s), today = todayISO()
+  const all = s.imports.flatMap(imp => (imp.returns || []).map(r => ({ imp, r, value: returnValue(s, imp, r), days: daysBetween(r.date, r.settledOn || today), pcs: sum(r.lines, l => l.qty) })))
+  const rows = all.filter(x => show === 'all' || x.r.status === show)
+  const groups = [...new Set(rows.map(x => x.imp.supplierId))].map(id => ({ id, rs: rows.filter(x => x.imp.supplierId === id).sort((a, b) => b.days - a.days) }))
+    .sort((a, b) => sum(b.rs, x => x.value) - sum(a.rs, x => x.value))
+  const open = all.filter(x => x.r.status === 'Claimed'), old = open.filter(x => x.days > 30)
+  const reasons = [...new Set(open.flatMap(x => x.r.lines.map(l => l.reason)))].map(k => [k, sum(open, x => sum(x.r.lines.filter(l => l.reason === k), l => l.qty * (x.imp.lines.find(y => y.itemId === l.itemId)?.inrRate || 0) * (+x.imp.inrRate || s.company.inrRate)))]).sort((a, b) => b[1] - a[1])
+
+  return <Drawer wide title={`Supplier claims · ${open.length} open`} sub={`${rs2(sum(open, x => x.value))} to recover from suppliers`} onClose={onClose}>
+    <div className="stats">
+      <div className="stat"><span className="lab">Open claims</span><b>{rs(sum(open, x => x.value))}</b><small>{open.length} debit notes · {sum(open, x => x.pcs)} pcs</small></div>
+      <div className="stat"><span className="lab">Open over 30 days</span><b>{old.length}</b><small>{rs(sum(old, x => x.value))}</small></div>
+      <div className="stat"><span className="lab">Settled so far</span><b>{rs(sum(all.filter(x => x.r.status === 'Settled'), x => x.value))}</b><small>{all.filter(x => x.r.status === 'Settled').length} debit notes</small></div>
+    </div>
+    {reasons.length > 0 && <p className="small"><b>Open by reason:</b> {reasons.map(([k, v]) => `${k} ${rs(v)}`).join(' · ')}</p>}
+    <div className="chips">{[['Claimed', 'Open'], ['Settled', 'Settled'], ['all', 'All']].map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{l}</button>)}</div>
+    <div className="scroll"><table className="tbl">
+      <thead><tr><th>Debit note</th><th>PO</th><th>Date</th><th>Parts returned / short</th><th className="r">Days</th><th>Status</th><th className="r">Claim value</th><th></th></tr></thead>
+      {groups.map(g => <tbody key={g.id}>
+        <tr className="strong"><td colSpan="6">{P[g.id]?.name || 'Supplier'} <span className="muted">· {g.rs.length}</span></td><td className="r">{rs2(sum(g.rs, x => x.value))}</td><td /></tr>
+        {g.rs.map(({ imp, r, value, days }) => <tr key={imp.id + r.no}>
+          <td><b>{r.no}</b></td>
+          <td><button className="link" onClick={() => onOpen(imp.id)}>{imp.no}</button></td>
+          <td>{fmtDate(r.date)}</td>
+          <td>{r.lines.map(l => <div key={l.itemId + l.reason}>{l.qty} × <b>{I[l.itemId]?.code}</b> {I[l.itemId]?.name} <small className="muted">· {l.reason.toLowerCase()}</small></div>)}{r.note && <small className="muted">{r.note}</small>}</td>
+          <td className={'r' + (r.status === 'Claimed' && days > 30 ? ' bad' : '')}>{days}</td>
+          <td><Badge tone={r.status === 'Settled' ? 'ok' : 'warn'}>{r.status}</Badge>{r.settledOn && <><br /><small className="muted">{fmtDate(r.settledOn)}</small></>}</td>
+          <td className="r">{rs2(value)}</td>
+          <td>{r.status === 'Claimed' && can && <Btn className="sm" onClick={() => actions.settleReturn(imp.id, r.no)}>Mark settled</Btn>}</td>
+        </tr>)}
+      </tbody>)}
+      {rows.length > 0 && <tfoot><tr className="big"><td colSpan="6" className="r">Total</td><td className="r">{rs2(sum(rows, x => x.value))}</td><td /></tr></tfoot>}
+    </table></div>
+    {!rows.length && <Empty>{show === 'Claimed' ? 'No open claims — every return is settled.' : 'No claims here.'}</Empty>}
+    <p className="muted small">Claim value is the supplier's price in INR × the PO's exchange rate. Days count from the debit note to today, or to settlement. Raise new claims in step 8 of the purchase order.</p>
+  </Drawer>
 }
