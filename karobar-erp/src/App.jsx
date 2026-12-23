@@ -13,6 +13,7 @@ import FieldSales from './modules/FieldSales.jsx'
 import Finance from './modules/Finance.jsx'
 import Reports from './modules/Reports.jsx'
 import Settings from './modules/Settings.jsx'
+import { ThemeToggle } from './components/Appearance.jsx'
 import Salesmen, { SalesmanForm } from './modules/Salesmen.jsx'
 
 const ALL = ['Owner']
@@ -79,6 +80,7 @@ export default function App() {
             {hits.length > 0 && <ul className="hits">{hits.map(h => <li key={h.k}><button onClick={() => go(h.to)}><i>{h.type}</i><b>{h.title}</b><small>{h.sub}</small></button></li>)}</ul>}
           </div>
           <span className="me"><b>{user.name}</b><small>{user.role}</small></span>
+          <ThemeToggle />
         </div>
         <main><Cur go={go} key={user.id} /></main>
       </div>
