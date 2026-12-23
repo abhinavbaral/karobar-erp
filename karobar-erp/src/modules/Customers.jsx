@@ -1,4 +1,4 @@
-// Sales → Customers: balances, aging and the customer form (same layout as Purchase → Suppliers)
+// Sales → Customers: balances, aging and the customer form (same layout as Purchase → Vendors)
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { aging, customerBalance, docTotals, salesmen, userName, visibleCustomers } from '../store/calc.js'

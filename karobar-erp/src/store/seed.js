@@ -177,7 +177,7 @@ export function makeSeed() {
     return {
       id: 'im' + no, no: 'IMP-' + no, supplierId: sup, date: addDays(today, d), stage, border, godown: 'DMK', lines,
       lc: { no: lcStatus ? 'LC/' + (2600 + Number(no)) + '/NIC' : '', bank: lcStatus ? ['NIC Asia Bank', 'Global IME Bank', 'Nabil Bank'][Number(no) % 3] : '', amountInr: inrTotal, opened: lcStatus ? addDays(today, d + 4) : '', expiry: lcStatus ? addDays(today, d + 94) : '', margin: 20, status: lcStatus || 'Not applied', loanNo: loan ? 'TR-' + (8800 + Number(no)) : '', loanAmt: loan ? Math.round(inrTotal * 1.6 * 0.8) : 0, interest: 10.5 },
-      expenses: exp ? [['Customs duty', 0.12], ['Customs VAT', 0.13], ['Agent / C&F', 0.015], ['Freight India→border', 0.025], ['Transport border→godown', 0.008], ['Bank LC charges', 0.006]].map(([name, pct]) => ({ name, amt: Math.round(inrTotal * 1.6 * pct) })) : [],
+      expenses: exp ? [['Customs duty', 0.12], ['Customs VAT', 0.13], ['Bank LC charges', 0.006]].map(([name, pct]) => ({ name, amt: Math.round(inrTotal * 1.6 * pct) })) : [],
       eta: addDays(today, d + 40),
     }
   }

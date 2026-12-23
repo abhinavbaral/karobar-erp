@@ -25,7 +25,7 @@ export function customerBalance(s, pid) {
   return inv - paid - returned
 }
 
-// what L/C posts paid the supplier for an import (trust receipt loan, margin used)
+// what L/C posts paid the vendor for an import (trust receipt loan, margin used)
 export const importJvPaid = (s, imp) => sum((s.journals || []).filter(j => j.importId === imp.id), j => sum(j.lines.filter(l => l[0] === 'Sundry Creditors (Import)'), l => l[1] - l[2]))
 
 export function supplierBalance(s, pid) {
@@ -71,6 +71,10 @@ export const CUSTOMS_VAT = 'Customs VAT'
 export const isInputVat = e => e.name === CUSTOMS_VAT || !!e.vat
 // every import carries a Customs VAT line, first in its cost sheet
 export const withCustomsVat = exps => exps.some(e => e.name === CUSTOMS_VAT) ? exps.map(e => e.name === CUSTOMS_VAT ? { ...e, vat: true } : e) : [{ name: CUSTOMS_VAT, amt: 0, vat: true }, ...exps]
+// Customs duty is part of stock cost; it is a % of the goods value (assessable value), or a typed amount
+export const CUSTOMS_DUTY = 'Customs duty'
+export const withCustomsDuty = exps => exps.some(e => e.name === CUSTOMS_DUTY) ? exps : [...exps.filter(e => e.name === CUSTOMS_VAT), { name: CUSTOMS_DUTY, amt: 0, pct: '', vat: false }, ...exps.filter(e => e.name !== CUSTOMS_VAT)]
+export const isFixedCost = e => e.name === CUSTOMS_VAT || e.name === CUSTOMS_DUTY
 // Each cost spreads over the parts by its own basis, as in the Clearing app:
 //   each - the amount on every part line   value - by share of NPR value   only - typed per part
 //   weight - by share of weight            ctn - by share of cartons
@@ -104,7 +108,7 @@ export function landed(s, imp) {
   const unspread = costs.filter(e => (+e.amt || 0) > 0 && ((costBasis(imp, e) === 'weight' && !W) || (costBasis(imp, e) === 'ctn' && !C)))
   return { rate, goods, capitalised, vatPaid, total: goods + capitalised, rows, colTotals, unspread, weight: W, ctn: C, pct: goods ? capitalised / goods : 0 }
 }
-// value of goods actually received (short-received lines are claimed back from the supplier)
+// value of goods actually received (short-received lines are claimed back from the vendor)
 export function receivedValue(s, imp) {
   const L = landed(s, imp), got = imp.entry?.received || {}
   return sum(L.rows, r => (got[r.itemId] ?? r.qty) * r.unit)

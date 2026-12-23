@@ -53,7 +53,7 @@ export default function App() {
     const P = Object.fromEntries(state.partners.map(p => [p.id, p]))
     return [
       ...state.items.filter(i => (i.code + ' ' + i.name + ' ' + i.brand + ' ' + i.fits).toLowerCase().includes(t)).slice(0, 6).map(i => ({ k: i.id, type: 'Item', title: i.code + ' · ' + i.name, sub: i.brand + ' · ' + i.fits, to: 'inventory' })),
-      ...state.partners.filter(p => (p.name + ' ' + p.town).toLowerCase().includes(t)).slice(0, 5).map(p => ({ k: p.id, type: p.type === 'C' ? 'Customer' : 'Supplier', title: p.name, sub: p.town, to: p.type === 'C' ? 'partners' : 'imports' })),
+      ...state.partners.filter(p => (p.name + ' ' + p.town).toLowerCase().includes(t)).slice(0, 5).map(p => ({ k: p.id, type: p.type === 'C' ? 'Customer' : 'Vendor', title: p.name, sub: p.town, to: p.type === 'C' ? 'partners' : 'imports' })),
       ...state.docs.filter(d => d.no.toLowerCase().includes(t)).slice(0, 5).map(d => ({ k: d.id, type: d.kind, title: d.no, sub: P[d.partnerId]?.name + ' · ' + fmtDate(d.date) + ' · ' + rs(docTotals(d, state.company.vat).total), to: 'sales' })),
     ].filter(h => allowed.some(n => n.id === h.to))
   }, [q, state, allowed])

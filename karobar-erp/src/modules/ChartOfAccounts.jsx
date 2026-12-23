@@ -35,7 +35,7 @@ export function Ledgers({ openStatement }) {
     const base = names.map(n => ({ name: n, group: groupOfLedger(s, n), bal: B[n] || 0, own: own(n), off: own(n)?.active === false }))
     const partyRows = !parties ? [] : [
       ...s.partners.filter(p => p.type === 'C').map(p => ({ name: p.name, group: groupByName(s, 'Sundry Debtors'), bal: customerBalance(s, p.id), party: 'Customer' })),
-      ...s.partners.filter(p => p.type === 'S').map(p => ({ name: p.name, group: groupByName(s, 'Sundry Creditors'), bal: -supplierBalance(s, p.id), party: 'Supplier' })),
+      ...s.partners.filter(p => p.type === 'S').map(p => ({ name: p.name, group: groupByName(s, 'Sundry Creditors'), bal: -supplierBalance(s, p.id), party: 'Vendor' })),
     ]
     return [...base, ...partyRows].filter(r => (showOff || !r.off) && (!needle || (r.name + ' ' + r.group?.name).toLowerCase().includes(needle)))
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -45,7 +45,7 @@ export function Ledgers({ openStatement }) {
   return <>
     <div className="filters">
       <Search value={q} onChange={setQ} placeholder="Search ledgers or groups" />
-      <label className="tog"><input type="checkbox" checked={parties} onChange={e => setParties(e.target.checked)} />Customers &amp; suppliers</label>
+      <label className="tog"><input type="checkbox" checked={parties} onChange={e => setParties(e.target.checked)} />Customers &amp; vendors</label>
       {offCount > 0 && <label className="tog"><input type="checkbox" checked={showOff} onChange={e => setShowOff(e.target.checked)} />Show {offCount} not in use</label>}
       {can && <Btn kind="primary" onClick={() => setEdit({})}>Create ledger</Btn>}
     </div>
@@ -58,7 +58,7 @@ export function Ledgers({ openStatement }) {
       </tr>)}</tbody>
     </table></div>
     {!rows.length && <Empty>No ledgers match.</Empty>}
-    {parties && <p className="muted small">Customers and suppliers are kept in Sales and Purchase; together they make up the Sundry Debtors and Sundry Creditors (Import) totals.</p>}
+    {parties && <p className="muted small">Customers and vendors are kept in Sales and Purchase; together they make up the Sundry Debtors and Sundry Creditors (Import) totals.</p>}
   </>
 }
 
@@ -90,7 +90,7 @@ function LedgerForm({ initial, usedNames, balance, onDone }) {
       </>}
     </div>
     {builtIn && <p className="muted small">Karobar posts to this ledger by itself, so its name stays. You can move it to another group; reports follow the group.</p>}
-    {inParty && !builtIn && <p className="warn">Customers are added in Sales → Customers and suppliers in Purchase → Suppliers. Use this only for a party you don't sell to or buy from through those screens.</p>}
+    {inParty && !builtIn && <p className="warn">Customers are added in Sales → Customers and vendors in Purchase → Vendors. Use this only for a party you don't sell to or buy from through those screens.</p>}
     {g && <p className="muted small">{g.name} · {NATURE[g.nature]}{g.nature === 'I' || g.nature === 'E' ? (g.gross ? ' · Trading (gross profit)' : ' · Net profit') : ''}</p>}
     {f.id && <label className="tog"><input type="checkbox" checked={f.active !== false} onChange={e => set('active', e.target.checked)} />In use <span className="muted small">— untick to hide it from new journal entries; its history stays in every report</span></label>}
     <div className="endbar">

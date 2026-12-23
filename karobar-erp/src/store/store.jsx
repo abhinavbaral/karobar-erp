@@ -49,7 +49,7 @@ function saveOneItem(s, item) {
   if (!unit) throw new Error('Choose a unit for the item.')
   if (item.groupId && !s.stockGroups.some(g => g.id === item.groupId)) throw new Error('That stock group does not exist.')
   if (item.vatRate != null && item.vatRate !== '' && (!Number.isFinite(+item.vatRate) || +item.vatRate < 0 || +item.vatRate > 100)) throw new Error('VAT rate must be between 0 and 100.')
-  for (const [k, what] of [['reorder', 'Reorder level'], ['price', 'Dealer price'], ['mrp', 'MRP'], ['inr', 'Supplier rate']]) if (+item[k] < 0) throw new Error(what + ' can’t be negative.')
+  for (const [k, what] of [['reorder', 'Reorder level'], ['price', 'Dealer price'], ['mrp', 'MRP'], ['inr', 'Vendor rate']]) if (+item[k] < 0) throw new Error(what + ' can’t be negative.')
   const op = item.opening && +item.opening.qty ? { qty: +item.opening.qty, rate: +item.opening.rate || 0, godown: item.opening.godown || mainGodown(s).id } : null
   if (op) {
     if (op.qty < 0 || op.rate < 0) throw new Error('Opening quantity and rate can’t be negative.')
@@ -113,7 +113,7 @@ export const useStore = () => useContext(Ctx)
 
 // new draft purchase order (also used when an RFQ is awarded)
 function createPO(s, f) {
-  if (!f.supplierId) throw new Error('Choose a supplier')
+  if (!f.supplierId) throw new Error('Choose a vendor')
   const no = 'IMP-' + String(s.seq.IMP++).padStart(3, '0')
       s.imports.unshift({
         id: 'im' + Date.now(), no, flow: 2, date: todayISO(), supplierId: f.supplierId, border: f.border || 'Kakarbhitta', godown: f.godown || mainGodown(s).id, eta: f.expected || '',
@@ -122,7 +122,7 @@ function createPO(s, f) {
         pi: { no: '', date: '', validTill: '', accepted: false },
         lc: { mode: 'LC', no: '', bank: '', amountInr: 0, applied: '', opened: '', lastShipment: '', expiry: '', usance: 0, maturity: '', margin: 20, status: 'Not applied', loanNo: '', loanAmt: 0, interest: 10.5, loanDue: '', ttPaidOn: '' },
         tracking: { invoiceNo: '', transporter: '', lrNo: '', vehicle: '', cartons: '', weight: '', ppNo: '', docs: {}, events: {} },
-        expenses: ['Customs duty', 'Customs VAT', 'Agent / C&F', 'Freight India→border', 'Transport border→godown', 'Bank LC charges'].map(name => ({ name, amt: 0, vat: name === 'Customs VAT' })),
+        expenses: [{ name: 'Customs VAT', amt: 0, vat: true }, { name: 'Customs duty', amt: 0, pct: '', vat: false }],
         costLocked: false, entry: null, returns: [],
       })
   return no
@@ -282,7 +282,7 @@ function makeActions(run, user) {
       return d.no + ' rejected'
     }),
     receipt: (p) => run('Receipt', s => {
-      if (!p.partnerId || !(p.amount > 0)) throw new Error((p.kind === 'out' ? 'Supplier' : 'Customer') + ' and amount are required')
+      if (!p.partnerId || !(p.amount > 0)) throw new Error((p.kind === 'out' ? 'Vendor' : 'Customer') + ' and amount are required')
       const no = nextNo(s, p.kind === 'out' ? 'PV' : 'RC')
       s.payments.push({ ...p, id: no, no, date: todayISO() }); return `${no} recorded`
     }),
@@ -322,10 +322,12 @@ function makeActions(run, user) {
       if (!imp.tracking.events.cleared) throw new Error('Mark the shipment as cleared from customs first (step 4)')
       if (!imp.costLocked) throw new Error('Lock the landing cost sheet first (step 5)')
       if (imp.stage === 'Received') throw new Error('Purchase entry is already posted')
-      if (!e.billNo) throw new Error('Enter the supplier bill number')
+      if (!e.billNo) throw new Error('Enter the vendor bill number')
+      const missing = imp.lines.filter(l => e.received[l.itemId] == null || e.received[l.itemId] === '')
+      if (missing.length) throw new Error(`Enter the received quantity for ${missing.map(l => s.items.find(i => i.id === l.itemId)?.code).join(', ')} (0 if none came)`)
       const L = landed(s, imp)
       L.rows.forEach(r => {
-        const q = Math.max(0, +(e.received[r.itemId] ?? r.qty)); if (!q) return
+        const q = Math.max(0, +e.received[r.itemId] || 0); if (!q) return
         const it = s.items.find(i => i.id === r.itemId), have = totalStock(it)
         it.cost = Math.round((have * it.cost + q * r.unit) / (have + q)) // weighted-average landed cost
         it.stock[e.godown] = (it.stock[e.godown] || 0) + q
@@ -357,7 +359,7 @@ function makeActions(run, user) {
         s.moves.push({ date: todayISO(), itemId: it.id, godown: imp.godown, qty: -l.qty, ref: no })
       })
       imp.returns.push({ no, date: todayISO(), lines, note: r.note || '', status: 'Claimed' })
-      return `${no} posted against ${imp.no} — supplier payable reduced`
+      return `${no} posted against ${imp.no} — vendor payable reduced`
     }),
     settleReturn: (id, no) => run('Claim settled', s => { const r = s.imports.find(x => x.id === id).returns.find(x => x.no === no); r.status = 'Settled'; r.settledOn = todayISO(); return no + ' marked settled' }),
     transfer: (itemId, from, to, qty) => run('Transfer', s => {
@@ -594,15 +596,15 @@ function makeActions(run, user) {
       else if (opening) s.docs.push({ id: 'ob' + p.id, kind: 'INV', no: 'OB/' + p.id, date: todayISO(), partnerId: p.id, salesmanId: p.salesmanId, godown: 'DMK', lines: [], opening, status: 'Invoiced', approvals: [] })
       return c.id ? name + ' updated' : name + ' added as a customer'
     }),
-    saveSupplier: (sup) => run('Supplier saved', s => {
+    saveSupplier: (sup) => run('Vendor saved', s => {
       const name = (sup.name || '').trim()
       if (!name) throw new Error('Display name is required')
-      if (s.partners.some(p => p.type === 'S' && p.name.toLowerCase() === name.toLowerCase() && p.id !== sup.id)) throw new Error('A supplier called ' + name + ' already exists')
+      if (s.partners.some(p => p.type === 'S' && p.name.toLowerCase() === name.toLowerCase() && p.id !== sup.id)) throw new Error('A vendor called ' + name + ' already exists')
       if (sup.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sup.email)) throw new Error('Email address looks wrong')
       const town = [sup.billing?.city, sup.billing?.country].filter(Boolean).join(', ')
       if (sup.id) { Object.assign(s.partners.find(p => p.id === sup.id), { ...sup, name, town: town || s.partners.find(p => p.id === sup.id).town }); return name + ' updated' }
       s.partners.push({ ...sup, name, id: 's' + Date.now(), type: 'S', town, active: true })
-      return name + ' added as a supplier'
+      return name + ' added as a vendor'
     }),
     saveExpense: (e) => run('Expense saved', s => {
       if (!e.category) throw new Error('Choose a category')
@@ -650,11 +652,11 @@ function makeActions(run, user) {
     }),
     prToRfq: (id, supplierIds, dueBy) => run('RFQ created', s => {
       const pr = s.purchaseRequests.find(x => x.id === id)
-      if (!supplierIds.length) throw new Error('Pick at least one supplier to ask for quotes')
+      if (!supplierIds.length) throw new Error('Pick at least one vendor to ask for quotes')
       const no = nextNo(s, 'RFQ'), rid = 'rq' + Date.now()
       s.rfqs.unshift({ id: rid, no, date: todayISO(), prId: id, lines: pr.lines.map(l => ({ ...l })), supplierIds, dueBy, status: 'Open', note: pr.note || '', quotes: {} })
       pr.rfqId = rid
-      return `${no} sent to ${supplierIds.length} supplier${supplierIds.length > 1 ? 's' : ''}`
+      return `${no} sent to ${supplierIds.length} vendor${supplierIds.length > 1 ? 's' : ''}`
     }),
     prToPO: (id, supplierId) => run('PO created', s => {
       const pr = s.purchaseRequests.find(x => x.id === id)
@@ -665,7 +667,7 @@ function makeActions(run, user) {
     saveRfq: (r) => run('RFQ saved', s => {
       const lines = r.lines.filter(l => l.qty > 0)
       if (!lines.length) throw new Error('Add at least one part')
-      if (!r.supplierIds.length) throw new Error('Pick at least one supplier')
+      if (!r.supplierIds.length) throw new Error('Pick at least one vendor')
       if (r.id) { Object.assign(s.rfqs.find(x => x.id === r.id), { ...r, lines }); return 'Updated ' + r.no }
       const no = nextNo(s, 'RFQ'); s.rfqs.unshift({ ...r, lines, id: 'rq' + Date.now(), no, date: todayISO(), status: 'Open', quotes: {} })
       return no + ' created'
@@ -678,7 +680,7 @@ function makeActions(run, user) {
     }),
     awardRfq: (rfqId, supplierId) => run('RFQ awarded', s => {
       const r = s.rfqs.find(x => x.id === rfqId), q = r.quotes[supplierId]
-      if (!q) throw new Error('No quote from this supplier yet')
+      if (!q) throw new Error('No quote from this vendor yet')
       const no = createPO(s, { supplierId, lines: r.lines.map(l => ({ itemId: l.itemId, qty: l.qty, inrRate: +q.rates[l.itemId] })) })
       Object.assign(r, { status: 'Awarded', awardedTo: supplierId, poNo: no })
       const pr = s.purchaseRequests.find(x => x.id === r.prId); if (pr) { pr.status = 'Ordered'; pr.poNo = no }

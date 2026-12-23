@@ -95,7 +95,7 @@ function ItemView({ id, onClose, showCost }) {
     </div>
     <div className="kv">
       {showCost && <span>Landed cost <b>{rs(it.cost)}</b></span>}<span>Dealer price <b>{rs(it.price)}</b></span><span>MRP <b>{rs(it.mrp)}</b></span>
-      {showCost && it.price > 0 && <span>Margin <b>{((it.price - it.cost) / it.price * 100).toFixed(1)}%</b></span>}<span>Supplier rate <b>₹ {it.inr}</b></span>
+      {showCost && it.price > 0 && <span>Margin <b>{((it.price - it.cost) / it.price * 100).toFixed(1)}%</b></span>}<span>Vendor rate <b>₹ {it.inr}</b></span>
       <span>VAT <b>{vatLabel(it)}</b></span><span>Sales count in <b>{it.salesLedger || 'Sales — Spare Parts'}</b></span>
       {it.opening && <span>Opening <b>{it.opening.qty} {unitOf(s, it).symbol} × {rs(it.opening.rate)}</b> in {godownName(s, it.opening.godown)}</span>}
     </div>
@@ -135,7 +135,7 @@ function ItemEdit({ item, onClose }) {
       <Field label="Under (stock group)"><select value={f.groupId || ''} onChange={e => set('groupId', e.target.value)} aria-label="Stock group"><GroupOptions s={s} /></select></Field>
       <Field label="Unit"><select value={f.unit} disabled={used} onChange={e => set('unit', e.target.value)} aria-label="Unit">{unitList(s).map(u => <option key={u.id} value={u.id}>{u.symbol}{u.name ? ' — ' + u.name : ''}</option>)}</select></Field>
       {F('brand', 'Brand')}{F('fits', 'Fits vehicle')}
-      {F('inr', 'Supplier rate (₹)', 'number')}{F('price', 'Dealer price (Rs)', 'number')}{F('mrp', 'MRP (Rs)', 'number')}{F('reorder', 'Reorder level', 'number')}
+      {F('inr', 'Vendor rate (₹)', 'number')}{F('price', 'Dealer price (Rs)', 'number')}{F('mrp', 'MRP (Rs)', 'number')}{F('reorder', 'Reorder level', 'number')}
       <Field label="VAT"><div className="row">
         <select value={vm} onChange={e => setVm(e.target.value)} aria-label="VAT"><option value="std">Standard {STD_VAT}%</option><option value="exempt">Exempt</option><option value="other">Other</option></select>
         {vm === 'other' && <input type="number" min="0" max="100" step="0.01" value={f.vatRate ?? ''} onChange={e => set('vatRate', e.target.value)} placeholder="%" aria-label="VAT rate" style={{ width: 90 }} />}

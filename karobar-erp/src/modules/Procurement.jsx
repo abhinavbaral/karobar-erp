@@ -78,11 +78,11 @@ function PRView({ id, onClose }) {
       <tbody>{pr.lines.map(l => <tr key={l.itemId}><td><b>{I[l.itemId]?.code}</b> {I[l.itemId]?.name}</td><td className="r">{l.qty}</td><td className="r">{totalStock(I[l.itemId])}</td><td className="r">{inr(I[l.itemId]?.inr)}</td></tr>)}</tbody></table></div>
     {pr.decidedBy && <p className="muted small">{pr.status === 'Rejected' ? 'Rejected' : 'Approved'} by {pr.decidedBy} on {fmtDate(pr.decidedOn)}{pr.reason ? ' — ' + pr.reason : ''}</p>}
     {pr.status === 'Approved' && !rfq && ['Owner', 'Accountant'].includes(user.role) && <>
-      <h4>Ask suppliers for quotes</h4>
+      <h4>Ask vendors for quotes</h4>
       <div className="chips">{sups.map(p => <button key={p.id} className={pick.includes(p.id) ? 'on' : ''} onClick={() => setPick(pick.includes(p.id) ? pick.filter(x => x !== p.id) : [...pick, p.id])}>{p.name}</button>)}</div>
       <div className="row"><Field label="Quotes due by"><input type="date" value={due} onChange={e => setDue(e.target.value)} /></Field><Btn kind="primary" onClick={() => actions.prToRfq(id, pick, due)}>Send request for quotes</Btn></div>
       <h4>…or order straight away</h4>
-      <div className="row"><select value={poSup} onChange={e => setPoSup(e.target.value)} aria-label="Supplier" style={{ maxWidth: 280 }}>{sups.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><Btn onClick={() => actions.prToPO(id, poSup) && onClose()}>Create draft purchase order</Btn></div>
+      <div className="row"><select value={poSup} onChange={e => setPoSup(e.target.value)} aria-label="Vendor" style={{ maxWidth: 280 }}>{sups.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><Btn onClick={() => actions.prToPO(id, poSup) && onClose()}>Create draft purchase order</Btn></div>
     </>}
     {rfq && <p className="info">Sent for quotes as <b>{rfq.no}</b> to {rfq.supplierIds.map(x => P[x]?.name).join(', ')} — {rfq.status === 'Awarded' ? 'awarded, purchase order ' + rfq.poNo : 'see Procurement → Request for Quotes'}.</p>}
     {pr.poNo && <p className="info">Ordered on purchase order <b>{pr.poNo}</b>.</p>}
@@ -100,7 +100,7 @@ export function Rfqs() {
       {['Owner', 'Accountant'].includes(user.role) && <Btn kind="primary" onClick={() => setEdit({ lines: [], supplierIds: [], dueBy: addDays(todayISO(), 5), note: '' })}>New request for quotes</Btn>}</div>
     <div className="stats"><Stat label="Open" value={all.filter(r => r.status === 'Open').length} /><Stat label="Quotes received" value={sum(all.filter(r => r.status === 'Open'), r => Object.keys(r.quotes).length) + ' of ' + sum(all.filter(r => r.status === 'Open'), r => r.supplierIds.length)} /><Stat label="Awarded" value={all.filter(r => r.status === 'Awarded').length} /></div>
     <Tabs value={tab} onChange={setTab} tabs={[['open', 'Open'], ['done', 'Awarded'], ['all', 'All']]} />
-    <div className="scroll"><table className="tbl stack"><thead><tr><th>No.</th><th>Date</th><th>Parts</th><th>Suppliers</th><th>Quotes due</th><th>Status</th></tr></thead>
+    <div className="scroll"><table className="tbl stack"><thead><tr><th>No.</th><th>Date</th><th>Parts</th><th>Vendors</th><th>Quotes due</th><th>Status</th></tr></thead>
       <tbody>{list.map(r => <tr key={r.id} className="click" onClick={() => setView(r.id)}><td><b>{r.no}</b>{r.prId && <><br /><small className="muted">from {s.purchaseRequests.find(p => p.id === r.prId)?.no}</small></>}</td><td>{fmtDate(r.date)}</td>
         <td>{r.lines.map(l => `${l.qty} × ${I[l.itemId]?.code}`).join(', ')}</td><td>{r.supplierIds.map(x => P[x]?.name + (r.quotes[x] ? ' ✓' : '')).join(', ')}</td>
         <td>{fmtDate(r.dueBy)}{r.status === 'Open' && r.dueBy < todayISO() && <> <Badge tone="alert">Late</Badge></>}</td>
@@ -116,9 +116,9 @@ function RfqForm({ rfq, onClose }) {
   const [f, setF] = useState(rfq)
   return <Drawer wide title="New request for quotes" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.saveRfq(f) && onClose()}>Create</Btn></>}>
     <LinePicker lines={f.lines} onChange={lines => setF({ ...f, lines })} />
-    <p className="lab">Ask these suppliers</p>
+    <p className="lab">Ask these vendors</p>
     <div className="chips">{s.partners.filter(p => p.type === 'S').map(p => <button key={p.id} className={f.supplierIds.includes(p.id) ? 'on' : ''} onClick={() => setF({ ...f, supplierIds: f.supplierIds.includes(p.id) ? f.supplierIds.filter(x => x !== p.id) : [...f.supplierIds, p.id] })}>{p.name}</button>)}</div>
-    <div className="form2"><Field label="Quotes due by"><input type="date" value={f.dueBy} onChange={e => setF({ ...f, dueBy: e.target.value })} /></Field><Field label="Terms / note to suppliers"><input value={f.note} onChange={e => setF({ ...f, note: e.target.value })} placeholder="e.g. FOR Kakarbhitta, 30-day validity" /></Field></div>
+    <div className="form2"><Field label="Quotes due by"><input type="date" value={f.dueBy} onChange={e => setF({ ...f, dueBy: e.target.value })} /></Field><Field label="Terms / note to vendors"><input value={f.note} onChange={e => setF({ ...f, note: e.target.value })} placeholder="e.g. FOR Kakarbhitta, 30-day validity" /></Field></div>
   </Drawer>
 }
 

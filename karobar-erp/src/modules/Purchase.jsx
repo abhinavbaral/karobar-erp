@@ -1,4 +1,4 @@
-// Purchase module: Suppliers · Expenses ▾ · Procurement ▾ · Purchase orders
+// Purchase module: Vendors · Expenses ▾ · Procurement ▾ · Purchase orders
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { takeAndKeep } from '../lib/intent.js'
@@ -8,7 +8,7 @@ import { PurchaseRequests, Rfqs } from './Procurement.jsx'
 import PurchaseOrders from './Purchasing.jsx'
 
 const MENU = [
-  { id: 'suppliers', label: 'Suppliers' },
+  { id: 'suppliers', label: 'Vendors' },
   { label: 'Expenses', items: [['expenses', 'Expenses'], ['recurring', 'Recurring Expenses']] },
   { label: 'Procurement', items: [['requests', 'Purchase Request'], ['rfq', 'Request for Quotes']] },
   { id: 'orders', label: 'Purchase Orders' },

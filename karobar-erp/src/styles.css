@@ -358,3 +358,15 @@ tr.short td { background: color-mix(in srgb, var(--bad, #c0392b) 7%, transparent
 .route-tbl select { min-width: 110px; }
 .route-tbl td { vertical-align: middle; }
 button.link { border: 0; background: none; padding: 0; color: var(--accent, #1d4ed8); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.tbl td.nowrap, .tbl th.nowrap { white-space: nowrap; }
+.addpart { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0 4px; }
+.addpart select { min-width: 280px; }
+.addpart input { width: 110px; }
+.exp-row3.duty { align-items: center; }
+.exp-row3.duty .field { margin: 0; }
+.cl-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.cl-head h3 { margin: 0; }
+.qtyin.wide { width: 120px; }
+.cl-table select { min-width: 220px; }
+.cl-exp .pctamt { margin: 0; }
+.cl-exp .field { margin: 0; }
