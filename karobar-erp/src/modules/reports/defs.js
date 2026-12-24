@@ -249,7 +249,7 @@ const salesBook = (s, r) => { const P = partnerMap(s)
   return sales(s, r).map(d => ({ d, p: P[d.partnerId], ...invVat(s, d) })).sort((a, b) => a.d.date.localeCompare(b.d.date) || a.d.no.localeCompare(b.d.no)) }
 const purchaseBook = (s, r) => { const P = partnerMap(s), I = itemMap(s), rows = []
   s.imports.filter(i => i.stage === 'Received' && inR(i.receivedOn, r)).forEach(i => { const L = landed(s, i), vat = L.vatPaid, e = i.entry || {}
-    rows.push({ date: i.receivedOn, no: e.ppNo || e.billNo || i.no, name: P[i.supplierId]?.name, pan: P[i.supplierId]?.pan || '', goods: i.lines.map(l => I[l.itemId]?.name).filter(Boolean).join(', '), qty: sum(i.lines, l => e.received ? +e.received[l.itemId] || 0 : l.qty),
+    rows.push({ date: i.pp?.date || i.receivedOn, no: i.pp?.no || e.billNo || i.no, name: P[i.supplierId]?.name, pan: P[i.supplierId]?.pan || '', goods: i.lines.map(l => I[l.itemId]?.name).filter(Boolean).join(', '), qty: sum(i.lines, l => e.received ? +e.received[l.itemId] || 0 : l.qty),
       exempt: 0, tp: 0, tpt: 0, ti: vat ? vat / s.company.vat : 0, tit: vat, cap: 0, capt: 0, total: (vat ? vat / s.company.vat : L.goods) + vat, kind: 'Import' }) })
   ;(s.expenses || []).filter(e => inR(e.date, r) && +e.vat > 0).forEach(e => { const v = s.partners.find(p => p.type !== 'C' && p.name === e.paidTo)
     rows.push({ date: e.date, no: e.ref || e.no, name: e.paidTo, pan: v?.pan || '', goods: e.category, qty: null, exempt: 0, tp: +e.amount, tpt: +e.vat, ti: 0, tit: 0, cap: 0, capt: 0, total: +e.amount + +e.vat, kind: 'Local' }) })
@@ -269,7 +269,7 @@ add('taxes', 'Sales Book (बिक्री खाता)', (s, r) => ({
 add('taxes', 'Purchase Book (खरिद खाता)', (s, r) => ({
   cols: [['Date (BS)', 'bs'], ['Invoice / pragyapan no.', 'no'], ['Vendor', 'name'], ['Vendor PAN', 'pan'], ['Goods / service', 'goods'], ['Qty', 'qty', 'num'], ['Total purchase', 'total', 'money'], ['Exempt', 'exempt', 'money'], ['Taxable purchase', 'tp', 'money'], ['VAT', 'tpt', 'money'], ['Taxable import', 'ti', 'money'], ['Import VAT', 'tit', 'money'], ['Capital', 'cap', 'money'], ['Capital VAT', 'capt', 'money']],
   rows: purchaseBook(s, r).map(x => ({ ...x, bs: bsISO(x.date), pan: x.pan || (x.kind === 'Import' ? 'Foreign' : '—') })), total: true,
-  note: 'IRD purchase book columns. Imports: the taxable value is the customs VAT ÷ 13% (the value customs charged VAT on) and the number is the vendor bill until a pragyapan no. is recorded. Local purchases are expense bills with VAT. Capital purchases are not tracked separately yet.' }), { added: true })
+  note: 'IRD purchase book columns. Imports: the taxable value is the customs VAT ÷ 13% (the value customs charged VAT on) and the number and date come from the pragyapan on the custom sheet (step 5), or the vendor bill if none is entered. Local purchases are expense bills with VAT. Capital purchases are not tracked separately yet.' }), { added: true })
 add('taxes', 'Party PAN Report', (s, r) => { const P = partnerMap(s), m = {}
   const at = (id, name, pan, kind) => (m[id] = m[id] || { name, pan, kind, sales: 0, buys: 0, n: 0 })
   salesBook(s, r).forEach(x => { const o = at(x.d.partnerId, x.p?.name, x.p?.pan, 'Customer'); o.sales += x.taxable + x.exempt; o.n++ })

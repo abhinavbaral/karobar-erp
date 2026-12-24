@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '../store/store.jsx'
 import { itemMap, partnerMap, totalStock } from '../store/calc.js'
 import { rs, inr, fmtDate, todayISO, addDays, sum, daysBetween } from '../lib/format.js'
@@ -54,7 +55,7 @@ function PRForm({ pr, onClose }) {
   const [f, setF] = useState(pr)
   return <Drawer wide title={pr.id ? 'Edit ' + pr.no : 'New purchase request'} onClose={onClose}
     foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.savePR(f) && onClose()}>{pr.id ? 'Save' : 'Send for approval'}</Btn></>}>
-    <div className="form2"><Field label="Need by"><input type="date" value={f.needBy} onChange={e => setF({ ...f, needBy: e.target.value })} /></Field></div>
+    <div className="form2"><Field label="Need by"><DateInput value={f.needBy} onChange={e => setF({ ...f, needBy: e.target.value })} /></Field></div>
     <LinePicker lines={f.lines} onChange={lines => setF({ ...f, lines })} />
     <Field label="Why is this needed?"><input value={f.note} onChange={e => setF({ ...f, note: e.target.value })} placeholder="e.g. Two garages waiting, festival season" /></Field>
   </Drawer>
@@ -80,7 +81,7 @@ function PRView({ id, onClose }) {
     {pr.status === 'Approved' && !rfq && ['Owner', 'Accountant'].includes(user.role) && <>
       <h4>Ask vendors for quotes</h4>
       <div className="chips">{sups.map(p => <button key={p.id} className={pick.includes(p.id) ? 'on' : ''} onClick={() => setPick(pick.includes(p.id) ? pick.filter(x => x !== p.id) : [...pick, p.id])}>{p.name}</button>)}</div>
-      <div className="row"><Field label="Quotes due by"><input type="date" value={due} onChange={e => setDue(e.target.value)} /></Field><Btn kind="primary" onClick={() => actions.prToRfq(id, pick, due)}>Send request for quotes</Btn></div>
+      <div className="row"><Field label="Quotes due by"><DateInput value={due} onChange={e => setDue(e.target.value)} /></Field><Btn kind="primary" onClick={() => actions.prToRfq(id, pick, due)}>Send request for quotes</Btn></div>
       <h4>…or order straight away</h4>
       <div className="row"><select value={poSup} onChange={e => setPoSup(e.target.value)} aria-label="Vendor" style={{ maxWidth: 280 }}>{sups.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select><Btn onClick={() => actions.prToPO(id, poSup) && onClose()}>Create draft purchase order</Btn></div>
     </>}
@@ -118,7 +119,7 @@ function RfqForm({ rfq, onClose }) {
     <LinePicker lines={f.lines} onChange={lines => setF({ ...f, lines })} />
     <p className="lab">Ask these vendors</p>
     <div className="chips">{s.partners.filter(p => p.type === 'S').map(p => <button key={p.id} className={f.supplierIds.includes(p.id) ? 'on' : ''} onClick={() => setF({ ...f, supplierIds: f.supplierIds.includes(p.id) ? f.supplierIds.filter(x => x !== p.id) : [...f.supplierIds, p.id] })}>{p.name}</button>)}</div>
-    <div className="form2"><Field label="Quotes due by"><input type="date" value={f.dueBy} onChange={e => setF({ ...f, dueBy: e.target.value })} /></Field><Field label="Terms / note to vendors"><input value={f.note} onChange={e => setF({ ...f, note: e.target.value })} placeholder="e.g. FOR Kakarbhitta, 30-day validity" /></Field></div>
+    <div className="form2"><Field label="Quotes due by"><DateInput value={f.dueBy} onChange={e => setF({ ...f, dueBy: e.target.value })} /></Field><Field label="Terms / note to vendors"><input value={f.note} onChange={e => setF({ ...f, note: e.target.value })} placeholder="e.g. FOR Kakarbhitta, 30-day validity" /></Field></div>
   </Drawer>
 }
 
@@ -157,7 +158,7 @@ function QuoteEntry({ rfq, supplierId, onClose }) {
   return <Drawer title={'Quote from ' + s.partners.find(p => p.id === supplierId)?.name} sub={rfq.no} onClose={onClose}
     foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.saveQuote(rfq.id, supplierId, q) && onClose()}>Save quote</Btn></>}>
     {rfq.lines.map(l => <Field key={l.itemId} label={`${I[l.itemId]?.code} — ${l.qty} pcs (₹ per piece)`} hint={'Last paid ' + inr(I[l.itemId]?.inr)}><input type="number" step="0.01" value={q.rates[l.itemId]} onChange={e => setQ({ ...q, rates: { ...q.rates, [l.itemId]: e.target.value } })} /></Field>)}
-    <div className="form2"><Field label="Lead time (days)"><input type="number" value={q.leadDays} onChange={e => setQ({ ...q, leadDays: +e.target.value })} /></Field><Field label="Received on"><input type="date" value={q.receivedOn} onChange={e => setQ({ ...q, receivedOn: e.target.value })} /></Field></div>
+    <div className="form2"><Field label="Lead time (days)"><input type="number" value={q.leadDays} onChange={e => setQ({ ...q, leadDays: +e.target.value })} /></Field><Field label="Received on"><DateInput value={q.receivedOn} onChange={e => setQ({ ...q, receivedOn: e.target.value })} /></Field></div>
     <Field label="Note"><input value={q.note} onChange={e => setQ({ ...q, note: e.target.value })} placeholder="Validity, payment terms…" /></Field>
   </Drawer>
 }

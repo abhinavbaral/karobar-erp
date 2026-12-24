@@ -421,3 +421,28 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #1d4
 .notes li small { color: var(--mute); font-size: 12px; }
 @media (max-width: 900px) { .top .bellwrap { margin-left: auto } .top .themebtn:not(.bell) { margin-left: 0 } }
 .cc .badge { align-self: flex-start; }
+/* Bikram Sambat date picker */
+.bsdate { position: relative; display: inline-flex; flex-direction: column; gap: 2px; width: 100%; }
+.bsdate-row { display: flex; gap: 4px; }
+.bsdate-row input { flex: 1; min-width: 0; }
+.bsdate-row input[aria-invalid] { border-color: #C41C24; }
+.bsdate-btn { width: 40px; flex: none; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); cursor: pointer; display: grid; place-items: center; }
+.bsdate > small { font-size: 11px; min-height: 14px; }
+.bscal { position: absolute; top: 46px; left: 0; z-index: 60; width: 320px; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px #0003; padding: 10px; }
+.bscal-head { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+.bscal-head select { flex: 1; min-width: 0; }
+.bscal-head select[aria-label="Month"] { flex: 1.6; }
+.bscal-head select[aria-label="Year"] { flex: 1; }
+.bscal-head button { width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; font-size: 18px; }
+.bscal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.bscal-grid > b { font-size: 11px; color: var(--mute); padding: 4px 0; font-weight: 600; }
+.bscal-grid > b.sat, .bscal-grid button.sat { color: #C41C24; }
+.bscal-grid button { border: 0; background: transparent; color: var(--ink); border-radius: 6px; padding: 4px 0; cursor: pointer; font: inherit; font-size: 14px; display: grid; line-height: 1.1; }
+.bscal-grid button small { font-size: 9px; color: var(--mute); }
+.bscal-grid button:hover:not(:disabled) { background: var(--panel); }
+.bscal-grid button.today { outline: 1px solid var(--navy, #012766); }
+.bscal-grid button.on { background: var(--navy, #012766); color: #fff; }
+.bscal-grid button.on small { color: #ffffffb0; }
+.bscal-grid button:disabled { opacity: .3; cursor: default; }
+.bscal-foot { display: flex; justify-content: space-between; margin-top: 8px; }
+.form3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 10px; }

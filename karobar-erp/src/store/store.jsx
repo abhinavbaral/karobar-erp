@@ -359,7 +359,7 @@ function makeActions(run, user) {
     postEntry: (id, e) => run('Purchase entry', s => {
       const imp = s.imports.find(x => x.id === id)
       if (!imp.tracking.events.cleared) throw new Error('Mark the shipment as cleared from customs first (step 4)')
-      if (!imp.costLocked) throw new Error('Lock the landing cost sheet first (step 5)')
+      if (!imp.costLocked) throw new Error('Lock the custom sheet first (step 5)')
       if (imp.stage === 'Received') throw new Error('Purchase entry is already posted')
       if (!e.billNo) throw new Error('Enter the vendor bill number')
       const missing = imp.lines.filter(l => e.received[l.itemId] == null || e.received[l.itemId] === '')

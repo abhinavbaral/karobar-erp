@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '../store/store.jsx'
 import { journal, trialBalance, docTotals, landed, accountList, ledger, bankAccounts, bankLabel, accType } from '../store/calc.js'
 import { EXPENSE_CATEGORIES } from '../store/seed.js'
@@ -66,7 +67,7 @@ function JournalEntry({ onPosted }) {
   const post = () => { if (actions.postJournal({ date: f.date, text: f.text, lines: f.lines })) { setF({ date: todayISO(), text: '', lines: [blank(), blank()] }); onPosted && onPosted() } }
   return <div className="jvform">
     <div className="form2">
-      <Field label="Date"><input type="date" value={f.date} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
+      <Field label="Date"><DateInput value={f.date} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
       <Field label="Narration"><input value={f.text} onChange={e => setF({ ...f, text: e.target.value })} placeholder="e.g. Owner's capital introduced" /></Field>
     </div>
     <datalist id="acc-list">{accounts.map(a => <option key={a} value={a} />)}</datalist>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '../store/store.jsx'
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging } from '../store/calc.js'
 import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '../lib/format.js'
@@ -176,7 +177,7 @@ function DocEditor({ doc: init, onClose }) {
         </select>
       </Field>
       <Field label={doc.kind === 'QT' ? 'Supply from' : 'Dispatch from'}><select value={doc.godown} onChange={e => set({ godown: e.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
-      {doc.kind === 'QT' && <Field label="Valid till"><input type="date" value={doc.validTill || ''} onChange={e => set({ validTill: e.target.value })} /></Field>}
+      {doc.kind === 'QT' && <Field label="Valid till"><DateInput value={doc.validTill || ''} onChange={e => set({ validTill: e.target.value })} /></Field>}
     </div>
     {cust && !cust.creditLimit && <div className="credit"><span>Balance <b>{rs(bal)}</b></span><span className="muted">No credit limit set for this customer</span></div>}
     {cust && cust.creditLimit > 0 && <div className="credit">

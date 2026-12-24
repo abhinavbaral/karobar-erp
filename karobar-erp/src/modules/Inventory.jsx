@@ -1,5 +1,6 @@
 // Inventory: Karobar's parts list plus LekhaKhata's stock masters (Inventory Info):
 import { fyStart } from '../lib/bs.js'
+import { DateInput } from '../components/DateInput.jsx'
 // Stock Items (one at a time or Multiple), Stock Groups, Units, Godowns and the Stock Summary.
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
@@ -312,8 +313,8 @@ function StockSummary() {
   const q = (rs, k, g) => g.addQty === false || !sameUnit(rs) ? '' : num(sum(rs, r => r[k]))
   return <>
     <div className="filters">
-      <Field label="From"><input type="date" value={from} onChange={e => setFrom(e.target.value)} aria-label="From" /></Field>
-      <Field label="To"><input type="date" value={to} onChange={e => setTo(e.target.value)} aria-label="To" /></Field>
+      <Field label="From"><DateInput value={from} onChange={e => setFrom(e.target.value)} aria-label="From" /></Field>
+      <Field label="To"><DateInput value={to} onChange={e => setTo(e.target.value)} aria-label="To" /></Field>
       <Field label="Godown"><select value={gd} onChange={e => setGd(e.target.value)} aria-label="Godown"><option value="">All godowns</option>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
     </div>
     <div className="scroll"><table className="tbl">

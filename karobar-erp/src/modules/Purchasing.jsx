@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '../store/store.jsx'
 import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, withCustomsDuty, CUSTOMS_VAT, CUSTOMS_DUTY, isInputVat, isFixedCost, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '../lib/format.js'
@@ -6,7 +7,6 @@ import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } fro
 import { godownList, godownName, mainGodown } from '../store/stock.js'
 import BankSelect from '../components/BankSelect.jsx'
 import { exportLandingExcel, landingPrintHtml } from '../store/landingExport.js'
-import { CATS } from '../store/clearing.js'
 import { takeKept } from '../lib/intent.js'
 
 const LC_STATES = ['Not applied', 'Applied', 'Opened', 'Amended', 'Docs received', 'Accepted', 'Retired']
@@ -73,7 +73,7 @@ function NewPO({ onClose, onCreated }) {
     <Field label="Vendor"><select value={f.supplierId} onChange={e => setF({ ...f, supplierId: e.target.value })}>{sups.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
     <Field label="Border point"><select value={f.border} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>
     <Field label="Receive into"><select value={f.godown} onChange={e => setF({ ...f, godown: e.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
-    <Field label="Expected arrival"><input type="date" value={f.expected} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
+    <Field label="Expected arrival"><DateInput value={f.expected} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
   </Drawer>
 }
 
@@ -149,7 +149,7 @@ function StepPO({ imp, next }) {
   return <Card title="1 · Purchase order" action={imp.po.status === 'Sent' ? <Badge tone="ok">Sent {fmtDate(imp.po.sentOn)}</Badge> : <Badge tone="mute">Draft</Badge>}>
     <div className="form2">
       <Field label="Vendor"><input value={s.partners.find(p => p.id === imp.supplierId)?.name || ''} disabled /></Field>
-      <Field label="Expected arrival"><input type="date" value={f.expected} disabled={!draft} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
+      <Field label="Expected arrival"><DateInput value={f.expected} disabled={!draft} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
       <Field label="Border point"><select value={f.border} disabled={!draft} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>
       <Field label="Receive into"><select value={f.godown} disabled={!draft} onChange={e => setF({ ...f, godown: e.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
       <Field label="Delivery terms"><input value={f.terms} disabled={!draft} onChange={e => setF({ ...f, terms: e.target.value })} /></Field>
@@ -176,8 +176,8 @@ function StepPI({ imp, next }) {
   return <Card title="2 · Proforma invoice" action={imp.pi.accepted ? <Badge tone="ok">Accepted</Badge> : <Badge tone="warn">Waiting</Badge>}>
     <div className="form2">
       <Field label="Proforma invoice no."><input value={f.no} disabled={!edit} onChange={e => setF({ ...f, no: e.target.value })} placeholder="e.g. UM/PI/2026/0418" /></Field>
-      <Field label="PI date"><input type="date" value={f.date} disabled={!edit} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
-      <Field label="Valid till" hint={f.validTill ? (daysBetween(todayISO(), f.validTill) >= 0 ? daysBetween(todayISO(), f.validTill) + ' days left' : 'expired') : ''}><input type="date" value={f.validTill} disabled={!edit} onChange={e => setF({ ...f, validTill: e.target.value })} /></Field>
+      <Field label="PI date"><DateInput value={f.date} disabled={!edit} onChange={e => setF({ ...f, date: e.target.value })} /></Field>
+      <Field label="Valid till" hint={f.validTill ? (daysBetween(todayISO(), f.validTill) >= 0 ? daysBetween(todayISO(), f.validTill) + ' days left' : 'expired') : ''}><DateInput value={f.validTill} disabled={!edit} onChange={e => setF({ ...f, validTill: e.target.value })} /></Field>
     </div>
     <LinesEditor imp={imp} lines={f.lines} onChange={lines => setF({ ...f, lines })} editable={edit} compare={imp.poLines} rate={rate} />
     <div className="totals"><span>PO {inr(poTot)}</span><span>Proforma <b>{inr(piTot)}</b></span><span className={piTot !== poTot ? 'red' : ''}>Difference {inr(piTot - poTot)}</span><span>{changed ? changed + ' line' + (changed > 1 ? 's' : '') + ' changed' : 'Matches PO'}</span></div>
@@ -259,7 +259,7 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
     {P.choice && <Field label={P.choice.label}><div className="seg" role="group" aria-label={P.choice.label}>{P.choice.options.map(([k, l]) => <button key={k} type="button" className={o.to === k ? 'on' : ''} onClick={() => pickChoice(k)}>{l}</button>)}</div></Field>}
     {canSource && <Field label="Paid from"><div className="seg" role="group" aria-label="Paid from">{[['bank', 'Bank account'], ['cash', 'Cash'], ['stdl', 'STDL (short term loan)']].map(([k, l]) => <button key={k} type="button" className={src === k ? 'on' : ''} onClick={() => setSrc(k)}>{l}</button>)}</div></Field>}
     <div className="form2">
-      <Field label="Date"><input type="date" value={f.date} onChange={e => setDate(e.target.value)} aria-label="Date" /></Field>
+      <Field label="Date"><DateInput value={f.date} onChange={e => setDate(e.target.value)} aria-label="Date" /></Field>
       {!noBank && <BankSelect label={kind === 'release' ? 'Released into' : canSource && src === 'stdl' ? 'STDL from bank' : 'Paid from'} value={f.bankId} onChange={v => setF({ ...f, bankId: v })} />}
       {canSource && src === 'stdl' && <Field label="STDL no." hint={'Posts to "STDL — ' + stdlBank + '", a loan you owe the bank'}><input value={stdlNo} onChange={e => setStdlNo(e.target.value)} placeholder="Optional" aria-label="STDL number" /></Field>}
       {P.interest && <Field label="Interest (Rs)" hint={`Worked out: ${rs(interestFor(f.date))} for ${lc.loanOn ? daysBetween(lc.loanOn, f.date) : 0} days at ${lc.interest || 0}% — change it to what the bank actually charged`}>
@@ -336,7 +336,7 @@ function StepTrack({ imp, next }) {
   return <Card title="4 · Tracking (Transport)" action={stuck ? <Badge tone="alert">Stuck {waiting} days at "{last[1]}"</Badge> : <Badge tone={ev.cleared ? 'ok' : 'info'}>{last?.[1] || 'Not dispatched'}</Badge>}>
     <div className="form2">
       {F('invoiceNo', 'Commercial invoice no.')}{F('transporter', 'Transporter')}{F('lrNo', 'LR / bilty no.')}{F('vehicle', 'Vehicle no.')}{F('cartons', 'Cartons')}{F('weight', 'Gross weight (kg)')}
-      <Field label="ETA"><input type="date" value={eta} disabled={!can} onChange={e => setEta(e.target.value)} /></Field>
+      <Field label="ETA"><DateInput value={eta} disabled={!can} onChange={e => setEta(e.target.value)} /></Field>
       {F('ppNo', 'Customs PP / BOE no.')}
     </div>
     <h4>Milestones</h4>
@@ -344,7 +344,7 @@ function StepTrack({ imp, next }) {
       const prev = n ? ev[TRACK[n - 1][0]] : imp.lc.opened || imp.pi.date, days = ev[k] && prev ? daysBetween(prev, ev[k]) : null
       return <li key={k} className={ev[k] ? 'done' : k === nextKey ? 'now' : ''}>
         <span className="dot" /><b>{label}</b>
-        <input type="date" value={ev[k] || ''} disabled={!can || (n > 0 && !ev[TRACK[n - 1][0]])} onChange={e => set({ events: { ...ev, [k]: e.target.value } })} aria-label={label + ' date'} />
+        <DateInput value={ev[k] || ''} disabled={!can || (n > 0 && !ev[TRACK[n - 1][0]])} onChange={e => set({ events: { ...ev, [k]: e.target.value } })} aria-label={label + ' date'} />
         {can && !ev[k] && (n === 0 || ev[TRACK[n - 1][0]]) && <button className="linkbtn" onClick={() => set({ events: { ...ev, [k]: todayISO() } })}>Today</button>}
         {days != null && <small className={days > (USUAL[k] || 99) ? 'red' : 'muted'}>{days} day{days === 1 ? '' : 's'}{USUAL[k] ? ` (usual ${USUAL[k]})` : ''}</small>}
       </li>
@@ -353,59 +353,79 @@ function StepTrack({ imp, next }) {
     <div className="doclist">{DOCS.map(d => <label key={d} className="tog"><input type="checkbox" checked={!!t.docs[d]} disabled={!can} onChange={e => set({ docs: { ...t.docs, [d]: e.target.checked } })} />{d}</label>)}</div>
     <div className="endbar">
       {can && <Btn kind={imp.tracking.events.cleared ? undefined : 'primary'} onClick={save}>Save tracking</Btn>}
-      {imp.tracking.events.cleared ? <Btn kind="primary" onClick={next}>Next: landing cost →</Btn> : <span className="muted small">{ev.dispatched && !imp.tracking.events.dispatched ? 'Dispatched — press Save tracking to keep it. ' : ''}Moves on once "Cleared" has a date and is saved.</span>}
+      {imp.tracking.events.cleared ? <Btn kind="primary" onClick={next}>Next: custom sheet →</Btn> : <span className="muted small">{ev.dispatched && !imp.tracking.events.dispatched ? 'Dispatched — press Save tracking to keep it. ' : ''}Moves on once "Cleared" has a date and is saved.</span>}
     </div>
   </Card>
 }
 
-// 5 · Landing cost sheet
-// expenses offered on the sheet: the clearing list without PP, agents, transport, weight or carton items
-const LC_DROP = ['n_custom', 'pp', 'agent', 'off_agent', 'freight', 'detention', 'n_parking', 'india_parking', 'load_unload']
-const LC_CATS = CATS.filter(c => !LC_DROP.includes(c.key))
-const LC_BASES = COST_BASES.filter(([k]) => ['each', 'value', 'only'].includes(k))
-const okBasis = b => LC_BASES.some(([k]) => k === b) ? b : 'value'
-
+// 5 · Custom sheet: invoice entry (what the vendor billed), pragyapan entry (what customs charged per part),
+// then the landing cost calculation (other clearing costs spread over the parts)
+const CUSTOMS_OFFICES = ['Kakarbhitta', 'Biratnagar', 'Birgunj', 'Bhairahawa', 'Rasuwa', 'Tatopani', 'Mechi (Pashupatinagar)', 'Other']
+const EXCISE = 'Excise duty'
+const r0 = n => Math.round(+n || 0)
+// one part's customs figures: duty and VAT follow the typed % unless an amount was typed
+function ppRow(l, npr, vatRate) {
+  const ass = l.ass === '' || l.ass == null ? npr : +l.ass
+  const duty = l.dutyBy === 'amt' ? +l.duty || 0 : r0(ass * (+l.dutyPct || 0) / 100)
+  const excise = +l.excise || 0
+  const vat = l.vatBy === 'amt' ? +l.vat || 0 : r0((ass + duty + excise) * vatRate)
+  return { ass, duty, excise, vat, total: duty + excise + vat }
+}
 function StepCost({ imp, next }) {
   const { state: s, actions } = useStore(), can = useCan('po')
-  const locked = imp.costLocked || !can, I = itemMap(s)
-  const DROP = /^(agent|freight|transport|clearing agent|office agent|pragyapan)/i // dropped from the sheet when still empty
-  const [exp, setExp] = useState(() => withCustomsDuty(withCustomsVat(imp.expenses)).filter(e => !(DROP.test(e.name) && !(+e.amt)))
-    .map(e => isInputVat(e) ? e : { ...e, basis: e.name === CUSTOMS_DUTY ? 'value' : okBasis(costBasis(imp, e)) }))
-  const [rate, setRate] = useState(imp.inrRate || s.company.inrRate)
-  const [rows, setRows] = useState(() => imp.lines.map((l, k) => ({ key: 'r' + k, itemId: l.itemId, qty: l.qty, inrRate: l.inrRate })))
-  const [nk, setNk] = useState(''), [nn, setNn] = useState(''), [nb, setNb] = useState('value'), [na, setNa] = useState('')
-  const [msg, setMsg] = useState(''), [menu, setMenu] = useState(false)
-  const lines = rows.filter(r => r.itemId && +r.qty > 0).map(({ key, ...l }) => ({ ...(imp.lines.find(x => x.itemId === l.itemId) || {}), ...l, qty: +l.qty, inrRate: +l.inrRate || 0 }))
-  const goods = sum(lines, l => l.qty * l.inrRate * (+rate || 0))
-  // duty typed as % follows the goods value; typed as an amount it stays
-  const effExp = exp.map(e => e.name === CUSTOMS_DUTY && e.dutyBy !== 'amt' && e.pct !== '' && e.pct != null ? { ...e, amt: Math.round(goods * +e.pct / 100) } : e)
-  const cur = { ...imp, expenses: effExp, inrRate: +rate, lines }
-  const L = landed(s, cur), costs = effExp.filter(e => !isInputVat(e))
-  const duty = effExp.find(e => e.name === CUSTOMS_DUTY), vat = effExp.find(e => e.name === CUSTOMS_VAT)
-  const setCost = (name, p) => setExp(x => x.map(e => e.name === name ? { ...e, ...p } : e))
-  const setRow = (key, p) => setRows(x => x.map(r => r.key === key ? { ...r, ...p } : r))
-  const lcComm = name => name === 'L/C commission' && imp.lc.posts?.commission // posted from step 3: amount fixed here
-  const addCost = () => {
-    const other = nk === '__other', label = other ? nn.trim() : (LC_CATS.find(c => c.key === nk)?.label || '')
-    if (!label) return setMsg(other ? 'Type a name for the new expense' : 'Choose an expense first')
-    if (exp.some(e => e.name.toLowerCase() === label.toLowerCase())) return setMsg(label + ' is already on this order')
-    setExp(x => [...x, { name: label, amt: nb === 'only' ? 0 : +na || 0, basis: nb, vat: false, ...(nb === 'only' ? { only: {} } : {}) }])
-    setNk(''); setNn(''); setNa(''); setNb('value'); setMsg('')
+  const locked = imp.costLocked || !can, I = itemMap(s), VR = s.company.vat
+  const DROP = /^(agent|freight|transport|clearing agent|office agent|pragyapan)/i
+  const [rate, setRate] = useState(imp.inrRate || s.company.inrRate), [basis, setBasis] = useState(imp.costBasis === 'qty' ? 'qty' : 'value')
+  const [pp, setPp] = useState(() => ({ no: '', date: '', office: 'Kakarbhitta', ...(imp.pp || {}) }))
+  // older orders kept duty and VAT as one total: share them out by value once, so nothing is lost
+  const [lines, setLines] = useState(() => {
+    const ls = imp.lines.map((l, k) => ({ key: 'r' + k, hs: '', ...l }))
+    if (ls.some(l => l.duty != null || l.dutyPct != null || l.vat != null)) return ls
+    const dutyE = imp.expenses.find(e => e.name === CUSTOMS_DUTY), vatE = imp.expenses.find(e => e.name === CUSTOMS_VAT)
+    const tot = sum(ls, l => l.qty * l.inrRate) || 1
+    return ls.map(l => ({ ...l, ...(+dutyE?.amt ? { duty: r0(dutyE.amt * l.qty * l.inrRate / tot), dutyBy: 'amt' } : {}), ...(+vatE?.amt ? { vat: r0(vatE.amt * l.qty * l.inrRate / tot), vatBy: 'amt' } : {}) }))
+  })
+  const [exp, setExp] = useState(() => imp.expenses.filter(e => ![CUSTOMS_DUTY, CUSTOMS_VAT, EXCISE].includes(e.name) && !(DROP.test(e.name) && !(+e.amt))).map(({ only, basis, ...e }) => e))
+  const [add, setAdd] = useState({ itemId: '', qty: '', rate: '', amt: '' }), [msg, setMsg] = useState(''), [menu, setMenu] = useState(false)
+  const R = +rate || 0
+  const rows = lines.map(l => { const npr = r0(l.qty * l.inrRate * R); return { l, it: I[l.itemId], npr, c: ppRow(l, npr, VR) } })
+  const T = { npr: sum(rows, r => r.npr), ass: sum(rows, r => r.c.ass), duty: sum(rows, r => r.c.duty), excise: sum(rows, r => r.c.excise), vat: sum(rows, r => r.c.vat) }
+  // what goes to the books: duty and excise land on their own part, customs VAT is input VAT, other costs are spread
+  const only = k => Object.fromEntries(rows.map(r => [r.l.itemId, r.c[k]]))
+  const effExp = [
+    { name: CUSTOMS_VAT, amt: T.vat, vat: true },
+    { name: CUSTOMS_DUTY, amt: T.duty, basis: 'only', only: only('duty'), vat: false },
+    ...(T.excise ? [{ name: EXCISE, amt: T.excise, basis: 'only', only: only('excise'), vat: false }] : []),
+    ...exp.map(e => isInputVat(e) ? e : { ...e, basis }),
+  ]
+  const cleanLines = lines.map(({ key, ...l }) => l)
+  const cur = { ...imp, expenses: effExp, inrRate: R, costBasis: basis, lines: cleanLines, pp }
+  const L = landed(s, cur), Lr = Object.fromEntries(L.rows.map(r => [r.itemId, r]))
+  const lcComm = name => name === 'L/C commission' && imp.lc.posts?.commission
+  const setLine = (key, p) => setLines(x => x.map(l => l.key === key ? { ...l, ...p } : l))
+  const setAddF = p => setAdd(a => { const x = { ...a, ...p }
+    if ('qty' in p || 'rate' in p) x.amt = x.qty !== '' && x.rate !== '' ? String(+(+x.qty * +x.rate).toFixed(2)) : x.amt
+    if ('amt' in p && +x.qty > 0 && x.amt !== '') x.rate = String(+(+x.amt / +x.qty).toFixed(4))
+    return x })
+  const addRow = () => {
+    if (!add.itemId) return setMsg('Choose the part name')
+    if (!(+add.qty > 0)) return setMsg('Enter the quantity')
+    if (add.rate === '' || +add.rate < 0) return setMsg('Enter the rate or the amount')
+    setLines(x => [...x, { key: 'n' + Date.now(), itemId: add.itemId, qty: +add.qty, inrRate: +add.rate, hs: '' }]); setAdd({ itemId: '', qty: '', rate: '', amt: '' }); setMsg('')
   }
-  const addRow = () => setRows(x => [...x, { key: 'n' + Date.now(), itemId: '', qty: '', inrRate: '' }])
-  const delRow = key => { setRows(x => x.filter(r => r.key !== key)); setMsg('') }
+  const delRow = key => { if (lines.length === 1) return setMsg('An order needs at least one part'); setLines(x => x.filter(l => l.key !== key)); setMsg('') }
   const printOut = costOnly => { const w = window.open('', '_blank'); if (!w) return setMsg('Printing opens a new window, which this preview blocks. Allow pop-ups, or print from the hosted app.'); w.document.write(landingPrintHtml(s, cur, costOnly)); w.document.close() }
-  const Lr = Object.fromEntries(L.rows.map(r => [r.itemId, r]))
   const save = lock => {
-    const bad = rows.find(r => !r.itemId || !(+r.qty > 0) || r.inrRate === '' || +r.inrRate < 0)
-    if (bad) return setMsg('Every shipment needs a part name, qty and rate — or remove the empty row')
-    const ids = rows.map(r => r.itemId); if (ids.some((x, i) => ids.indexOf(x) !== i)) return setMsg('The same part is on two rows — put it on one row')
-    if (!rows.length) return setMsg('Add at least one shipment')
+    if (lines.some(l => !(+l.qty > 0))) return setMsg('Every invoice row needs a quantity')
+    if (exp.some(e => !String(e.name || '').trim())) return setMsg('Give every cost a name, or remove the empty one')
+    const names = effExp.map(e => String(e.name).trim().toLowerCase()); if (names.some((n, i) => names.indexOf(n) !== i)) return setMsg('Two costs have the same name')
+    if (lock && (!pp.no.trim() || !pp.date)) return setMsg('Enter the pragyapan number and date before locking')
     setMsg('')
-    if (actions.updateImport(imp.id, { expenses: effExp, inrRate: +rate, lines, ...(lock ? { costLocked: true } : {}) }, lock ? 'Landing cost sheet locked' : 'Cost sheet saved') && lock) next()
+    if (actions.updateImport(imp.id, { expenses: effExp, inrRate: R, costBasis: basis, lines: cleanLines, pp, ...(lock ? { costLocked: true } : {}) }, lock ? 'Custom sheet locked' : 'Custom sheet saved') && lock) next()
   }
+  const num = (v, on, label, extra = {}) => locked ? <span>{rs(v)}</span> : <input className="qtyin" type="number" min="0" value={v} onChange={e => on(e.target.value)} aria-label={label} {...extra} />
 
-  return <Card title="5 · Landing cost sheet" action={<div className="row">
+  return <Card title="5 · Custom sheet" action={<div className="row">
       <div className="dd-wrap"><Btn className="sm" onClick={() => setMenu(m => !m)}>Export ▾</Btn>
         {menu && <ul className="ddmenu" onMouseLeave={() => setMenu(false)}>
           <li><button type="button" onClick={() => { setMenu(false); exportLandingExcel(s, cur, false) }}>Full sheet — Excel</button></li>
@@ -414,84 +434,74 @@ function StepCost({ imp, next }) {
           <li><button type="button" onClick={() => { setMenu(false); printOut(true) }}>Costs only — print / PDF</button></li>
         </ul>}</div>
       {imp.costLocked ? <Badge tone="ok">Locked</Badge> : <Badge tone="warn">Open</Badge>}</div>}>
-    <div className="form2">
-      <Field label="Exchange rate for this shipment (₹1 = Rs)"><input type="number" step="0.0001" value={rate} disabled={locked} onChange={e => setRate(e.target.value)} aria-label="Exchange rate" /></Field>
+
+    <h4>1 · Invoice entry</h4>
+    <div className="form3"><Field label="Exchange rate (₹1 = Rs)"><input type="number" step="0.0001" value={rate} disabled={locked} onChange={e => setRate(e.target.value)} aria-label="Exchange rate" /></Field></div>
+    <div className="scroll"><table className="tbl">
+      <thead><tr><th>SN</th><th>Part</th><th>HS code</th><th className="r">Qty</th><th className="r">Rate (₹)</th><th className="r">Amount (₹)</th><th className="r">NPR</th>{!locked && <th />}</tr></thead>
+      <tbody>{rows.map(({ l, it, npr }, n) => <tr key={l.key}>
+        <td className="muted">{n + 1}</td><td><b>{it?.code}</b><br /><small className="muted">{it?.name}</small></td>
+        <td>{locked ? l.hs || '—' : <input className="qtyin" value={l.hs || ''} onChange={e => setLine(l.key, { hs: e.target.value })} placeholder="8708.93" aria-label={`${it?.code} HS code`} />}</td>
+        <td className="r">{locked ? l.qty : <input className="qtyin" type="number" min="1" value={l.qty} onChange={e => setLine(l.key, { qty: +e.target.value })} aria-label={`${it?.code} qty`} />}</td>
+        <td className="r">{locked ? inr(l.inrRate) : <input className="qtyin" type="number" min="0" step="0.01" value={l.inrRate} onChange={e => setLine(l.key, { inrRate: +e.target.value })} aria-label={`${it?.code} rate`} />}</td>
+        <td className="r">{inr(l.qty * l.inrRate)}</td><td className="r">{rs(npr)}</td>
+        {!locked && <td><button type="button" className="x" aria-label={'Remove ' + it?.code} onClick={() => delRow(l.key)}>×</button></td>}</tr>)}</tbody>
+      <tfoot><tr className="big"><td /><td>Total</td><td /><td className="r">{sum(lines, l => +l.qty)}</td><td /><td className="r">{inr(sum(lines, l => l.qty * l.inrRate))}</td><td className="r">{rs(T.npr)}</td>{!locked && <td />}</tr></tfoot>
+    </table></div>
+    {!locked && <div className="addpart">
+      <Field label="Name"><select value={add.itemId} onChange={e => { const it = I[e.target.value]; setAddF({ itemId: e.target.value, ...(add.rate === '' && it?.inr ? { rate: String(it.inr) } : {}) }) }} aria-label="Part name">
+        <option value="">Choose part…</option>{s.items.filter(i => !lines.some(l => l.itemId === i.id)).map(i => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}</select></Field>
+      <Field label="Qty"><input type="number" min="1" value={add.qty} onChange={e => setAddF({ qty: e.target.value })} aria-label="Part qty" /></Field>
+      <Field label="Rate (₹)"><input type="number" min="0" step="0.01" value={add.rate} onChange={e => setAddF({ rate: e.target.value })} aria-label="Part rate" /></Field>
+      <Field label="Amount (₹)"><input type="number" min="0" step="0.01" value={add.amt} onChange={e => setAddF({ amt: e.target.value })} aria-label="Part amount" /></Field>
+      <Btn className="sm" onClick={addRow}>+ Add row</Btn>
+    </div>}
+
+    <h4>2 · Pragyapan entry</h4>
+    <div className="form3">
+      <Field label="Pragyapan no."><input value={pp.no} disabled={locked} onChange={e => setPp({ ...pp, no: e.target.value })} placeholder="e.g. 3456" aria-label="Pragyapan number" /></Field>
+      <Field label="Pragyapan date"><DateInput value={pp.date} disabled={locked} onChange={e => setPp({ ...pp, date: e.target.value })} aria-label="Pragyapan date" /></Field>
+      <Field label="Customs office"><select value={pp.office} disabled={locked} onChange={e => setPp({ ...pp, office: e.target.value })} aria-label="Customs office">{CUSTOMS_OFFICES.map(o => <option key={o}>{o}</option>)}</select></Field>
     </div>
+    <div className="scroll"><table className="tbl">
+      <thead><tr><th>Part</th><th className="r">Assessable value</th><th className="r">Duty %</th><th className="r">Customs duty</th><th className="r">Excise</th><th className="r">VAT {Math.round(VR * 100)}%</th><th className="r">Total customs</th></tr></thead>
+      <tbody>{rows.map(({ l, it, npr, c }) => <tr key={l.key}>
+        <td><b>{it?.code}</b></td>
+        <td className="r">{num(l.ass ?? '', v => setLine(l.key, { ass: v === '' ? '' : +v }), `${it?.code} assessable value`, { placeholder: String(npr) })}</td>
+        <td className="r">{locked ? (l.dutyBy === 'amt' ? (c.ass ? (c.duty / c.ass * 100).toFixed(2) : '0') : l.dutyPct || 0) + '%' : <input className="qtyin" type="number" min="0" step="0.01" value={l.dutyBy === 'amt' ? (c.ass ? +(c.duty / c.ass * 100).toFixed(2) : '') : l.dutyPct ?? ''} onChange={e => setLine(l.key, { dutyPct: e.target.value === '' ? '' : +e.target.value, dutyBy: 'pct' })} aria-label={`${it?.code} duty %`} />}</td>
+        <td className="r">{num(c.duty, v => setLine(l.key, { duty: +v, dutyBy: 'amt' }), `${it?.code} customs duty`)}</td>
+        <td className="r">{num(l.excise ?? 0, v => setLine(l.key, { excise: +v }), `${it?.code} excise`)}</td>
+        <td className="r">{num(c.vat, v => setLine(l.key, { vat: +v, vatBy: 'amt' }), `${it?.code} VAT`)}{!locked && l.vatBy === 'amt' && <><br /><button type="button" className="linkbtn" onClick={() => setLine(l.key, { vatBy: 'pct' })}>use 13%</button></>}</td>
+        <td className="r"><b>{rs(c.total)}</b></td></tr>)}</tbody>
+      <tfoot><tr className="big"><td>Total</td><td className="r">{rs(T.ass)}</td><td /><td className="r">{rs(T.duty)}</td><td className="r">{rs(T.excise)}</td><td className="r">{rs(T.vat)}</td><td className="r">{rs(T.duty + T.excise + T.vat)}</td></tr></tfoot>
+    </table></div>
+    <p className="muted small">Assessable value starts at the invoice NPR. Duty follows the % or the amount, whichever you typed last; VAT is {Math.round(VR * 100)}% of assessable value + duty + excise unless you type the amount from the pragyapan. Duty and excise go into that part's cost; customs VAT is input VAT, claimed back.</p>
 
-    <section className="cl-card">
-      <div className="cl-head"><h3>Shipments</h3>{!locked && <Btn className="sm" onClick={addRow}>+ Add shipment</Btn>}</div>
-      <div className="scroll"><table className="tbl cl-table">
-        <thead><tr><th>SN</th><th>Name</th><th className="r">Qty</th><th className="r">Rate (₹)</th><th className="r">Amount (₹)</th><th className="r">NPR</th>
-          {costs.map(e => <th key={e.name} className="r">{e.name.toUpperCase()}</th>)}<th className="r">TOTAL</th><th className="r">Per pc</th>{!locked && <th />}</tr></thead>
-        <tbody>{rows.map((r, n) => { const it = I[r.itemId], c = Lr[r.itemId], amt = (+r.qty || 0) * (+r.inrRate || 0)
-          return <tr key={r.key}>
-            <td className="muted">{n + 1}</td>
-            <td>{locked ? <><b>{it?.code}</b><br /><small className="muted">{it?.name}</small></> :
-              <select value={r.itemId} onChange={e => { const x = I[e.target.value]; setRow(r.key, { itemId: e.target.value, ...(r.inrRate === '' && x ? { inrRate: x.inr || '' } : {}) }) }} aria-label={`Shipment ${n + 1} name`}>
-                <option value="">Choose part…</option>
-                {s.items.filter(i => i.id === r.itemId || !rows.some(y => y.itemId === i.id)).map(i => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}
-              </select>}</td>
-            <td className="r">{locked ? r.qty : <input className="qtyin" type="number" min="1" value={r.qty} onChange={e => setRow(r.key, { qty: e.target.value })} aria-label={`Shipment ${n + 1} qty`} />}</td>
-            <td className="r">{locked ? inr(r.inrRate) : <input className="qtyin" type="number" min="0" step="0.01" value={r.inrRate} onChange={e => setRow(r.key, { inrRate: e.target.value })} aria-label={`Shipment ${n + 1} rate`} />}</td>
-            <td className="r">{locked ? inr(amt) : <input className="qtyin wide" type="number" min="0" step="0.01" value={r.qty !== '' && r.inrRate !== '' ? +amt.toFixed(2) : ''} placeholder="Qty × rate"
-              onChange={e => { const a = e.target.value; if (a === '' || !(+r.qty > 0)) return setMsg('Enter the qty first — the rate is worked out from the amount'); setMsg(''); setRow(r.key, { inrRate: +(+a / +r.qty).toFixed(4) }) }} aria-label={`Shipment ${n + 1} amount`} />}</td>
-            <td className="r">{c ? rs(c.value) : '—'}</td>
-            {costs.map(e => <td key={e.name} className="r">{costBasis(cur, e) === 'only' && !locked && r.itemId
-              ? <input className="qtyin" type="number" min="0" value={e.only?.[r.itemId] ?? ''} onChange={ev => setCost(e.name, { only: { ...(e.only || {}), [r.itemId]: +ev.target.value } })} aria-label={`${it?.code} ${e.name}`} />
-              : <span className="muted">{c ? rs(c.vals[e.name]) : '—'}</span>}</td>)}
-            <td className="r"><b>{c ? rs(c.total) : '—'}</b></td><td className="r">{c ? rs2(c.unit) : '—'}</td>
-            {!locked && <td><button type="button" className="x" aria-label={`Remove shipment ${n + 1}`} onClick={() => delRow(r.key)}>✕</button></td>}
-          </tr> })}
-          {!rows.length && <tr><td colSpan={9 + costs.length} className="muted">No shipments yet. Press + Add shipment.</td></tr>}</tbody>
-        {rows.length > 0 && <tfoot><tr className="big"><td /><td>TOTAL</td><td className="r">{sum(lines, l => l.qty)}</td><td /><td className="r">{inr(sum(lines, l => l.qty * l.inrRate))}</td><td className="r">{rs(L.goods)}</td>
-          {costs.map(e => <td key={e.name} className="r">{rs(L.colTotals[e.name] || 0)}</td>)}<td className="r">{rs(L.total)}</td><td colSpan={locked ? 1 : 2} /></tr></tfoot>}
-      </table></div>
-    </section>
-
-    <section className="cl-card">
-      <h3>Expense totals</h3>
-      {!locked && <div className="cl-add">
-        <Field label="Expense"><select value={nk} onChange={e => { const k = e.target.value; setNk(k); setNb(okBasis(LC_CATS.find(c => c.key === k)?.basis)) }} aria-label="Expense to add">
-          <option value="">Select expense…</option>
-          {LC_CATS.filter(c => !exp.some(e => e.name.toLowerCase() === c.label.toLowerCase())).map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
-          <option value="__other">Other (type a name)…</option>
-        </select></Field>
-        {nk === '__other' && <Field label="Name"><input value={nn} onChange={e => setNn(e.target.value)} aria-label="New expense name" /></Field>}
-        <Field label="Spread by"><Bases value={nb} onChange={setNb} /></Field>
-        <Field label={nb === 'each' ? 'Amount per shipment' : 'Total amount'}><input type="number" min="0" disabled={nb === 'only'} value={nb === 'only' ? '' : na} onChange={e => setNa(e.target.value)} placeholder={nb === 'only' ? 'Per shipment, above' : '0'} aria-label="New expense amount" /></Field>
-        <Btn onClick={addCost}>+ Add</Btn>
-      </div>}
-      {msg && <p className="warn">{msg}</p>}
-      <div className="cl-list">
-        <div className="cl-exp">
-          <PctAmt label={CUSTOMS_DUTY} base={goods} pct={duty?.pct} amt={duty?.amt} disabled={locked} hint="% of the goods value — type either box"
-            onChange={({ pct, amt, by }) => setExp(x => x.map(e => e.name === CUSTOMS_DUTY ? { ...e, pct, amt: amt === '' ? 0 : amt, dutyBy: by } : e))} />
-        </div>
-        <div className="cl-exp">
-          <b>{CUSTOMS_VAT}</b><span className="muted small">Input VAT · fixed, not spread</span>
-          <input type="number" min="0" value={vat?.amt ?? 0} disabled={locked} onChange={e => setCost(CUSTOMS_VAT, { amt: +e.target.value })} aria-label="Customs VAT amount" />
-        </div>
-        {costs.filter(e => !isFixedCost(e)).map(e => <div key={e.name} className="cl-exp">
-          <b>{e.name}</b>
-          <Bases value={costBasis(cur, e)} disabled={locked} onChange={b => setCost(e.name, { basis: b, ...(b === 'only' ? { only: e.only || {} } : {}) })} />
-          {costBasis(cur, e) === 'only' ? <span className="muted small">Typed per shipment · {rs(L.colTotals[e.name] || 0)}</span>
-            : <input type="number" min="0" value={e.amt} disabled={locked || lcComm(e.name)} onChange={ev => setCost(e.name, { amt: +ev.target.value })} aria-label={e.name + ' amount'} placeholder={costBasis(cur, e) === 'each' ? 'Per shipment' : 'Total'} />}
-          {lcComm(e.name) ? <span className="muted small nowrap">posted in step 3</span> : !locked && <button type="button" className="x" aria-label={'Remove ' + e.name} onClick={() => setExp(x => x.filter(y => y.name !== e.name))}>✕</button>}
-        </div>)}
-      </div>
-    </section>
-
-    <div className="totals"><span>Goods {rs(L.goods)}</span><span>Costs added {rs(L.capitalised)} ({(L.pct * 100).toFixed(1)}% of goods)</span><span>Input VAT {rs(L.vatPaid)}</span><span><b>Landed {rs(L.total)}</b></span></div>
+    <h4>3 · Landing cost calculation</h4>
+    <div className="form3"><Field label="Spread other costs by"><select value={basis} disabled={locked} onChange={e => setBasis(e.target.value)} aria-label="Spread costs by"><option value="value">Value</option><option value="qty">Quantity</option></select></Field></div>
+    <div className="exp">{exp.map((e, k) => <div key={k} className="exp-row3">
+        <input value={e.name} disabled={locked || lcComm(e.name)} aria-label="Cost name" placeholder="e.g. Bank charges" onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, name: ev.target.value } : x))} />
+        <input type="number" min="0" value={e.amt} disabled={locked || lcComm(e.name)} aria-label={(e.name || 'Cost') + ' amount'} onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, amt: +ev.target.value } : x))} />
+        <label className="tog"><input type="checkbox" checked={!!e.vat} disabled={locked} onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, vat: ev.target.checked } : x))} />Input VAT</label>
+        {lcComm(e.name) ? <span className="muted small nowrap">from step 3</span> : !locked ? <button type="button" className="x" aria-label={'Remove ' + (e.name || 'cost')} onClick={() => setExp(exp.filter((_, j) => j !== k))}>×</button> : <span />}
+      </div>)}
+      {!locked && <Btn className="sm" onClick={() => setExp([...exp, { name: '', amt: 0, vat: false }])}>+ Add cost</Btn>}
+    </div>
+    <div className="scroll"><table className="tbl">
+      <thead><tr><th>Part</th><th className="r">Qty</th><th className="r">NPR</th><th className="r">Duty + excise</th><th className="r">Other costs</th><th className="r">Landed total</th><th className="r">Landed / pc</th><th className="r">Selling</th><th className="r">Margin</th></tr></thead>
+      <tbody>{rows.map(({ l, it, c }) => { const r = Lr[l.itemId]; if (!r) return null; const m = it?.price ? (it.price - r.unit) / it.price * 100 : 0
+        return <tr key={l.key}><td><b>{it?.code}</b><br /><small className="muted">{it?.name}</small></td><td className="r">{r.qty}</td><td className="r">{rs(r.value)}</td><td className="r">{rs(c.duty + c.excise)}</td><td className="r">{rs(r.share - c.duty - c.excise)}</td>
+          <td className="r">{rs(r.total)}</td><td className="r"><b>{rs2(r.unit)}</b></td><td className="r">{rs(it?.price)}</td><td className={'r ' + (m < 15 ? 'red' : '')}>{m.toFixed(1)}%</td></tr> })}</tbody>
+      <tfoot><tr className="big"><td>Total</td><td className="r">{sum(L.rows, r => r.qty)}</td><td className="r">{rs(L.goods)}</td><td className="r">{rs(T.duty + T.excise)}</td><td className="r">{rs(L.capitalised - T.duty - T.excise)}</td><td className="r">{rs(L.total)}</td><td colSpan="3" /></tr></tfoot>
+    </table></div>
+    {msg && <p className="warn">{msg}</p>}
+    <div className="totals"><span>Goods {rs(L.goods)}</span><span>Duty + excise {rs(T.duty + T.excise)}</span><span>Other costs {rs(L.capitalised - T.duty - T.excise)}</span><span>Input VAT {rs(L.vatPaid)}</span><span><b>Landed {rs(L.total)}</b></span></div>
     <div className="endbar">
-      {!imp.costLocked && can && <><Btn onClick={() => save(false)}>Save</Btn><Btn kind="primary" onClick={() => save(true)}>Lock cost sheet</Btn></>}
-      {imp.costLocked && imp.stage !== 'Received' && can && <Btn onClick={() => actions.updateImport(imp.id, { costLocked: false }, 'Cost sheet unlocked')}>Unlock</Btn>}
+      {!imp.costLocked && can && <><Btn onClick={() => save(false)}>Save</Btn><Btn kind="primary" onClick={() => save(true)}>Lock custom sheet</Btn></>}
+      {imp.costLocked && imp.stage !== 'Received' && can && <Btn onClick={() => actions.updateImport(imp.id, { costLocked: false }, 'Custom sheet unlocked')}>Unlock</Btn>}
       {imp.costLocked && <Btn kind="primary" onClick={next}>Next: purchase entry →</Btn>}
     </div>
   </Card>
-}
-
-function Bases({ value, onChange, disabled }) {
-  return <div className="basis" role="group" aria-label="Spread by">{LC_BASES.map(([k, l, h]) => <button key={k} type="button" title={h} disabled={disabled} className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{l}</button>)}</div>
 }
 
 // 6 · Purchase entry (GRN + vendor bill)
@@ -505,7 +515,7 @@ function StepEntry({ imp, next }) {
   return <Card title="6 · Purchase entry" action={posted ? <Badge tone="ok">Posted {fmtDate(imp.entry.date)}</Badge> : <Badge tone="warn">Not posted</Badge>}>
     <div className="form2">
       <Field label="Vendor bill / invoice no."><input value={e.billNo} disabled={posted || !can} onChange={x => setE({ ...e, billNo: x.target.value })} /></Field>
-      <Field label="Received on"><input type="date" value={e.date} disabled={posted || !can} onChange={x => setE({ ...e, date: x.target.value })} /></Field>
+      <Field label="Received on"><DateInput value={e.date} disabled={posted || !can} onChange={x => setE({ ...e, date: x.target.value })} /></Field>
       <Field label="Into godown"><select value={e.godown} disabled={posted || !can} onChange={x => setE({ ...e, godown: x.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
     </div>
     <div className="scroll"><table className="tbl lines">
@@ -556,8 +566,8 @@ function StepClose({ imp, next }) {
       {L('loanNo', 'Loan no.')}{L('loanAmt', 'Loan amount (Rs)', 'number')}
       <Field label="Interest % a year" hint={lc.loanAmt ? '≈ ' + rs(lc.loanAmt * lc.interest / 1200) + ' a month' : ''}><input type="number" step="0.01" value={lc.interest ?? ''} disabled={!can || closed || !!posts.repay} onChange={e => set({ interest: +e.target.value })} aria-label="Interest % a year" /></Field>
       {L('loanOn', 'Loan taken on', 'date')}
-      <Field label="Loan due" hint={overdue ? 'Past due — penal interest may apply' : ''}><input type="date" value={lc.loanDue ?? ''} disabled={!can || closed || !!posts.repay} onChange={e => set({ loanDue: e.target.value })} aria-label="Loan due" /></Field>
-      <Field label="Loan repaid on" hint="Filled in by the repayment post"><input type="date" value={repaidOn || ''} disabled aria-label="Loan repaid on" /></Field>
+      <Field label="Loan due" hint={overdue ? 'Past due — penal interest may apply' : ''}><DateInput value={lc.loanDue ?? ''} disabled={!can || closed || !!posts.repay} onChange={e => set({ loanDue: e.target.value })} aria-label="Loan due" /></Field>
+      <Field label="Loan repaid on" hint="Filled in by the repayment post"><DateInput value={repaidOn || ''} disabled aria-label="Loan repaid on" /></Field>
     </div>
     {lc.loanAmt > 0 && lc.loanOn && <p className={overdue ? 'warn' : 'info'}>Interest {repaidOn ? 'paid' : 'so far'}: <b>{rs(repayJv ? repayJv.lines.find(l => l[0] === 'Interest on Import Loan')?.[1] || 0 : interest)}</b> {repayJv ? '(as posted)' : `for ${days} days at ${lc.interest || 0}%`}.</p>}
     {lc.loanAmt > 0 && <div className="postrows">
@@ -571,7 +581,7 @@ function StepClose({ imp, next }) {
       <PostButton imp={imp} lc={lc} kind="release" amount={held} can={can} />
     </div> : <p className="muted small">No margin was posted in step 3, so there is nothing to release.</p>}
     <h4>Close the L/C</h4>
-    <div className="form2"><Field label="L/C closed / retired on"><input type="date" value={lc.closedOn ?? ''} disabled={!can || closed} onChange={e => set({ closedOn: e.target.value })} aria-label="L/C closed on" /></Field></div>
+    <div className="form2"><Field label="L/C closed / retired on"><DateInput value={lc.closedOn ?? ''} disabled={!can || closed} onChange={e => set({ closedOn: e.target.value })} aria-label="L/C closed on" /></Field></div>
     {closed && <p className="info">L/C closed {fmtDate(imp.lc.closedOn)}{repaidOn ? ' · loan repaid ' + fmtDate(repaidOn) : ''}.</p>}
     <div className="endbar">
       {can && !closed && <Btn onClick={save}>Save</Btn>}

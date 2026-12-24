@@ -27,7 +27,7 @@ export async function exportLandingExcel(s, imp, costOnly) {
   const wb = XLSX.utils.book_new()
   if (!costOnly) {
     const x = sheet()
-    x.S(1, 0, `${imp.no} — landing cost`); x.S(2, 0, `Vendor: ${sup}`); x.S(3, 0, `Exchange rate ₹1 = Rs ${L.rate}`)
+    x.S(1, 0, `${imp.no} — custom sheet`); x.S(2, 0, `Vendor: ${sup}`); x.S(3, 0, `Exchange rate ₹1 = Rs ${L.rate}`)
     const head = ['Part', 'Name', 'Qty', '₹ rate', '₹ amount', 'NPR value', ...costs.map(e => e.name), '+ costs', 'Landed total', 'Landed / pc', 'Selling', 'Margin %']
     head.forEach((h, c) => x.S(5, c, h))
     const k = costs.length, R0 = 6
@@ -38,7 +38,7 @@ export async function exportLandingExcel(s, imp, costOnly) {
       x.N(R, 9 + k, it?.price); x.F(R, 10 + k, `IF(${C(9 + k)}${R},(${C(9 + k)}${R}-${C(8 + k)}${R})/${C(9 + k)}${R}*100,0)`, '0.0') })
     const T = R0 + L.rows.length
     x.S(T, 0, 'Total'); [2, 4, 5, ...costs.map((_, j) => 6 + j), 6 + k, 7 + k].forEach(c => x.F(T, c, `SUM(${C(c)}${R0}:${C(c)}${T - 1})`))
-    XLSX.utils.book_append_sheet(wb, x.done([{ wch: 14 }, { wch: 28 }, ...head.slice(2).map(() => ({ wch: 13 }))]), 'Landing cost')
+    XLSX.utils.book_append_sheet(wb, x.done([{ wch: 14 }, { wch: 28 }, ...head.slice(2).map(() => ({ wch: 13 }))]), 'Custom sheet')
   }
   const y = sheet()
   y.S(1, 0, `${imp.no} — costs`); ['Cost', 'Amount (Rs)', 'Duty %', 'Spread by', 'Treated as'].forEach((h, c) => y.S(3, c, h))
@@ -48,7 +48,7 @@ export async function exportLandingExcel(s, imp, costOnly) {
   y.S(T, 0, 'Costs added to stock'); y.N(T, 1, L.capitalised); y.S(T + 1, 0, 'Input VAT'); y.N(T + 1, 1, L.vatPaid)
   y.S(T + 2, 0, 'Goods value'); y.N(T + 2, 1, L.goods); y.S(T + 3, 0, 'Landed total'); y.N(T + 3, 1, L.total)
   XLSX.utils.book_append_sheet(wb, y.done([{ wch: 28 }, { wch: 16 }, { wch: 9 }, { wch: 12 }, { wch: 22 }]), 'Costs')
-  download(XLSX, wb, `${imp.no}_landing_cost${costOnly ? '_costs' : ''}`.replace(/[^\w-]+/g, '_'))
+  download(XLSX, wb, `${imp.no}_custom_sheet${costOnly ? '_costs' : ''}`.replace(/[^\w-]+/g, '_'))
 }
 
 export function landingPrintHtml(s, imp, costOnly) {
@@ -63,10 +63,10 @@ export function landingPrintHtml(s, imp, costOnly) {
   const cost = `<table><tr><th>Cost</th><th>Treated as</th><th>Spread by</th><th>Amount (Rs)</th></tr>` +
     all.map(e => row([esc(e.name) + (e.pct ? ` (${esc(e.pct)}%)` : ''), isInputVat(e) ? 'Input VAT' : 'Stock cost', isInputVat(e) ? '—' : basisName(costBasis(imp, e)), m(e.amt)])).join('') +
     row(['Costs added to stock', '', '', m(L.capitalised)], 'tot') + row(['Input VAT', '', '', m(L.vatPaid)], 'tot') + row(['Goods value', '', '', m(L.goods)], 'tot') + row(['Landed total', '', '', m(L.total)], 'tot') + '</table>'
-  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(imp.no)} landing cost</title><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(imp.no)} custom sheet</title><style>
     body{font-family:Arial,sans-serif;padding:20px;color:#111}h1{font-size:18px;margin:0 0 4px}p{margin:0 0 14px;font-size:12px}h2{font-size:13px;margin:18px 0 6px}
     table{border-collapse:collapse;font-size:11px}th,td{border:1px solid #ccc;padding:4px 8px;white-space:nowrap}th{background:#f2f2f2}
     .l{text-align:left}.r{text-align:right}tr.tot td{font-weight:bold;background:#fafafa}@media print{@page{size:A4 landscape;margin:12mm}}
-  </style></head><body><h1>${esc(imp.no)} — landing cost</h1><p>${esc(sup)} · ₹1 = Rs ${L.rate}</p>
+  </style></head><body><h1>${esc(imp.no)} — custom sheet</h1><p>${esc(sup)} · ₹1 = Rs ${L.rate}${imp.pp?.no ? ` · Pragyapan ${esc(imp.pp.no)}${imp.pp.office ? ', ' + esc(imp.pp.office) : ''}` : ''}</p>
   ${costOnly ? '' : `<h2>PARTS</h2>${parts}`}<h2>COSTS</h2>${cost}<script>window.onload=()=>window.print()</script></body></html>`
 }

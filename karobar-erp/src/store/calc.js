@@ -137,7 +137,7 @@ export function receivedValue(s, imp) {
 }
 
 // ---- 7-step purchase flow
-export const PO_STEPS = ['Purchase order', 'Proforma invoice', 'L/C Open', 'Tracking', 'Landing cost', 'Purchase entry', 'L/C closed', 'Purchase return']
+export const PO_STEPS = ['Purchase order', 'Proforma invoice', 'L/C Open', 'Tracking', 'Custom sheet', 'Purchase entry', 'L/C closed', 'Purchase return']
 export const STEP_DONE = 7 // all required steps done; purchase return (index 7) is optional
 export const lcClosed = imp => imp.lc?.mode === 'TT' || imp.lc?.status === 'Retired'
 export const TRACK = [['dispatched', 'Dispatched'], ['transit', 'In transit'], ['border', 'At border'], ['customs', 'Customs clearing'], ['cleared', 'Cleared']]

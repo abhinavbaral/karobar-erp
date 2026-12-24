@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { DateInput } from '../components/DateInput.jsx'
 import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '../store/store.jsx'
 import { rs, short, sum, fmtDate, todayISO, daysBetween } from '../lib/format.js'
@@ -54,7 +55,7 @@ function ExpenseForm({ exp, onClose }) {
   return <Drawer title={exp ? 'Edit ' + exp.no : 'Record expense'} onClose={onClose}
     foot={<>{exp && <Btn kind="danger" onClick={() => actions.deleteExpense(exp.id) && onClose()}>Delete</Btn>}<span className="tot">Total <b>{rs((+e.amount || 0) + (vatOn ? +e.vat || 0 : 0))}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.saveExpense({ ...e, vat: vatOn ? e.vat : 0 }) && onClose()}>Save</Btn></>}>
     <div className="form2">
-      <Field label="Date"><input type="date" value={e.date} onChange={x => set('date', x.target.value)} /></Field>
+      <Field label="Date"><DateInput value={e.date} onChange={x => set('date', x.target.value)} /></Field>
       <Field label="Category"><select value={e.category} onChange={x => set('category', x.target.value)}>{EXPENSE_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></Field>
     </div>
     <Field label="Paid to"><input list="payees" value={e.paidTo} onChange={x => set('paidTo', x.target.value)} placeholder="e.g. Sita Petrol Pump" /><datalist id="payees">{payees.map(p => <option key={p} value={p} />)}</datalist></Field>
@@ -105,7 +106,7 @@ function RecurringForm({ rec, onClose }) {
       <Field label="Amount (Rs, before VAT)"><input type="number" value={r.amount} onChange={e => set('amount', e.target.value)} /></Field>
       <Field label="VAT (Rs)"><input type="number" value={r.vat} onChange={e => set('vat', e.target.value)} /></Field>
       <Field label="Repeats"><select value={r.frequency} onChange={e => set('frequency', e.target.value)}>{FREQ.map(f => <option key={f}>{f}</option>)}</select></Field>
-      <Field label="Next date"><input type="date" value={r.next} onChange={e => set('next', e.target.value)} /></Field>
+      <Field label="Next date"><DateInput value={r.next} onChange={e => set('next', e.target.value)} /></Field>
       <Field label="Paid by"><select value={r.mode} onChange={e => set('mode', e.target.value)}>{MODES.map(m => <option key={m}>{m}</option>)}</select></Field>
       {r.mode !== 'Cash' && <BankSelect label="From bank account" value={r.bankId} onChange={v => set('bankId', v)} />}
     </div>
