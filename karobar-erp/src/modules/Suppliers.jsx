@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
+import { WhatsAppPanel, lastReminder, ago } from '../components/WhatsApp.jsx'
 import { useStore } from '../store/store.jsx'
 import { supplierBalance, landed } from '../store/calc.js'
 import { rs, short, sum } from '../lib/format.js'
-import { Btn, Badge, Search, Empty, Tabs } from '../components/ui.jsx'
+import { Btn, Badge, Search, Empty, Tabs, Drawer } from '../components/ui.jsx'
 import { takeKept } from '../lib/intent.js'
 
 const TERMS = ['Due on receipt', 'Net 15', 'Net 30', 'Net 45', 'Net 60', 'Net 90', 'Against L/C', 'Advance (TT)']
@@ -11,7 +12,7 @@ const blankAddr = () => ({ attention: '', country: '', street1: '', street2: '',
 
 export default function Vendors() {
   const { state: s, user } = useStore()
-  const [edit, setEdit] = useState(() => takeKept('new-supplier') ? {} : null), [q, setQ] = useState('')
+  const [edit, setEdit] = useState(() => takeKept('new-supplier') ? {} : null), [q, setQ] = useState(''), [wa, setWa] = useState(null)
   const can = ['Owner', 'Accountant'].includes(user.role)
   const rows = useMemo(() => s.partners.filter(p => p.type === 'S' && (!q || (p.name + ' ' + (p.company || '') + ' ' + p.town).toLowerCase().includes(q.toLowerCase())))
     .map(p => ({ p, bal: supplierBalance(s, p.id), open: s.imports.filter(i => i.supplierId === p.id && i.stage !== 'Received'), bought: sum(s.imports.filter(i => i.supplierId === p.id && i.stage === 'Received'), i => landed(s, i).goods) }))
@@ -29,15 +30,17 @@ export default function Vendors() {
     </div>
     <Search value={q} onChange={setQ} placeholder="Search vendors" />
     <div className="scroll"><table className="tbl stack">
-      <thead><tr><th>Vendor</th><th>Location</th><th>Phone</th><th>Terms</th><th className="r">Bought (received)</th><th className="r">Open POs</th><th className="r">Payable</th><th></th></tr></thead>
+      <thead><tr><th>Vendor</th><th>Location</th><th>Phone</th><th>Terms</th><th className="r">Bought (received)</th><th className="r">Open POs</th><th className="r">Payable</th><th>Balance confirmed</th><th></th></tr></thead>
       <tbody>{rows.map(({ p, bal, open, bought }) => <tr key={p.id} className={can ? 'click' : ''} onClick={() => can && setEdit(p)}>
         <td><b>{p.name}</b>{p.company && p.company !== p.name && <><br /><small className="muted">{p.company}</small></>}</td>
         <td>{p.town || '—'}</td><td>{p.billing?.phone || p.phone || '—'}</td><td>{p.paymentTerms || '—'}</td>
         <td className="r">{rs(bought)}</td><td className="r">{open.length || '—'}</td>
         <td className={'r ' + (bal < 0 ? 'green' : '')}>{bal < 0 ? rs(-bal) + ' adv.' : rs(bal)}</td>
-        <td>{p.active === false ? <Badge tone="mute">Inactive</Badge> : null}</td></tr>)}</tbody>
+        <td>{(() => { const l = lastReminder(s, p.id, 'confirm'); return l ? <small>{ago(l.at)} · {l.by}</small> : <span className="muted">—</span> })()}</td>
+        <td className="r nowrap">{p.active === false && <Badge tone="mute">Inactive</Badge>} <Btn className="sm" onClick={e => { e.stopPropagation(); setWa(p.id) }}>WhatsApp</Btn></td></tr>)}</tbody>
     </table></div>
     {!rows.length && <Empty>No vendors match.</Empty>}
+    {wa && <Drawer wide title={'WhatsApp · ' + s.partners.find(x => x.id === wa)?.name} sub="Ask the vendor to confirm the balance in their books" onClose={() => setWa(null)}><WhatsAppPanel partner={s.partners.find(x => x.id === wa)} kinds={['confirm']} /></Drawer>}
   </div>
 }
 // defined outside the form so inputs keep focus while typing

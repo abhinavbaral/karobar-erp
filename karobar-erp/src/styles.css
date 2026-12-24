@@ -383,3 +383,41 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #1d4
 .themebtn { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; flex: none; }
 .themebtn:hover { background: var(--panel); }
 @media (max-width: 900px) { .top .themebtn { margin-left: auto } }
+.addpart { align-items: end; }
+.addpart .field { margin: 0; }
+.pctbox { display: inline-flex; align-items: center; gap: 6px; color: var(--mute); font-size: 13px; }
+.pctbox input { width: 90px; }
+.exp-row3 .nowrap { white-space: nowrap }
+/* WhatsApp messages */
+.wa { display: flex; flex-direction: column; gap: 10px; }
+.wa-text { width: 100%; font: inherit; line-height: 1.45; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); resize: vertical; }
+.wa-go { background: #128c7e; border-color: #128c7e; color: #fff; text-decoration: none; display: inline-flex; align-items: center; }
+.wa-log { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 4px; font-size: 13px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: transparent; color: var(--ink); padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; min-height: 36px; }
+.seg button.on { background: var(--navy, #012766); color: #fff; }
+.tog.block { display: block; margin: 0 0 10px; }
+/* field sales: trips and command centre */
+.tripbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.tripbar.on { border-color: #14946a; }
+.tripbar span { flex: 1 1 220px; }
+.tripbar input { width: 110px; }
+.cc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; }
+.cc { border: 1px solid var(--line); border-left: 4px solid; border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 14px; max-height: 320px; overflow: auto; }
+.feed li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.feed .t { font-variant-numeric: tabular-nums; color: var(--mute); width: 44px; }
+.feed i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+/* notifications bell */
+.bellwrap { position: relative; }
+.bell .dot { position: absolute; top: 4px; right: 4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: #C41C24; color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
+.bell { position: relative; }
+.notes { position: absolute; right: 0; top: 46px; width: min(360px, 92vw); max-height: 70vh; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px #0003; padding: 10px; z-index: 50; }
+.notes-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.notes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.notes li button { width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); padding: 8px; border-radius: 8px; display: grid; gap: 2px; font: inherit; font-size: 14px; cursor: pointer; }
+.notes li button:hover { background: var(--panel); }
+.notes li.new button { background: color-mix(in srgb, #1f6feb 10%, transparent); font-weight: 500; }
+.notes li small { color: var(--mute); font-size: 12px; }
+@media (max-width: 900px) { .top .bellwrap { margin-left: auto } .top .themebtn:not(.bell) { margin-left: 0 } }
+.cc .badge { align-self: flex-start; }

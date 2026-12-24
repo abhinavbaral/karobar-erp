@@ -2,8 +2,9 @@
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { aging, customerBalance, docTotals, salesmen, userName, visibleCustomers } from '../store/calc.js'
-import { rs, short, fmtDate, sum } from '../lib/format.js'
+import { rs, short, fmtDate, sum, todayISO } from '../lib/format.js'
 import { Btn, Drawer, Search, Stat, Badge, Bars, Empty, Tabs } from '../components/ui.jsx'
+import { WhatsAppPanel, lastReminder, ago } from '../components/WhatsApp.jsx'
 import { takeKept } from '../lib/intent.js'
 import { parseLatLng, gmapsPlace, latLngOf } from '../lib/geo.js'
 
@@ -18,7 +19,7 @@ const CAN_EDIT = ['Owner', 'Supervisor', 'Accountant', 'Billing']
 export default function Customers() {
   const { state: s, user } = useStore()
   const [edit, setEdit] = useState(() => takeKept('new-customer') ? {} : null)
-  const [q, setQ] = useState(''), [open, setOpen] = useState(null), [sort, setSort] = useState('overdue'), [area, setArea] = useState('')
+  const [q, setQ] = useState(''), [open, setOpen] = useState(null), [sort, setSort] = useState('overdue'), [area, setArea] = useState(''), [queue, setQueue] = useState(null)
   const can = CAN_EDIT.includes(user.role)
   const rows = useMemo(() => visibleCustomers(s, user)
     .filter(p => !q || (p.name + ' ' + (p.company || '') + ' ' + p.town).toLowerCase().includes(q.toLowerCase()))
@@ -30,7 +31,8 @@ export default function Customers() {
 
   return <div className="page">
     <div className="ph"><div><h1>Customers</h1></div>
-      {can && <Btn kind="primary" onClick={() => setEdit({})}>New customer</Btn>}</div>
+      <div className="row">{(() => { const due = rows.filter(r => r.ag['31-60'] + r.ag['61-90'] + r.ag['90+'] > 0); return due.length > 0 && <Btn onClick={() => setQueue(due.map(r => r.p.id))}>Remind overdue on WhatsApp ({due.length})</Btn> })()}
+        {can && <Btn kind="primary" onClick={() => setEdit({})}>New customer</Btn>}</div></div>
     <div className="stats">
       <Stat label="Customers" value={rows.length} />
       <Stat label="Receivable" value={short(sum(rows, r => Math.max(0, r.bal)))} />
@@ -42,16 +44,17 @@ export default function Customers() {
       <select value={area} onChange={e => setArea(e.target.value)} aria-label="Area"><option value="">All areas</option>{(s.regions || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}<option value="none">No area</option></select>
     </div>
     <div className="scroll"><table className="tbl stack">
-      <thead><tr><th>Customer</th><th>Area</th><th>Salesman</th><th className="r">Credit limit</th><th className="r">Outstanding</th><th>Limit used</th>{B.map(k => <th key={k} className="r">{BL[k]}</th>)}</tr></thead>
+      <thead><tr><th>Customer</th><th>Area</th><th>Salesman</th><th className="r">Credit limit</th><th className="r">Outstanding</th><th>Limit used</th>{B.map(k => <th key={k} className="r">{BL[k]}</th>)}<th>Last reminded</th></tr></thead>
       <tbody>{rows.map(({ p, area: ar, bal, ag }) => <tr key={p.id} className="click" onClick={() => setOpen(p.id)}>
         <td><b>{p.name}</b> {p.active === false && <Badge tone="mute">Inactive</Badge>}<br /><small className="muted">{p.town}</small></td>
         <td>{ar?.name || <span className="muted">—</span>}</td>
         <td>{userName(s, p.salesmanId) || <span className="muted">Unassigned</span>}</td>
         <td className="r">{p.creditLimit ? short(p.creditLimit) : <span className="muted">Not set</span>}</td><td className="r">{rs(bal)}</td>
         <td>{p.creditLimit > 0 && <span className="meter"><i style={{ width: Math.min(100, bal / p.creditLimit * 100) + '%' }} className={bal > p.creditLimit ? 'over' : ''} /></span>}</td>
-        {B.map(k => <td key={k} className={'r ' + ((k === '90+' || k === '61-90') && ag[k] ? 'red' : '')}>{ag[k] ? short(ag[k]) : '—'}</td>)}</tr>)}</tbody>
+        {B.map(k => <td key={k} className={'r ' + ((k === '90+' || k === '61-90') && ag[k] ? 'red' : '')}>{ag[k] ? short(ag[k]) : '—'}</td>)}<td>{(() => { const l = lastReminder(s, p.id); return l ? <small>{ago(l.at)}<br /><span className="muted">{l.by}</span></small> : <span className="muted">—</span> })()}</td></tr>)}</tbody>
     </table></div>
     {!rows.length && <Empty>No customers match.</Empty>}
+    {queue && <RemindQueue ids={queue} onClose={() => setQueue(null)} />}
     {open && <Statement id={open} onClose={() => setOpen(null)} onEdit={can ? p => { setOpen(null); setEdit(p) } : null} />}
   </div>
 }
@@ -72,6 +75,8 @@ function Statement({ id, onClose, onEdit }) {
     <div className="stats"><Stat label="Outstanding" value={rs(run)} /><Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'Not set'} /><Stat label="Over 60 days" value={rs(ag['61-90'] + ag['90+'])} tone={ag['61-90'] + ag['90+'] ? 'down' : ''} /></div>
     <Bars rows={B.map(k => ({ label: BL[k], value: ag[k] }))} fmt={rs} accent />
     {orders.length > 0 && <p>Open orders: {orders.map(o => <span key={o.id}> <b>{o.no}</b> <Badge>{o.status}</Badge></span>)}</p>}
+    <h4>WhatsApp</h4>
+    <WhatsAppPanel partner={p} />
     <h4>Statement of account</h4>
     <div className="scroll"><table className="tbl"><thead><tr><th>Date</th><th>Reference</th><th className="r">Debit</th><th className="r">Credit</th><th className="r">Balance</th></tr></thead>
       <tbody>{entries.slice().reverse().slice(0, 60).map((e, i) => <tr key={i}><td>{fmtDate(e.date)}</td><td>{e.ref}</td><td className="r">{e.dr ? rs(e.dr) : ''}</td><td className="r green">{e.cr ? rs(e.cr) : ''}</td><td className="r">{rs(e.bal)}</td></tr>)}</tbody></table></div>
@@ -138,4 +143,17 @@ function CustomerForm({ cust, onDone }) {
 
     <div className="savebar"><Btn kind="primary" type="submit">Save</Btn><Btn type="button" onClick={onDone}>Cancel</Btn></div>
   </form>
+}
+
+// step through overdue customers one at a time: send, mark as sent, next party
+function RemindQueue({ ids, onClose }) {
+  const { state: s } = useStore()
+  const [i, setI] = useState(0), p = s.partners.find(x => x.id === ids[i]), ag = aging(s, ids[i])
+  const sentToday = ids.filter(id => (s.reminders || []).some(r => r.partnerId === id && r.kind === 'remind' && r.at.startsWith(todayISO()))).length
+  return <Drawer wide title={`Overdue reminders · ${i + 1} of ${ids.length}`} sub={`${sentToday} sent today`} onClose={onClose}
+    foot={<><Btn disabled={i === 0} onClick={() => setI(i - 1)}>← Previous</Btn><Btn kind="primary" disabled={i === ids.length - 1} onClick={() => setI(i + 1)}>Next party →</Btn></>}>
+    <h3>{p.name} <small className="muted">· {p.town}</small></h3>
+    <div className="stats"><Stat label="Outstanding" value={rs(customerBalance(s, p.id))} /><Stat label="Over 30 days" value={rs(ag['31-60'] + ag['61-90'] + ag['90+'])} tone="down" /></div>
+    <WhatsAppPanel key={p.id} partner={p} kinds={['remind', 'confirm']} onSent={() => i < ids.length - 1 && setI(i + 1)} />
+  </Drawer>
 }

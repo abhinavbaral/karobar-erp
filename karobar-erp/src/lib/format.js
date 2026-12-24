@@ -1,3 +1,4 @@
+import { bsShort } from './bs.js'
 const nf = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 })
 const nf2 = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -17,7 +18,12 @@ export const pad = n => String(n).padStart(2, '0')
 export const todayISO = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) }
 export const addDays = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); const t = new Date(y, m - 1, d + n); return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()) }
 export const daysBetween = (a, b) => { const p = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d) }; return Math.round((p(b) - p(a)) / 864e5) }
-export const fmtDate = iso => { if (!iso) return '—'; const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) }
+// dates show in Bikram Sambat or AD; the company setting sets this (setDateMode) — BS by default
+let DATE_MODE = 'BS'
+export const setDateMode = m => { DATE_MODE = m === 'AD' ? 'AD' : 'BS' }
+export const dateMode = () => DATE_MODE
+export const fmtAD = iso => { if (!iso) return '—'; const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) }
+export const fmtDate = iso => { if (!iso) return '—'; return DATE_MODE === 'BS' ? (bsShort(iso) || fmtAD(iso)) : fmtAD(iso) }
 export const nowHM = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()) }
 
 export function rng(seed) {

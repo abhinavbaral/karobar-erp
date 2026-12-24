@@ -7,6 +7,10 @@ const BK = ['0-30', '31-60', '61-90', '90+']
 const section = (start, end) => rows => { const a = rows.findIndex(r => r.acc === start), b = rows.findIndex(r => r.acc === end); return rows.slice(a + 1, b) }
 
 export const SPECS = {
+  'VAT Summary (Nepal)': { type: 'bar', x: 'm', y: ['o', 'i'], names: { o: 'Output VAT', i: 'Input VAT' }, asc: true },
+  'Sales Register by Month (BS)': { type: 'bar', x: 'm', y: ['tv'], names: { tv: 'Taxable sales' }, asc: true },
+  'Party PAN Report': { type: 'hbar', x: 'name', y: ['t'], top: 12 },
+  'Sales Book (बिक्री खाता)': null, 'Purchase Book (खरिद खाता)': null,
   'Profit and Loss': { type: 'bar', x: 'acc', y: ['amt'], pick: rows => rows.filter(r => !r.acc.startsWith('Memo') && !r.acc.startsWith('Operating exp')) },
   'Horizontal Profit and Loss': { type: 'pie', x: 'a', y: ['x'], pick: rows => rows.filter(r => !r.strong) },
   'Cash Flow Statement': { type: 'bar', x: 'item', y: ['amt'] },
@@ -69,8 +73,6 @@ export const SPECS = {
   'Receives History By Item': { type: 'hbar', x: 'p', y: ['q'], groupBy: true },
   'Expense Details': { type: 'pie', x: 'c', y: ['t'], groupBy: true, title: 'Expenses by category' },
   'Expenses by Category': { type: 'pie', x: 'key', y: ['v'] },
-  'VAT Summary (Nepal)': { type: 'bar', x: 'key', y: ['o', 'i', 'n'], asc: true, names: { o: 'Output VAT', i: 'Input VAT', n: 'Net payable' } },
-  'Sales Register (Annex 13)': { type: 'line', x: 'date', y: ['v'], groupBy: true, asc: true, names: { v: 'Taxable' } },
   'Account Transactions': { type: 'hbar', x: 'acc', y: ['dr', 'cr'], groupBy: true, names: { dr: 'Debit', cr: 'Credit' } },
   'Account Type Summary': { type: 'bar', x: 'key', y: ['dr', 'cr'], names: { dr: 'Debit', cr: 'Credit' } },
   'Account Type Transactions': { type: 'pie', x: 'type', y: ['dr'], groupBy: true, title: 'Debits by account type' },

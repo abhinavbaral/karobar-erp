@@ -4,6 +4,7 @@ import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, suppli
 import { sum, daysBetween, todayISO, addDays, fmtDate } from '../../lib/format.js'
 import { TOWNS } from '../../store/seed.js'
 import { godownList } from '../../store/stock.js'
+import { bsMonthKey, bsMonthLabel, bsISO } from '../../lib/bs.js'
 import { userName } from '../../store/calc.js'
 
 export const CATEGORIES = [
@@ -238,8 +239,48 @@ add('purchases', 'Expenses by Category', (s, r) => ({ cols: [['Category', 'key']
 ;['Expenses by Customer', 'Expenses by Project', 'Expenses by Employee', 'Billable Expense Details'].forEach(n => add('purchases', n, na('No expenses are billed to customers, projects or employees in this business.')))
 
 // Taxes
-add('taxes', 'VAT Summary (Nepal)', (s, r) => ({ cols: [['Month (AD)', 'key'], ['Taxable sales', 'v', 'money'], ['Output VAT', 'o', 'money'], ['Input VAT (customs)', 'i', 'money'], ['Net payable', 'n', 'money']], rows: (() => { const m = {}; sales(s, r).forEach(d => { const k = d.date.slice(0, 7); m[k] = m[k] || { v: 0, o: 0, i: 0 }; m[k].v += docTotals(d).sub; m[k].o += docTotals(d).tax }); s.imports.filter(i => i.stage === 'Received' && inR(i.receivedOn, r)).forEach(i => { const k = i.receivedOn.slice(0, 7); m[k] = m[k] || { v: 0, o: 0, i: 0 }; m[k].i += landed(s, i).vatPaid }); return Object.entries(m).map(([key, x]) => ({ key, ...x, n: x.o - x.i })).sort((a, b) => b.key.localeCompare(a.key)) })(), total: true, note: 'Added — not in Zoho\'s list. IRD returns go by BS month; the real build buckets by BS date.' }), { added: true })
-add('taxes', 'Sales Register (Annex 13)', (s, r) => { const P = partnerMap(s); return { cols: [['Date', 'date', 'date'], ['Invoice', 'no'], ['Buyer', 'b'], ['Buyer PAN', 'pan'], ['Taxable', 'v', 'money'], ['VAT', 't', 'money']], rows: sales(s, r).map(d => ({ date: d.date, no: d.no, b: P[d.partnerId]?.name, pan: P[d.partnerId]?.pan, v: docTotals(d).sub, t: docTotals(d).tax })).sort((a, b) => a.date.localeCompare(b.date)), total: true, note: 'Added — IRD sales book format.' } }, { added: true })
+// Nepal VAT: IRD purchase book and sales book (VAT Rule 25, format in force from FY 2078/79), by BS month
+const bsKey = d => bsMonthKey(d) || d.slice(0, 7)
+const invVat = (s, d) => { const I = itemMap(s), v = s.company.vat; let taxable = 0, exempt = 0, tax = 0
+  d.lines.forEach(l => { const r = l.vat != null ? l.vat : v, n = lineNet(l); if (r > 0) { taxable += n; tax += n * r } else exempt += n })
+  const k = (docTotals(d, v).sub - taxable - exempt) // invoice-level discount or charges beyond the lines go with taxable
+  return { taxable: taxable + k, exempt, tax, total: taxable + k + exempt + tax, goods: d.lines.map(l => I[l.itemId]?.name).filter(Boolean).join(', '), qty: sum(d.lines, l => l.qty) } }
+const salesBook = (s, r) => { const P = partnerMap(s)
+  return sales(s, r).map(d => ({ d, p: P[d.partnerId], ...invVat(s, d) })).sort((a, b) => a.d.date.localeCompare(b.d.date) || a.d.no.localeCompare(b.d.no)) }
+const purchaseBook = (s, r) => { const P = partnerMap(s), I = itemMap(s), rows = []
+  s.imports.filter(i => i.stage === 'Received' && inR(i.receivedOn, r)).forEach(i => { const L = landed(s, i), vat = L.vatPaid, e = i.entry || {}
+    rows.push({ date: i.receivedOn, no: e.ppNo || e.billNo || i.no, name: P[i.supplierId]?.name, pan: P[i.supplierId]?.pan || '', goods: i.lines.map(l => I[l.itemId]?.name).filter(Boolean).join(', '), qty: sum(i.lines, l => e.received ? +e.received[l.itemId] || 0 : l.qty),
+      exempt: 0, tp: 0, tpt: 0, ti: vat ? vat / s.company.vat : 0, tit: vat, cap: 0, capt: 0, total: (vat ? vat / s.company.vat : L.goods) + vat, kind: 'Import' }) })
+  ;(s.expenses || []).filter(e => inR(e.date, r) && +e.vat > 0).forEach(e => { const v = s.partners.find(p => p.type !== 'C' && p.name === e.paidTo)
+    rows.push({ date: e.date, no: e.ref || e.no, name: e.paidTo, pan: v?.pan || '', goods: e.category, qty: null, exempt: 0, tp: +e.amount, tpt: +e.vat, ti: 0, tit: 0, cap: 0, capt: 0, total: +e.amount + +e.vat, kind: 'Local' }) })
+  return rows.sort((a, b) => a.date.localeCompare(b.date)) }
+
+add('taxes', 'VAT Summary (Nepal)', (s, r) => { const m = {}
+  const at = k => (m[k] = m[k] || { v: 0, x: 0, o: 0, i: 0 })
+  salesBook(s, r).forEach(x => { const k = bsKey(x.d.date); at(k).v += x.taxable; at(k).x += x.exempt; at(k).o += x.tax })
+  purchaseBook(s, r).forEach(x => { at(bsKey(x.date)).i += x.tit + x.tpt + x.capt })
+  return { cols: [['Month (BS)', 'm'], ['Taxable sales', 'v', 'money'], ['Exempt sales', 'x', 'money'], ['Output VAT', 'o', 'money'], ['Input VAT', 'i', 'money'], ['Net payable', 'n', 'money']],
+    rows: Object.entries(m).sort((a, b) => b[0].localeCompare(a[0])).map(([k, x]) => ({ m: /^\d{4}-\d{2}$/.test(k) && +k.slice(0, 4) > 2050 ? bsMonthLabel(k) : k, ...x, n: x.o - x.i })), total: true,
+    note: 'Grouped by Bikram Sambat month, as the VAT return is filed (by the 25th of the next month). Input VAT = customs VAT on imports + VAT on expense bills. Net payable below zero is carried forward as a credit.' } }, { added: true })
+add('taxes', 'Sales Book (बिक्री खाता)', (s, r) => ({
+  cols: [['Date (BS)', 'bs'], ['Invoice no.', 'no'], ['Buyer', 'b'], ['Buyer PAN', 'pan'], ['Goods', 'g'], ['Qty', 'q', 'num'], ['Total invoice', 'tot', 'money'], ['Exempt sales', 'ex', 'money'], ['Taxable value', 'tv', 'money'], ['VAT', 'tax', 'money'], ['Export value', 'exp', 'money']],
+  rows: salesBook(s, r).map(x => ({ bs: bsISO(x.d.date), no: x.d.no, b: x.p?.name, pan: x.p?.pan || '—', g: x.goods, q: x.qty, tot: x.total, ex: x.exempt, tv: x.taxable, tax: x.tax, exp: 0 })), total: true,
+  note: 'IRD sales book columns (VAT Rule 25, from FY 2078/79). Export columns (country, pragyapan no. and date) stay empty: no exports are recorded. Header for filing: company name, PAN ' + (s.company.pan || '') + ', tax period (BS month).' }), { added: true })
+add('taxes', 'Purchase Book (खरिद खाता)', (s, r) => ({
+  cols: [['Date (BS)', 'bs'], ['Invoice / pragyapan no.', 'no'], ['Vendor', 'name'], ['Vendor PAN', 'pan'], ['Goods / service', 'goods'], ['Qty', 'qty', 'num'], ['Total purchase', 'total', 'money'], ['Exempt', 'exempt', 'money'], ['Taxable purchase', 'tp', 'money'], ['VAT', 'tpt', 'money'], ['Taxable import', 'ti', 'money'], ['Import VAT', 'tit', 'money'], ['Capital', 'cap', 'money'], ['Capital VAT', 'capt', 'money']],
+  rows: purchaseBook(s, r).map(x => ({ ...x, bs: bsISO(x.date), pan: x.pan || (x.kind === 'Import' ? 'Foreign' : '—') })), total: true,
+  note: 'IRD purchase book columns. Imports: the taxable value is the customs VAT ÷ 13% (the value customs charged VAT on) and the number is the vendor bill until a pragyapan no. is recorded. Local purchases are expense bills with VAT. Capital purchases are not tracked separately yet.' }), { added: true })
+add('taxes', 'Party PAN Report', (s, r) => { const P = partnerMap(s), m = {}
+  const at = (id, name, pan, kind) => (m[id] = m[id] || { name, pan, kind, sales: 0, buys: 0, n: 0 })
+  salesBook(s, r).forEach(x => { const o = at(x.d.partnerId, x.p?.name, x.p?.pan, 'Customer'); o.sales += x.taxable + x.exempt; o.n++ })
+  purchaseBook(s, r).forEach(x => { const v = s.partners.find(p => p.name === x.name); const o = at(v?.id || x.name, x.name, x.pan, x.kind === 'Import' ? 'Vendor (foreign)' : 'Vendor'); o.buys += x.total - x.tit - x.tpt - x.capt; o.n++ })
+  const rows = Object.values(m).map(o => ({ ...o, pan: o.pan || (o.kind === 'Vendor (foreign)' ? 'Foreign' : 'Missing'), t: o.sales + o.buys, big: o.sales + o.buys >= 100000 ? 'Yes' : '' })).sort((a, b) => b.t - a.t)
+  return { cols: [['Party', 'name'], ['Type', 'kind'], ['PAN', 'pan'], ['Bills', 'n', 'num'], ['Sales (ex-VAT)', 'sales', 'money'], ['Purchases (ex-VAT)', 'buys', 'money'], ['Total', 't', 'money'], ['Rs 1 lakh or more', 'big']], rows, total: true, filterBy: 'kind',
+    note: `${rows.filter(x => x.pan === 'Missing').length} part${rows.filter(x => x.pan === 'Missing').length === 1 ? 'y has' : 'ies have'} no PAN — fill it in on the customer or vendor. Parties at Rs 1 lakh or more are flagged because IRD asks for party-wise details of larger transactions; check the current threshold with your auditor.` } }, { added: true })
+add('taxes', 'Sales Register by Month (BS)', (s, r) => { const m = {}
+  salesBook(s, r).forEach(x => { const k = bsKey(x.d.date), o = (m[k] = m[k] || { n: 0, tv: 0, ex: 0, tax: 0, tot: 0, cust: new Set() }); o.n++; o.tv += x.taxable; o.ex += x.exempt; o.tax += x.tax; o.tot += x.total; o.cust.add(x.d.partnerId) })
+  return { cols: [['Month (BS)', 'm'], ['Invoices', 'n', 'num'], ['Customers', 'c', 'num'], ['Taxable', 'tv', 'money'], ['Exempt', 'ex', 'money'], ['VAT', 'tax', 'money'], ['Total', 'tot', 'money']],
+    rows: Object.entries(m).sort((a, b) => b[0].localeCompare(a[0])).map(([k, o]) => ({ m: +k.slice(0, 4) > 2050 ? bsMonthLabel(k) : k, n: o.n, c: o.cust.size, tv: o.tv, ex: o.ex, tax: o.tax, tot: o.tot })), total: true } }, { added: true })
 ;['TDS Summary', 'TDS Receivable Summary'].forEach(n => add('taxes', n, NO_TDS))
 
 // Banking

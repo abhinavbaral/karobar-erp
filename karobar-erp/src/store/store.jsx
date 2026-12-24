@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react'
+import { fyStart } from '../lib/bs.js'
 import { seedGroups, groupById, groupSubtree, groupOfLedger, groupDeleteBlock } from './groups.js'
 import { migrateStock, godownList, godownName, mainGodown, unitList, groupList as stockGroups, stockGroupSubtree, stockDeleteBlock, itemUsed } from './stock.js'
 import { makeSeed, USERS, seedSalesmen, seedRegions, seedPurchase, seedBanks } from './seed.js'
-import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT } from './calc.js'
-import { todayISO, nowHM } from '../lib/format.js'
+import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT, docTotals, userName } from './calc.js'
+import { todayISO, nowHM, setDateMode } from '../lib/format.js'
 import { orderRoute, routeOf, stepStatus, stepTitle, canActStep, routeError, enteredBy, placeOnRoute, DEFAULT_ROUTE, fmtQty } from './route.js'
 import { unitOf } from './stock.js'
 
@@ -29,7 +30,7 @@ const migrate = st => {
   const route = st.orderRoute || DEFAULT_ROUTE
   docs.forEach((d, i) => { docs[i] = placeOnRoute(d, route) })
   const pur = st.expenses ? {} : seedPurchase(todayISO())
-  return { ...st, ...pur, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
+  return { ...st, ...pur, trips: st.trips || seedTrips(st), reminders: st.reminders || [], notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
 }
 
 function load() {
@@ -39,7 +40,18 @@ function load() {
 
 
 // create or alter one stock item (shared by the single form and the Multiple Stock Items grid)
-const FY_START = '2026-07-16'
+const FY_START = fyStart()
+const QUIET = Symbol('quiet')
+// demo: today's salesmen who already checked in are on a trip that began 20 minutes before their first visit
+function seedTrips(st) {
+  const today = todayISO(), out = []
+  ;[...new Set((st.visits || []).filter(v => v.date === today).map(v => v.salesmanId))].forEach((sid, k) => {
+    const first = (st.visits || []).filter(v => v.date === today && v.salesmanId === sid).map(v => v.in).sort()[0] || '09:30'
+    const [h, m] = first.split(':').map(Number), t = Math.max(0, h * 60 + m - 20)
+    out.push({ id: 'tr' + k, salesmanId: sid, date: today, start: String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'), end: '', startKm: 24100 + k * 3150, endKm: null })
+  })
+  return out
+}
 function saveOneItem(s, item) {
   const code = (item.code || '').trim(), name = (item.name || '').trim()
   if (!code) throw new Error('Give the item a part no.')
@@ -85,6 +97,7 @@ export function StoreProvider({ children }) {
   const [userId, setUserId] = useState(() => { try { return localStorage.getItem(KEY + ':user') || 'u1' } catch { return 'u1' } })
   const [toast, setToast] = useState(null)
   const user = users(state).find(u => u.id === userId) || USERS[0]
+  setDateMode(state.company.dateMode) // every date on screen follows the company's BS / AD choice
 
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* ignore */ } }, [state])
   useEffect(() => { try { localStorage.setItem(KEY + ':user', userId) } catch { /* ignore */ } }, [userId])
@@ -96,6 +109,7 @@ export function StoreProvider({ children }) {
     const draft = structuredClone(ref.current)
     try {
       const msg = fn(draft)
+      if (msg === QUIET) { ref.current = draft; setState(draft); return true } // housekeeping: no toast, no log line
       draft.log.unshift({ at: todayISO() + ' ' + nowHM(), who: user.name + ' (' + user.role + ')', text: msg || label })
       draft.log = draft.log.slice(0, 200)
       ref.current = draft; setState(draft); setToast({ ok: true, text: msg || label })
@@ -133,11 +147,21 @@ const nextNo = (s, k) => k + '-' + String(s.seq[k]++).padStart(4, '0')
 function makeActions(run, user) {
   const stamp = (doc, step, action, note) => doc.approvals.push({ step, by: user.name, role: user.role, at: todayISO() + ' ' + nowHM(), action, note })
   const curStepOf = (s, d) => (d.kind === 'SO' && d.step != null ? routeOf(s, d)[d.step] : null)
+  // mobile notifications: stored per person; the device shows them (push through Firebase in the live system)
+  const notify = (s, ids, event, text, docId) => {
+    if (!s.notifyOn?.[event]) return
+    s.notifications = s.notifications || []
+    ;[...new Set(ids)].filter(id => id && id !== user.id).forEach(to => s.notifications.push({ id: 'nt' + Date.now() + Math.random().toString(36).slice(2, 6), to, event, text, docId, at: todayISO() + ' ' + nowHM(), read: false }))
+  }
+  const whoFor = (s, st) => st.userId ? [st.userId] : users(s).filter(u => u.role === st.role && u.active !== false).map(u => u.id)
+  const enteredId = d => d.salesmanId || USERS.find(u => u.name === d.by)?.id
   // move to step i, skipping steps set to "only when over limits" when the order is within them
   const goStep = (s, d, i) => {
     const R = routeOf(s, d)
     while (i < R.length - 1 && R[i].when === 'flagged' && !needsOwner(s, d).length) { d.approvals.push({ step: R[i].role, by: 'System', at: todayISO() + ' ' + nowHM(), action: 'Skipped', note: 'Within credit limit and discount' }); i++ }
     d.step = i; d.status = stepStatus(R[i])
+    const st = R[i], c = s.partners.find(p => p.id === d.partnerId)?.name
+    notify(s, whoFor(s, st), 'step', `${d.no} for ${c} is waiting for you to ${st.kind === 'pack' ? 'pack' : st.kind === 'bill' ? 'invoice' : 'approve'} — Rs ${Math.round(docTotals(d, s.company.vat).total).toLocaleString('en-IN')}`, d.id)
   }
   // qty edits at a step: every change is noted with who made it and who set the old figure
   const applyQty = (s, d, qty, st) => {
@@ -150,6 +174,7 @@ function makeActions(run, user) {
       if (to === l.qty) continue
       const prev = [...d.changes].reverse().find(c => c.itemId === l.itemId)
       const c = { itemId: l.itemId, code: it.code, from: l.qty, to, by: user.name, role: user.role, step: st.role, at: todayISO() + ' ' + nowHM(), enteredBy: enteredBy(s, d), fromBy: prev ? prev.by + ' (' + prev.role + ')' : '' }
+      notify(s, [enteredId(d)], 'qty', `${d.no}: ${it.code} qty changed ${fmtQty(l.qty)} → ${fmtQty(to)} by ${user.name} (${user.role})`, d.id)
       d.changes.push(c); stamp(d, st.role, 'Changed qty', `${it.code} ${fmtQty(l.qty)} → ${fmtQty(to)}`); l.qty = to; n++
     }
     if (n) {
@@ -215,6 +240,7 @@ function makeActions(run, user) {
       const no = nextNo(s, 'INV')
       s.docs.push({ ...structuredClone(dc), id: 'inv' + Date.now(), kind: 'INV', no, date: todayISO(), status: 'Invoiced', baseId: dc.id, soId: d.id, approvals: [], note: '' })
       dc.status = 'Invoiced'; d.status = 'Invoiced'; d.step = null
+      notify(s, [enteredId(d)], 'invoiced', `${d.no} is invoiced as ${no} — goods on challan ${dc.no}`, d.id)
       return `Sales invoice ${no} raised from challan ${dc.no}`
     }),
     // change quantities without moving the order on (the person whose step it is, or the owner)
@@ -238,6 +264,18 @@ function makeActions(run, user) {
       d.step = to; d.status = stepStatus(R[to])
       return `${d.no} sent to ${stepTitle(R[to]).replace(/ (approves|packs|invoices)$/, '')}`
     }),
+    readNote: (id) => run('', s => { const n = s.notifications.find(x => x.id === id); if (n) n.read = true; return QUIET }),
+    readAllNotes: () => run('', s => { s.notifications.forEach(n => { if (n.to === user.id) n.read = true }); return QUIET }),
+    saveNotifyOn: (on) => run('Saved', s => {
+      if (user.role !== 'Owner') throw new Error('Only the owner can change which notifications go out')
+      s.notifyOn = on; return 'Notification settings saved'
+    }),
+    // a WhatsApp reminder or balance confirmation that was sent from here
+    logReminder: (partnerId, kind, amount, lang) => run('Noted', s => {
+      s.reminders = s.reminders || []
+      s.reminders.push({ id: 'rm' + Date.now(), partnerId, kind, amount: Math.round(+amount || 0), lang, by: user.name, at: todayISO() + ' ' + nowHM() })
+      return `${kind === 'confirm' ? 'Balance confirmation' : 'Payment reminder'} to ${s.partners.find(p => p.id === partnerId)?.name} noted`
+    }),
     saveOrderRoute: (route) => run('Route saved', s => {
       if (user.role !== 'Owner') throw new Error('Only the owner can change the approval route')
       const clean = route.map((x, i) => ({ id: x.id || 'r' + Date.now().toString(36) + i, kind: x.kind, role: x.role, userId: x.userId || '', editQty: !!x.editQty && x.kind !== 'bill', when: x.kind === 'review' ? (x.when || 'always') : 'always' }))
@@ -253,7 +291,7 @@ function makeActions(run, user) {
       if (at && !canActStep(user, at)) throw new Error(`Invoicing ${so.no} is for ${stepTitle(at).replace(/ invoices$/, '')}`)
       const no = nextNo(s, 'INV')
       s.docs.push({ ...structuredClone(dc), id: 'inv' + Date.now(), kind: 'INV', no, date: todayISO(), status: 'Invoiced', baseId: dc.id, soId: so?.id, approvals: [], note: '' })
-      dc.status = 'Invoiced'; if (so) { so.status = 'Invoiced'; so.step = null; stamp(so, at?.role || 'Billing', 'Invoiced') }
+      dc.status = 'Invoiced'; if (so) { so.status = 'Invoiced'; so.step = null; stamp(so, at?.role || 'Billing', 'Invoiced'); notify(s, [enteredId(so)], 'invoiced', `${so.no} is invoiced as ${no} — goods on challan ${dc.no}`, so.id) }
       return `Sales invoice ${no} raised from challan ${dc.no}`
     }),
     salesReturn: (r) => run('Sales return', s => {
@@ -279,6 +317,7 @@ function makeActions(run, user) {
         if (s.docs.some(x => x.kind === 'DC' && x.baseId === d.id)) throw new Error(`${d.no} is already packed — take the goods back with a sales return instead`)
       }
       stamp(d, user.role, 'Rejected', reason); d.status = 'Rejected'; d.note = reason; if (d.kind === 'SO') d.step = null
+      if (d.kind === 'SO') notify(s, [enteredId(d)], 'rejected', `${d.no} for ${s.partners.find(p => p.id === d.partnerId)?.name} was rejected by ${user.name} (${user.role}): ${reason}`, d.id)
       return d.no + ' rejected'
     }),
     receipt: (p) => run('Receipt', s => {
@@ -425,8 +464,25 @@ function makeActions(run, user) {
       if (kind === 'unit') { const u = s.units.find(x => x.id === id); s.units = s.units.filter(x => x !== u); return 'Unit ' + u.symbol + ' deleted' }
       const g = s.godowns.find(x => x.id === id); s.godowns = s.godowns.filter(x => x !== g); s.items.forEach(i => { delete i.stock[id] }); return 'Godown "' + g.name + '" deleted'
     }),
+    startTrip: (salesmanId, km) => run('Trip started', s => {
+      s.trips = s.trips || []
+      if (s.trips.some(x => x.salesmanId === salesmanId && x.date === todayISO() && !x.end)) throw new Error('A trip is already running')
+      if (km !== '' && km != null && !(+km >= 0)) throw new Error('Enter the odometer reading in km, or leave it empty')
+      s.trips.push({ id: 'tr' + Date.now(), salesmanId, date: todayISO(), start: nowHM(), end: '', startKm: km === '' || km == null ? null : +km, endKm: null })
+      return 'Trip started at ' + nowHM()
+    }),
+    endTrip: (tripId, km) => run('Trip ended', s => {
+      const x = s.trips.find(y => y.id === tripId)
+      if (s.visits.some(v => v.salesmanId === x.salesmanId && !v.out)) throw new Error('Check out of the current shop first')
+      if (km !== '' && km != null && x.startKm != null && +km < x.startKm) throw new Error(`The end reading is below the start (${x.startKm} km)`)
+      x.end = nowHM(); x.endKm = km === '' || km == null ? null : +km
+      return 'Trip ended' + (x.endKm != null && x.startKm != null ? ` · ${x.endKm - x.startKm} km` : '')
+    }),
     checkIn: (salesmanId, partnerId) => run('Check-in', s => {
       if (s.visits.some(v => v.salesmanId === salesmanId && !v.out)) throw new Error('Check out of the current shop first')
+      s.trips = s.trips || []
+      const trip = s.trips.find(x => x.salesmanId === salesmanId && x.date === todayISO() && !x.end)
+      if (!trip) throw new Error('Start your trip first')
       s.visits.push({ id: 'v' + Date.now(), salesmanId, partnerId, date: todayISO(), in: nowHM(), out: '', outcome: '' })
       return 'Checked in at ' + s.partners.find(p => p.id === partnerId).name
     }),

@@ -1,8 +1,9 @@
 // Inventory: Karobar's parts list plus LekhaKhata's stock masters (Inventory Info):
+import { fyStart } from '../lib/bs.js'
 // Stock Items (one at a time or Multiple), Stock Groups, Units, Godowns and the Stock Summary.
 import { useMemo, useState } from 'react'
 import { useStore } from '../store/store.jsx'
-import { totalStock, stockValue } from '../store/calc.js'
+import { totalStock, stockValue, priceHistory } from '../store/calc.js'
 import { groupOfLedger, groupSubtree as ledgerGroupSubtree, groupByName } from '../store/groups.js'
 import { godownList, godownName, mainGodown, unitList, unitOf, groupList, stockGroupTree, stockGroupSubtree, stockDeleteBlock, itemUsed, stockSummary, itemVat, vatLabel, STD_VAT } from '../store/stock.js'
 import { rs, short, fmtDate, sum, num, todayISO } from '../lib/format.js'
@@ -10,7 +11,7 @@ import { Btn, Badge, Drawer, Field, Search, Stat, Empty, Tabs } from '../compone
 import { takeIntent } from '../lib/intent.js'
 
 const EDIT = ['Owner', 'Store']
-const FY_START = '2026-07-16'
+const FY_START = fyStart()
 
 // ledgers an item's sales can count in: anything under Sales Accounts
 function salesLedgers(s) {
@@ -109,6 +110,7 @@ function ItemView({ id, onClose, showCost }) {
         <Btn kind="primary" onClick={() => actions.transfer(id, tr.from, tr.to === tr.from ? G.find(g => g.id !== tr.from).id : tr.to, tr.qty)}>Move</Btn>
       </div>
     </div>}
+    <PriceHistory id={id} showCost={showCost} />
     <h4>Stock item vouchers</h4>
     <div className="scroll"><table className="tbl"><thead><tr><th>Date</th><th>Reference</th><th>Godown</th><th className="r">In</th><th className="r">Out</th></tr></thead>
       <tbody>{moves.map((m, i) => <tr key={i}><td>{fmtDate(m.date)}</td><td>{m.ref}</td><td>{godownName(s, m.godown)}</td><td className="r green">{m.qty > 0 ? m.qty : ''}</td><td className="r">{m.qty < 0 ? -m.qty : ''}</td></tr>)}</tbody></table></div>
@@ -334,3 +336,31 @@ function StockSummary() {
   </>
 }
 const rs2 = v => 'Rs ' + (+v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })
+
+// what we paid and what we sold this part at, newest first
+function PriceHistory({ id, showCost }) {
+  const { state: s } = useStore()
+  const { buys, sells } = useMemo(() => priceHistory(s, id), [s, id])
+  const it = s.items.find(i => i.id === id), recent = sells.filter(x => x.date >= addDaysISO(-90))
+  const avg = recent.length ? sum(recent, x => x.net * x.qty) / sum(recent, x => x.qty) : 0
+  const [all, setAll] = useState(false)
+  return <>
+    <h4>Price history</h4>
+    <div className="stats">
+      {showCost && <Stat label="Last bought" value={buys[0] ? '₹' + num(buys[0].inr) : '—'} sub={buys[0] ? `landed ${rs(buys[0].landed)} · ${fmtDate(buys[0].date)}` : 'not imported yet'} />}
+      <Stat label="Last sold" value={sells[0] ? rs(sells[0].net) : '—'} sub={sells[0] ? `${sells[0].party} · ${fmtDate(sells[0].date)}` : 'no sales yet'} />
+      <Stat label="Average selling, 90 days" value={avg ? rs(avg) : '—'} sub={recent.length ? `${recent.length} invoice line${recent.length === 1 ? '' : 's'} · dealer price ${rs(it.price)}` : ''} />
+      {recent.length > 0 && <Stat label="Range, 90 days" value={`${rs(Math.min(...recent.map(x => x.net)))} – ${rs(Math.max(...recent.map(x => x.net)))}`} />}
+    </div>
+    <div className="grid g-2">
+      {showCost && <div className="scroll"><table className="tbl"><thead><tr><th>Bought</th><th>PO · vendor</th><th className="r">Qty</th><th className="r">₹ rate</th><th className="r">Landed / pc</th></tr></thead>
+        <tbody>{buys.slice(0, all ? 50 : 5).map(b => <tr key={b.ref}><td>{fmtDate(b.date)}</td><td>{b.ref}<br /><small className="muted">{b.party}</small></td><td className="r">{b.qty}</td><td className="r">{num(b.inr)}</td><td className="r">{rs(b.landed)}</td></tr>)}
+          {!buys.length && <tr><td colSpan="5" className="muted">No received purchase orders for this part.</td></tr>}</tbody></table></div>}
+      <div className="scroll"><table className="tbl"><thead><tr><th>Sold</th><th>Invoice · customer</th><th className="r">Qty</th><th className="r">Rate</th><th className="r">Disc</th><th className="r">Net / pc</th></tr></thead>
+        <tbody>{sells.slice(0, all ? 50 : 5).map((x, i) => <tr key={x.ref + i}><td>{fmtDate(x.date)}</td><td>{x.ref}<br /><small className="muted">{x.party}</small></td><td className="r">{x.qty}</td><td className="r">{rs(x.list)}</td><td className="r">{x.disc ? x.disc + '%' : '—'}</td><td className="r">{rs(x.net)}</td></tr>)}
+          {!sells.length && <tr><td colSpan="6" className="muted">Not sold yet.</td></tr>}</tbody></table></div>
+    </div>
+    {(buys.length > 5 || sells.length > 5) && <Btn className="sm" onClick={() => setAll(a => !a)}>{all ? 'Show fewer' : 'Show all'}</Btn>}
+  </>
+}
+const addDaysISO = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10) }

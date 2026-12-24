@@ -5,8 +5,8 @@ import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '../lib/fo
 import { Btn, Badge, Drawer, Field, Search, Steps, Empty } from '../components/ui.jsx'
 import { godownList, mainGodown, godownName, unitOf } from '../store/stock.js'
 import { routeOf, curStep, canActStep, actLabel, stepTitle, orderStatuses, changeNote, enteredBy, fmtQty } from '../store/route.js'
-import { totalStock } from '../store/calc.js'
-import { takeIntent, peekIntent, takeAndKeep, takeOrderFor } from '../lib/intent.js'
+import { totalStock, lastSoldTo } from '../store/calc.js'
+import { takeIntent, peekIntent, takeAndKeep, takeOrderFor, takeIntentPrefix } from '../lib/intent.js'
 import Customers from './Customers.jsx'
 
 const TABS = [['QT', 'Quotation / Estimate'], ['SO', 'Sales order'], ['DC', 'Sales challan'], ['INV', 'Sales invoice'], ['SR', 'Sales return']]
@@ -71,6 +71,7 @@ export default function Sales({ go, start }) {
     const p = peekIntent()
     const byIntent = { 'new-qt': 'QT', 'new-inv': 'INV', 'new-sr': 'SR', 'pending-owner': 'SO', 'to-bill': 'SO', 'to-pick': 'SO', 'new-so': 'SO' }[p]
     if (byIntent) return byIntent
+    if (typeof p === 'string' && p.startsWith('open:')) return 'SO' // opened from a notification
     let saved = null; try { saved = localStorage.getItem(KEY) } catch { /* ignore */ }
     if (saved && menu.some(([id]) => id === saved)) return saved
     return user.role === 'Billing' ? 'DC' : 'SO'
@@ -92,7 +93,7 @@ function SalesDocs({ tab, setTab }) {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState({ 'pending-owner': 'Pending Owner', 'to-bill': 'To Bill', 'to-pick': 'To Pick' }[init] || def)
   const [edit, setEdit] = useState(() => init === 'new-so' ? withCustomer(s, blank('SO'), takeOrderFor()) : init === 'new-qt' ? blank('QT') : init === 'new-inv' && canInvoice(user.role) ? blank('INV') : null)
-  const [view, setView] = useState(null), [ret, setRet] = useState(init === 'new-sr' ? {} : null), [openList, setOpenList] = useState(false)
+  const [view, setView] = useState(() => takeIntentPrefix('open:')), [ret, setRet] = useState(init === 'new-sr' ? {} : null), [openList, setOpenList] = useState(false)
   const P = partnerMap(s), v = s.company.vat, month = todayISO().slice(0, 7), today = todayISO()
   const mine = d => user.role !== 'Salesman' || d.salesmanId === user.id
   const qtStatus = d => d.status === 'Open' && d.validTill && d.validTill < today ? 'Expired' : d.status
@@ -196,7 +197,7 @@ function DocEditor({ doc: init, onClose }) {
         <td><b>{it.code}</b><br /><small className="muted">{it.name} · {it.fits}</small></td>
         <td className={'r ' + (st < l.qty ? 'red' : '')}>{st}</td>
         <td className="r"><input type="number" min="1" value={l.qty} onChange={e => setLine(i, { qty: Math.max(1, +e.target.value) })} aria-label={it.code + ' quantity'} /></td>
-        <td className="r"><input type="number" value={l.price} onChange={e => setLine(i, { price: +e.target.value })} aria-label={it.code + ' rate'} /></td>
+        <td className="r"><input type="number" value={l.price} onChange={e => setLine(i, { price: +e.target.value })} aria-label={it.code + ' rate'} />{doc.partnerId && (() => { const ls = lastSoldTo(s, doc.partnerId, l.itemId); return ls && <><br /><small className="muted" title={`${ls.ref} · rate ${ls.list}, ${ls.disc}% off`}>last {rs(ls.net)} · {fmtDate(ls.date)}</small></> })()}</td>
         <td className="r"><input type="number" min="0" max="50" value={l.disc} onChange={e => setLine(i, { disc: +e.target.value })} aria-label={it.code + ' discount'} /></td>
         <td className="r">{rs(lineNet(l))}</td>
         <td><button className="x" aria-label="Remove line" onClick={() => set({ lines: doc.lines.filter((_, j) => j !== i) })}>×</button></td>

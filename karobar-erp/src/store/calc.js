@@ -1,4 +1,5 @@
 // Derived numbers. Nothing here mutates state; the UI and actions both read from these.
+import { fyStart } from '../lib/bs.js'
 import { natureType, isGross } from './groups.js'
 import { sum, daysBetween, todayISO } from '../lib/format.js'
 import { USERS } from './seed.js'
@@ -50,6 +51,27 @@ export function aging(s, pid) {
     b[age <= 30 ? '0-30' : age <= 60 ? '31-60' : age <= 90 ? '61-90' : '90+'] += open
   })
   return b
+}
+
+// price history for an item: what we paid (supplier rate and landed cost per piece) and what we sold at
+export function priceHistory(s, itemId) {
+  const P = Object.fromEntries(s.partners.map(p => [p.id, p])), v = s.company.vat
+  const buys = s.imports.filter(i => i.lines.some(l => l.itemId === itemId) && ['Received'].includes(i.stage)).map(i => { const l = i.lines.find(x => x.itemId === itemId), r = landed(s, i).rows.find(x => x.itemId === itemId)
+    return { date: i.receivedOn || i.date, ref: i.no, party: P[i.supplierId]?.name, qty: l.qty, inr: l.inrRate, landed: r?.unit || 0 } }).sort((a, b) => b.date.localeCompare(a.date))
+  const sells = s.docs.filter(d => d.kind === 'INV' && d.opening == null).flatMap(d => d.lines.filter(l => l.itemId === itemId && l.qty > 0).map(l => ({ date: d.date, ref: d.no, partnerId: d.partnerId, party: P[d.partnerId]?.name, qty: l.qty, list: l.price, disc: l.disc || 0, net: lineNet(l) / l.qty })))
+    .sort((a, b) => b.date.localeCompare(a.date))
+  return { buys, sells }
+}
+export const lastSoldTo = (s, partnerId, itemId) => priceHistory(s, itemId).sells.find(x => x.partnerId === partnerId)
+
+// unpaid invoices oldest first, after payments and returns are set against the oldest bills
+export function openInvoices(s, pid) {
+  const today = todayISO()
+  const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
+  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
+  const out = []
+  invs.forEach(d => { let open = docTotals(d, s.company.vat).total; const used = Math.min(open, credit); open -= used; credit -= used; if (open > 0.5) out.push({ d, open, age: daysBetween(d.date, today) }) })
+  return out
 }
 
 export function needsOwner(s, doc) {
@@ -219,9 +241,9 @@ export function journal(s) {
   // journal vouchers: manual entries and the L/C posts (margin, commission, release)
   ;(s.journals || []).forEach(j => rows.push({ date: j.date, ref: j.no, text: j.text, lines: j.lines, jv: true }))
   // opening balances of ledgers the owner created
-  ;(s.ledgers || []).filter(l => +l.opening).forEach(l => rows.push({ date: '2026-07-16', ref: 'OPEN-' + l.id, text: 'Opening balance ' + l.name, lines: +l.opening > 0 ? [[l.name, +l.opening, 0], ['Opening Balance Equity', 0, +l.opening]] : [['Opening Balance Equity', -l.opening, 0], [l.name, 0, -l.opening]] }))
+  ;(s.ledgers || []).filter(l => +l.opening).forEach(l => rows.push({ date: fyStart(), ref: 'OPEN-' + l.id, text: 'Opening balance ' + l.name, lines: +l.opening > 0 ? [[l.name, +l.opening, 0], ['Opening Balance Equity', 0, +l.opening]] : [['Opening Balance Equity', -l.opening, 0], [l.name, 0, -l.opening]] }))
   // bank opening balances
-  bankAccounts(s).filter(b => +b.opening).forEach(b => rows.push({ date: b.openingDate || '2026-07-16', ref: 'OPEN-' + b.id, text: 'Opening balance ' + bankLabel(b), lines: +b.opening > 0 ? [['Bank — ' + b.name, +b.opening, 0], ['Opening Balance Equity', 0, +b.opening]] : [['Opening Balance Equity', -b.opening, 0], ['Bank — ' + b.name, 0, -b.opening]] }))
+  bankAccounts(s).filter(b => +b.opening).forEach(b => rows.push({ date: b.openingDate || fyStart(), ref: 'OPEN-' + b.id, text: 'Opening balance ' + bankLabel(b), lines: +b.opening > 0 ? [['Bank — ' + b.name, +b.opening, 0], ['Opening Balance Equity', 0, +b.opening]] : [['Opening Balance Equity', -b.opening, 0], ['Bank — ' + b.name, 0, -b.opening]] }))
   // opening stock, so Inventory never runs negative and the balance sheet balances
   const cogsAll = sum(rows.flatMap(r => r.lines.filter(l => l[0] === 'Cost of Goods Sold')), l => l[1])
   const grnAll = sum(rows.flatMap(r => r.ref.startsWith('GRN') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[1])

@@ -14,6 +14,7 @@ import Finance from './modules/Finance.jsx'
 import Reports from './modules/Reports.jsx'
 import Settings from './modules/Settings.jsx'
 import { ThemeToggle } from './components/Appearance.jsx'
+import { Bell } from './components/Notifications.jsx'
 import Salesmen, { SalesmanForm } from './modules/Salesmen.jsx'
 
 const ALL = ['Owner']
@@ -39,13 +40,14 @@ export default function App() {
   const allowed = NAV.filter(n => n.roles.includes(user.role))
   const home = (allowed.find(n => n.id === 'cockpit') || allowed.find(n => n.id === 'sales') || allowed[0]).id
   const read = () => { const h = location.hash.slice(1); return allowed.find(n => n.id === h) ? h : home }
-  const [page, setPage] = useState(read)
+  const [page, setPage] = useState(read), [visit, setVisit] = useState(0)
   const [menu, setMenu] = useState(false)
   const [q, setQ] = useState('')
 
   useEffect(() => { const f = () => setPage(read()); addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) })
   useEffect(() => { if (!allowed.find(n => n.id === page)) go(home) }, [user.role])
-  const go = (id, intent) => { setIntent(intent || null); location.hash = id; setPage(id); setMenu(false); setQ('') }
+  // going somewhere with an intent restarts that page, so it opens what was asked even if you are already on it
+  const go = (id, intent) => { setIntent(intent || null); location.hash = id; setPage(id); if (intent) setVisit(v => v + 1); setMenu(false); setQ('') }
   const Cur = NAV.find(n => n.id === page)?.C || Dashboard
 
   // global search across items, partners and documents
@@ -80,9 +82,10 @@ export default function App() {
             {hits.length > 0 && <ul className="hits">{hits.map(h => <li key={h.k}><button onClick={() => go(h.to)}><i>{h.type}</i><b>{h.title}</b><small>{h.sub}</small></button></li>)}</ul>}
           </div>
           <span className="me"><b>{user.name}</b><small>{user.role}</small></span>
+          <Bell go={go} />
           <ThemeToggle />
         </div>
-        <main><Cur go={go} key={user.id} /></main>
+        <main><Cur go={go} key={user.id + ':' + visit} /></main>
       </div>
       {menu && <div className="scrim" onClick={() => setMenu(false)} />}
       {toast && <div className={`toast ${toast.ok ? '' : 'bad'}`} role="status">{toast.text}</div>}

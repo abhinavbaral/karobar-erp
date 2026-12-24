@@ -2,6 +2,10 @@ import { useState } from 'react'
 import { useStore } from '../store/store.jsx'
 import { NAV } from '../App.jsx'
 import { ROLES, USERS } from '../store/seed.js'
+import { Appearance } from '../components/Appearance.jsx'
+import { bsLong, fiscalYear } from '../lib/bs.js'
+import { notifyPermission, askPermission } from '../components/Notifications.jsx'
+import { todayISO, fmtAD } from '../lib/format.js'
 import { orderRoute, STEP_KINDS, ROUTE_ROLES, routeError, stepTitle } from '../store/route.js'
 import { Btn, Card, Field, Badge } from '../components/ui.jsx'
 import { bankAccounts, trialBalance } from '../store/calc.js'
@@ -19,6 +23,8 @@ export default function Settings() {
           <Field label="VAT rate" hint="13% in Nepal"><input type="number" step="0.01" value={c.vat} onChange={e => setC({ ...c, vat: +e.target.value })} /></Field>
           <Field label="INR → NPR rate" hint="Used for LC and landed cost"><input type="number" step="0.01" value={c.inrRate} onChange={e => setC({ ...c, inrRate: +e.target.value })} /></Field>
           <Field label="Owner approval above discount %"><input type="number" value={c.ownerDiscount} onChange={e => setC({ ...c, ownerDiscount: +e.target.value })} /></Field>
+          <Field label="Dates shown in" hint={`Today: ${bsLong(todayISO())} BS · ${fmtAD(todayISO())} ${todayISO().slice(0, 4)} AD · FY ${fiscalYear(todayISO())?.label}`}>
+            <select value={c.dateMode || 'BS'} onChange={e => setC({ ...c, dateMode: e.target.value })} aria-label="Dates shown in"><option value="BS">Bikram Sambat (BS)</option><option value="AD">English (AD)</option></select></Field>
         </div>
         <Btn kind="primary" onClick={() => actions.setCompany(c)}>Save</Btn>
       </Card>
@@ -27,7 +33,9 @@ export default function Settings() {
         {sure ? <div className="row"><Btn kind="danger" onClick={() => { reset(); setSure(false) }}>Yes, reset everything</Btn><Btn onClick={() => setSure(false)}>Cancel</Btn></div> : <Btn onClick={() => setSure(true)}>Reset demo data</Btn>}
       </Card>
     </div>
+    <Card title="Appearance"><p className="muted small">Light: blue sidebar, white pages. Dark: white sidebar, dark pages. Match device follows the phone or computer setting. Saved on this browser.</p><Appearance /></Card>
     <OrderRoute />
+    <NotifySettings />
     <BankAccounts />
     <Card title="Who sees which module">
       <div className="scroll"><table className="tbl matrix"><thead><tr><th>Module</th>{ROLES.map(r => <th key={r}>{r}</th>)}</tr></thead>
@@ -95,5 +103,25 @@ function OrderRoute() {
     {openOld > 0 && <p className="muted small">{openOld} open order{openOld > 1 ? 's are' : ' is'} on an earlier route.</p>}
     {owner ? <div className="row"><Btn kind="primary" disabled={!dirty || !!err} onClick={() => actions.saveOrderRoute(r)}>Save route</Btn>{dirty && <Btn onClick={() => setR(structuredClone(orderRoute(s)))}>Undo changes</Btn>}</div>
       : <p className="muted small">Only the owner can change the route.</p>}
+  </Card>
+}
+
+// mobile notifications to the team: which events go out, and turning pop-ups on for this device
+const NOTE_EVENTS = [['step', 'An order reaches your step', 'To whoever has to approve, pack or invoice it next'], ['qty', 'Your order\'s quantity was changed', 'To the salesman who entered it'],
+  ['rejected', 'Your order was rejected', 'To the salesman, with the reason'], ['invoiced', 'Your order was invoiced', 'To the salesman']]
+function NotifySettings() {
+  const { state: s, user, actions } = useStore(), owner = user.role === 'Owner'
+  const [on, setOn] = useState(() => ({ ...s.notifyOn })), [perm, setPerm] = useState(notifyPermission())
+  const dirty = JSON.stringify(on) !== JSON.stringify(s.notifyOn)
+  const permText = { granted: 'Pop-ups are on for this device.', denied: 'Pop-ups are blocked for this site — allow notifications in the browser or phone settings.', default: 'Pop-ups are off on this device.', unsupported: 'This browser can\'t show pop-ups; the bell still shows everything.' }[perm]
+  return <Card title="Mobile notifications">
+    <p className="muted small">Each person gets their notifications in the bell at the top and, once turned on, as pop-ups on their phone, tablet or computer. In the live apps they arrive through Firebase Cloud Messaging, even with the app closed.</p>
+    <div className="form2">
+      <div><h4>Notify when</h4>
+        {NOTE_EVENTS.map(([k, l, h]) => <label key={k} className="tog block"><input type="checkbox" disabled={!owner} checked={!!on[k]} onChange={e => setOn({ ...on, [k]: e.target.checked })} aria-label={l} />{l}<br /><small className="muted">{h}</small></label>)}
+        {owner && <Btn kind="primary" disabled={!dirty} onClick={() => actions.saveNotifyOn(on)}>Save</Btn>}</div>
+      <div><h4>This device</h4><p className="small">{permText}</p>
+        {perm === 'default' && <Btn onClick={async () => setPerm(await askPermission())}>Turn on pop-ups</Btn>}</div>
+    </div>
   </Card>
 }
