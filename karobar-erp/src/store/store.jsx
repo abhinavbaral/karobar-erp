@@ -3,7 +3,7 @@ import { fyStart } from '../lib/bs.js'
 import { seedGroups, groupById, groupSubtree, groupOfLedger, groupDeleteBlock } from './groups.js'
 import { migrateStock, godownList, godownName, mainGodown, unitList, groupList as stockGroups, stockGroupSubtree, stockDeleteBlock, itemUsed } from './stock.js'
 import { makeSeed, USERS, seedSalesmen, seedRegions, seedPurchase, seedBanks } from './seed.js'
-import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT, docTotals, userName } from './calc.js'
+import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT, docTotals, userName, commissionCost } from './calc.js'
 import { todayISO, nowHM, setDateMode } from '../lib/format.js'
 import { orderRoute, routeOf, stepStatus, stepTitle, canActStep, routeError, enteredBy, placeOnRoute, DEFAULT_ROUTE, fmtQty } from './route.js'
 import { unitOf } from './stock.js'
@@ -610,10 +610,12 @@ function makeActions(run, user) {
         if (imp.lc.posts?.[j.kind]) throw new Error('Already posted as ' + imp.lc.posts[j.kind])
         imp.lc.posts = { ...(imp.lc.posts || {}), [j.kind]: no }
         if (j.kind === 'repay') imp.lc.repaidOn = j.date
+        if (j.kind === 'settle') imp.lc.paidOn = j.date
         if (j.kind === 'loan' && !imp.lc.loanOn) imp.lc.loanOn = j.date
         // commission paid before the cost sheet is locked becomes part of landed cost
         if (j.kind === 'commission' && !imp.costLocked) {
-          imp.expenses = imp.expenses.filter(e => e.name !== 'L/C commission').concat([{ name: 'L/C commission', amt: Math.round(dr) }])
+          const nm = commissionCost(imp.lc)
+          imp.expenses = imp.expenses.filter(e => e.name !== nm).concat([{ name: nm, amt: Math.round(dr) }])
         }
       }
       return no + ' posted · Rs ' + Math.round(dr).toLocaleString('en-IN')
@@ -627,6 +629,7 @@ function makeActions(run, user) {
         if (j.kind === 'margin' && imp.lc.posts?.release) throw new Error('Reverse the margin release first')
         if (j.kind === 'loan' && imp.lc.posts?.repay) throw new Error('Reverse the loan repayment first')
         if (j.kind === 'repay') imp.lc.repaidOn = ''
+        if (j.kind === 'settle') imp.lc.paidOn = ''
         const { [j.kind]: _, ...rest } = imp.lc.posts || {}; imp.lc.posts = rest
         if (j.kind === 'commission' && !imp.costLocked) imp.expenses = imp.expenses.filter(e => e.name !== 'L/C commission')
       }

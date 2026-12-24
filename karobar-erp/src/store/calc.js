@@ -282,9 +282,12 @@ export function settle(s, pid) {
 export const accType = (a, s) => s ? natureType(s, a) : ACCOUNT_TYPE[a] || (a.startsWith('Expense — ') ? 'Expense' : a.startsWith('Bank — ') ? 'Asset' : a.startsWith('STDL — ') ? 'Liability' : /^L\/C .+ (Margin Held|Bank Commission)$/.test(a) ? 'Asset' : 'Other')
 // every account a journal line may use
 // the two ledgers every L/C has: its margin and its bank commission
-export const marginLedger = (imp, lc = imp.lc) => `L/C ${(lc.no || imp.no).trim()} Margin Held`
-export const commissionLedger = (imp, lc = imp.lc) => `L/C ${(lc.no || imp.no).trim()} Bank Commission`
-export const lcLedgers = s => s.imports.filter(i => i.lc?.mode === 'LC' && i.lc.no).flatMap(i => [marginLedger(i), commissionLedger(i)])
+// each L/C (or TT/RTGS) keeps its own margin and commission ledgers: "L/C EU104SI0957 Margin Held", "TT SWF2291 Margin Held"
+export const lcRef = (imp, lc = imp.lc) => lc.mode === 'TT' ? `TT ${(lc.ttRef || imp.no).trim()}` : `L/C ${(lc.no || imp.no).trim()}`
+export const marginLedger = (imp, lc = imp.lc) => `${lcRef(imp, lc)} Margin Held`
+export const commissionLedger = (imp, lc = imp.lc) => `${lcRef(imp, lc)} Bank Commission`
+export const commissionCost = lc => lc.mode === 'TT' ? 'TT commission' : 'L/C commission'
+export const lcLedgers = s => s.imports.filter(i => (i.lc?.mode === 'LC' && i.lc.no) || (i.lc?.mode === 'TT' && (i.lc.posts?.margin || i.lc.posts?.commission))).flatMap(i => [marginLedger(i), commissionLedger(i)])
 export const accountList = (s, cats = []) => {
   const off = new Set((s.ledgers || []).filter(l => l.active === false).map(l => l.name))
   const used = new Set(trialBalance(s).map(a => a.name))

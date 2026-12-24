@@ -446,3 +446,4 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #1d4
 .bscal-grid button:disabled { opacity: .3; cursor: default; }
 .bscal-foot { display: flex; justify-content: space-between; margin-top: 8px; }
 .form3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 10px; }
+@media (max-width: 600px) { .notes { position: fixed; left: 8px; right: 8px; top: 64px; width: auto; } }
