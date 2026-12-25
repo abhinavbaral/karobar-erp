@@ -15,11 +15,12 @@ import Orders, { OrderView } from './src/screens/Orders.js'
 import OrderEditor from './src/screens/OrderEditor.js'
 import Customers, { CustomerView } from './src/screens/Customers.js'
 import Stock from './src/screens/Stock.js'
+import Money from './src/screens/Money.js'
 
 const ME_KEY = 'karobar-salesman:me', THEME_KEY = 'karobar-salesman:theme'
-const TABS = [['day', 'My day', '◎'], ['orders', 'Orders', '▤'], ['customers', 'Customers', '◉'], ['stock', 'Stock', '▣']]
-const ROOTS = { day: MyDay, orders: Orders, customers: Customers, stock: Stock }
-const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView }
+const TABS = [['day', 'My day', '◎'], ['orders', 'Orders', '▤'], ['money', 'Money', '₨'], ['customers', 'Customers', '◉'], ['stock', 'Stock', '▣']]
+const ROOTS = { day: MyDay, orders: Orders, money: Money, customers: Customers, stock: Stock }
+const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money }
 
 // saving: the whole state as JSON, written a moment after the last change so typing stays smooth
 let saveTimer = null

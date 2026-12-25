@@ -41,7 +41,7 @@ export function seedGroups() {
 // where a ledger the app posts to belongs, from its name
 const BY_NAME = {
   'Cash in Hand': 'Cash-in-Hand', 'Sundry Debtors': 'Sundry Debtors', 'Sundry Creditors (Import)': 'Sundry Creditors',
-  Inventory: 'Stock-in-Hand', 'L/C Margin Held': 'Deposits (Asset)', 'Shortage claim (supplier)': 'Loans & Advances (Asset)',
+  Inventory: 'Stock-in-Hand', 'Cash with salesmen': 'Cash-in-Hand', 'Cheques in hand': 'Cash-in-Hand', 'L/C Margin Held': 'Deposits (Asset)', 'Shortage claim (supplier)': 'Loans & Advances (Asset)',
   'VAT Receivable (Input)': 'Duties & Taxes', 'VAT Payable (Output)': 'Duties & Taxes', 'Clearing & Duty Payable': 'Current Liabilities',
   'Bank — LC Margin / TR Loan': 'Secured Loans', 'Trust Receipt Loan': 'Secured Loans',
   'Opening Balance Equity': 'Capital Account', Capital: 'Capital Account', Drawings: 'Capital Account',

@@ -7,6 +7,7 @@ import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCu
 import { todayISO, nowHM, setDateMode } from '../lib/format.js'
 import { orderRoute, routeOf, stepStatus, stepTitle, canActStep, routeError, enteredBy, placeOnRoute, DEFAULT_ROUTE, fmtQty } from './route.js'
 import { unitOf } from './stock.js'
+import { seedStations, seedField, cashWith, EXP_CATS, CHEQUE_STATES, stationOf } from './field.js'
 
 const KEY = 'karobar-erp-v1'
 const Ctx = createContext(null)
@@ -30,7 +31,12 @@ const migrate = st => {
   const route = st.orderRoute || DEFAULT_ROUTE
   docs.forEach((d, i) => { docs[i] = placeOnRoute(d, route) })
   const pur = st.expenses ? {} : seedPurchase(todayISO())
-  return { ...st, ...pur, trips: st.trips || seedTrips(st), reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
+  // stations: every customer belongs to one; field money (collections, expenses, handovers, targets) seeded once
+  const stations = st.stations || seedStations(st.partners)
+  const partners = (st.partners || []).map(p => p.type === 'C' && !p.stationId ? { ...p, stationId: stationOf({ stations }, p)?.id || '' } : p)
+  let field = {}
+  if (!st.fieldExpenses) { const f = seedField({ ...st, partners, stations, seq }); field = { payments: [...(st.payments || []), ...f.payments], fieldExpenses: f.fieldExpenses, handovers: f.handovers, targets: f.targets }; seq.RC = f.rc; seq.FE = f.fe; seq.HO = f.ho }
+  return { ...st, ...pur, trips: undefined, reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], stations, partners, fieldExpenses: st.fieldExpenses || [], handovers: st.handovers || [], targets: st.targets || [], ...field, notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, FE: 1, HO: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
 }
 
 // saved JSON (or nothing) → a ready state. The phone app passes what it read from its own storage.
@@ -54,15 +60,6 @@ const webPersist = {
 const FY_START = fyStart()
 const QUIET = Symbol('quiet')
 // demo: today's salesmen who already checked in are on a trip that began 20 minutes before their first visit
-function seedTrips(st) {
-  const today = todayISO(), out = []
-  ;[...new Set((st.visits || []).filter(v => v.date === today).map(v => v.salesmanId))].forEach((sid, k) => {
-    const first = (st.visits || []).filter(v => v.date === today && v.salesmanId === sid).map(v => v.in).sort()[0] || '09:30'
-    const [h, m] = first.split(':').map(Number), t = Math.max(0, h * 60 + m - 20)
-    out.push({ id: 'tr' + k, salesmanId: sid, date: today, start: String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'), end: '', startKm: 24100 + k * 3150, endKm: null })
-  })
-  return out
-}
 function saveOneItem(s, item) {
   const code = (item.code || '').trim(), name = (item.name || '').trim()
   if (!code) throw new Error('Give the item a part no.')
@@ -394,6 +391,96 @@ function makeActions(run, user) {
       }
       return doReturn(s, r)
     }),
+    // ── field money ──────────────────────────────────────────────────────────────
+    // a salesman's collection: cash or cheque, gets a receipt no. at once; it sits with him until the office takes it in
+    collect: (c) => run('Collection', s => {
+      const smId = user.role === 'Salesman' ? user.id : c.salesmanId
+      if (!smId) throw new Error('Choose the salesman who collected it')
+      const p = s.partners.find(x => x.id === c.partnerId)
+      if (!p) throw new Error('Choose the customer')
+      if (user.role === 'Salesman' && !(s.routes || []).some(r => r.salesmanId === user.id && r.stops.includes(p.id))) throw new Error(p.name + ' is not on your route')
+      const amount = Math.round((+c.amount || 0) * 100) / 100
+      if (!(amount > 0)) throw new Error('Enter the amount collected')
+      const mode = c.mode === 'Cheque' ? 'Cheque' : 'Cash'
+      let cheque
+      if (mode === 'Cheque') {
+        const q = c.cheque || {}
+        if (!(q.bank || '').trim() || !(q.no || '').trim()) throw new Error('Enter the cheque\'s bank and number')
+        if ((s.payments || []).some(x => x.cheque && x.cheque.no === q.no.trim() && x.cheque.bank.toLowerCase() === q.bank.trim().toLowerCase())) throw new Error(`Cheque ${q.no} of ${q.bank} is already entered`)
+        if (q.date && !/^\d{4}-\d{2}-\d{2}$/.test(q.date)) throw new Error('Cheque date looks wrong')
+        cheque = { bank: q.bank.trim(), no: q.no.trim(), date: q.date || todayISO(), status: 'In hand' }
+      }
+      const no = nextNo(s, 'RC')
+      s.payments.push({ id: no, no, kind: 'in', date: todayISO(), at: todayISO() + ' ' + nowHM(), partnerId: p.id, amount, mode, salesmanId: smId, stationId: stationOf(s, p)?.id || '', ref: (c.note || '').trim(), ...(cheque ? { cheque } : {}) })
+      return `Receipt ${no}: Rs ${amount.toLocaleString('en-IN')} ${mode === 'Cheque' ? 'cheque' : 'cash'} from ${p.name}`
+    }),
+    addFieldExpense: (e) => run('Expense', s => {
+      if (user.role !== 'Salesman') throw new Error('Field expenses are entered by the salesman')
+      if (!EXP_CATS.includes(e.category)) throw new Error('Choose what it was for')
+      const amount = Math.round((+e.amount || 0) * 100) / 100
+      if (!(amount > 0)) throw new Error('Enter the amount spent')
+      const no = nextNo(s, 'FE')
+      s.fieldExpenses.unshift({ id: 'fe' + Date.now(), no, salesmanId: user.id, date: todayISO(), at: todayISO() + ' ' + nowHM(), category: e.category, amount, note: (e.note || '').trim(), status: 'Pending' })
+      notify(s, users(s).filter(u => u.role === 'Supervisor').map(u => u.id), 'step', `${no}: ${user.name} spent Rs ${amount.toLocaleString('en-IN')} on ${e.category.toLowerCase()} — approve it`)
+      return `${no} sent for approval — Rs ${amount.toLocaleString('en-IN')} ${e.category.toLowerCase()}`
+    }),
+    decideFieldExpense: (id, what, note) => run(what === 'approve' ? 'Approved' : 'Rejected', s => {
+      if (!['Owner', 'Supervisor'].includes(user.role)) throw new Error('Only the supervisor or the owner approves field expenses')
+      const e = s.fieldExpenses.find(x => x.id === id)
+      if (e.status !== 'Pending') throw new Error(`${e.no} is already ${e.status.toLowerCase()}`)
+      if (what !== 'approve' && !(note || '').trim()) throw new Error('Say why it is rejected')
+      e.status = what === 'approve' ? 'Approved' : 'Rejected'; e.decidedBy = user.name; e.decidedAt = todayISO() + ' ' + nowHM(); e.reason = (note || '').trim()
+      notify(s, [e.salesmanId], what === 'approve' ? 'invoiced' : 'rejected', `${e.no} (${e.category}, Rs ${e.amount.toLocaleString('en-IN')}) ${e.status.toLowerCase()} by ${user.name}${e.reason ? ': ' + e.reason : ''}`)
+      return `${e.no} ${e.status.toLowerCase()}`
+    }),
+    // the office takes the salesman's cash (into the cash box or straight to the bank)
+    receiveCash: (h) => run('Cash received', s => {
+      if (!['Owner', 'Supervisor', 'Billing', 'Accountant'].includes(user.role)) throw new Error('Only the office takes cash in')
+      const amount = Math.round(+h.amount || 0), hold = cashWith(s, h.salesmanId).holding
+      if (!(amount > 0)) throw new Error('Enter the amount handed over')
+      if (amount > hold + 0.5) throw new Error(`${userName(s, h.salesmanId)} holds only Rs ${Math.round(hold).toLocaleString('en-IN')}`)
+      const no = nextNo(s, 'HO')
+      s.handovers.unshift({ id: 'ho' + Date.now(), no, salesmanId: h.salesmanId, date: todayISO(), amount, to: h.to === 'Bank' ? 'Bank' : 'Cash', bankId: h.bankId || '', by: user.name, note: (h.note || '').trim() })
+      notify(s, [h.salesmanId], 'invoiced', `${no}: ${user.name} received Rs ${amount.toLocaleString('en-IN')} cash from you`)
+      return `${no}: Rs ${amount.toLocaleString('en-IN')} from ${userName(s, h.salesmanId)} ${h.to === 'Bank' ? 'paid into the bank' : 'into the cash box'}`
+    }),
+    chequeStatus: (pid, status, bankId) => run('Cheque', s => {
+      if (!['Owner', 'Supervisor', 'Billing', 'Accountant'].includes(user.role)) throw new Error('Only the office updates cheques')
+      const p = s.payments.find(x => x.id === pid), q = p?.cheque
+      if (!q) throw new Error('That is not a cheque')
+      const next = { 'In hand': ['Deposited'], Deposited: ['Cleared', 'Bounced'] }[q.status] || []
+      if (!next.includes(status)) throw new Error(`A cheque that is ${q.status.toLowerCase()} can't be marked ${status.toLowerCase()}`)
+      if (status === 'Deposited') { q.bankId = bankId || q.bankId || ''; q.depositedOn = todayISO() }
+      if (status === 'Cleared') q.clearedOn = todayISO()
+      if (status === 'Bounced') { q.bouncedOn = todayISO(); notify(s, [p.salesmanId], 'rejected', `Cheque ${q.no} (${q.bank}) from ${s.partners.find(x => x.id === p.partnerId)?.name} bounced — Rs ${p.amount.toLocaleString('en-IN')} is back on their balance`) }
+      q.status = status; q.by = user.name
+      return `Cheque ${q.no} ${status.toLowerCase()}` + (status === 'Bounced' ? ' — amount back on the customer\'s balance' : '')
+    }),
+    saveTarget: (g) => run('Target saved', s => {
+      if (user.role !== 'Owner') throw new Error('Only the owner sets targets')
+      const vals = ['collection', 'sales', 'qty'].map(k => +g[k] || 0)
+      if (vals.some(v => v < 0)) throw new Error('Targets can\'t be negative')
+      const i = s.targets.findIndex(x => x.salesmanId === g.salesmanId && x.period === g.period), rec = { id: 'tg' + Date.now(), salesmanId: g.salesmanId, period: g.period, collection: vals[0], sales: vals[1], qty: vals[2] }
+      if (i >= 0) s.targets[i] = { ...rec, id: s.targets[i].id }; else s.targets.push(rec)
+      return `Target for ${userName(s, g.salesmanId)} saved`
+    }),
+    saveStation: (st) => run('Station saved', s => {
+      if (!['Owner', 'Supervisor'].includes(user.role)) throw new Error('Only the owner or the supervisor manages stations')
+      const name = (st.name || '').trim(), towns = [...new Set((st.towns || []).map(x => x.trim()).filter(Boolean))]
+      if (!name) throw new Error('Give the station a name')
+      if (s.stations.some(x => x.id !== st.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('There is already a station called ' + name)
+      s.stations.forEach(x => { if (x.id !== st.id) x.towns = x.towns.filter(tw => !towns.includes(tw)) }) // a town moves to this station
+      let rec = s.stations.find(x => x.id === st.id)
+      if (rec) Object.assign(rec, { name, towns }); else { rec = { id: 'stn' + Date.now().toString(36), name, towns }; s.stations.push(rec) }
+      s.partners.forEach(p => { if (p.type === 'C' && towns.includes(p.town) && !p.stationPinned) p.stationId = rec.id })
+      return `Station "${name}" saved`
+    }),
+    setCustomerStation: (pid, stationId) => run('Station', s => {
+      const p = s.partners.find(x => x.id === pid), st = s.stations.find(x => x.id === stationId)
+      if (!st) throw new Error('Choose a station')
+      p.stationId = st.id; p.stationPinned = true
+      return `${p.name} → ${st.name} station`
+    }),
     // supervisor (or owner) decides a store keeper's stock out / stock back: approve, reject, or ask the owner
     decideStock: (id, what, note) => run(what === 'approve' ? 'Approved' : what === 'owner' ? 'Sent to owner' : 'Rejected', s => {
       const q = s.stockReqs.find(x => x.id === id), r = user.role
@@ -593,25 +680,8 @@ function makeActions(run, user) {
       if (kind === 'unit') { const u = s.units.find(x => x.id === id); s.units = s.units.filter(x => x !== u); return 'Unit ' + u.symbol + ' deleted' }
       const g = s.godowns.find(x => x.id === id); s.godowns = s.godowns.filter(x => x !== g); s.items.forEach(i => { delete i.stock[id] }); return 'Godown "' + g.name + '" deleted'
     }),
-    startTrip: (salesmanId, km) => run('Trip started', s => {
-      s.trips = s.trips || []
-      if (s.trips.some(x => x.salesmanId === salesmanId && x.date === todayISO() && !x.end)) throw new Error('A trip is already running')
-      if (km !== '' && km != null && !(+km >= 0)) throw new Error('Enter the odometer reading in km, or leave it empty')
-      s.trips.push({ id: 'tr' + Date.now(), salesmanId, date: todayISO(), start: nowHM(), end: '', startKm: km === '' || km == null ? null : +km, endKm: null })
-      return 'Trip started at ' + nowHM()
-    }),
-    endTrip: (tripId, km) => run('Trip ended', s => {
-      const x = s.trips.find(y => y.id === tripId)
-      if (s.visits.some(v => v.salesmanId === x.salesmanId && !v.out)) throw new Error('Check out of the current shop first')
-      if (km !== '' && km != null && x.startKm != null && +km < x.startKm) throw new Error(`The end reading is below the start (${x.startKm} km)`)
-      x.end = nowHM(); x.endKm = km === '' || km == null ? null : +km
-      return 'Trip ended' + (x.endKm != null && x.startKm != null ? ` · ${x.endKm - x.startKm} km` : '')
-    }),
     checkIn: (salesmanId, partnerId) => run('Check-in', s => {
       if (s.visits.some(v => v.salesmanId === salesmanId && !v.out)) throw new Error('Check out of the current shop first')
-      s.trips = s.trips || []
-      const trip = s.trips.find(x => x.salesmanId === salesmanId && x.date === todayISO() && !x.end)
-      if (!trip) throw new Error('Start your trip first')
       s.visits.push({ id: 'v' + Date.now(), salesmanId, partnerId, date: todayISO(), in: nowHM(), out: '', outcome: '' })
       return 'Checked in at ' + s.partners.find(p => p.id === partnerId).name
     }),
@@ -777,6 +847,8 @@ function makeActions(run, user) {
       let p = c.id && s.partners.find(x => x.id === c.id)
       if (p) Object.assign(p, { ...rec, name, town: town || p.town, phone: phone || p.phone })
       else { p = { ...rec, name, id: 'c' + Date.now(), type: 'C', town, phone, active: true }; s.partners.push(p) }
+      // station: the one chosen, else the station of the customer's town
+      if (c.stationPinned && c.stationId) { p.stationId = c.stationId; p.stationPinned = true } else { delete p.stationPinned; p.stationId = stationOf(s, { town: p.town })?.id || '' }
       // opening balance lives as an opening invoice, like the seeded ones
       const ob = s.docs.find(d => d.partnerId === p.id && d.opening != null)
       if (ob && opening) ob.opening = opening

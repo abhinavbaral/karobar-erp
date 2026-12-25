@@ -21,7 +21,7 @@ export const totalStock = it => sum(Object.values(it.stock))
 
 export function customerBalance(s, pid) {
   const inv = sum(s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
-  const paid = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), p => p.amount)
+  const paid = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid && p.cheque?.status !== 'Bounced'), p => p.amount)
   const returned = sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
   return inv - paid - returned
 }
@@ -41,7 +41,7 @@ export function supplierBalance(s, pid) {
 export function aging(s, pid) {
   const today = todayISO()
   const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
-  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
+  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid && p.cheque?.status !== 'Bounced'), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
   const b = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 }
   invs.forEach(d => {
     let open = docTotals(d, s.company.vat).total
@@ -68,7 +68,7 @@ export const lastSoldTo = (s, partnerId, itemId) => priceHistory(s, itemId).sell
 export function openInvoices(s, pid) {
   const today = todayISO()
   const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
-  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
+  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid && p.cheque?.status !== 'Bounced'), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
   const out = []
   invs.forEach(d => { let open = docTotals(d, s.company.vat).total; const used = Math.min(open, credit); open -= used; credit -= used; if (open > 0.5) out.push({ d, open, age: daysBetween(d.date, today) }) })
   return out
@@ -217,13 +217,19 @@ export function journal(s) {
     const acc = payLedger(s, e)
     rows.push({ date: e.date, ref: e.no, text: e.category + ' — ' + (e.paidTo || ''), lines: [['Expense — ' + e.category, e.amount, 0], ['VAT Receivable (Input)', e.vat || 0, 0], [acc, 0, e.amount + (e.vat || 0)]] })
   })
+  // cash a salesman handed to the office / paid into the bank, and his approved field expenses (paid out of that cash)
+  ;(s.handovers || []).forEach(h => rows.push({ date: h.date, ref: h.no, text: 'Cash handed over by ' + (userName(s, h.salesmanId) || 'salesman'), lines: [[h.to === 'Bank' ? bankLedger(s, h.bankId) : 'Cash in Hand', h.amount, 0], ['Cash with salesmen', 0, h.amount]] }))
+  ;(s.fieldExpenses || []).filter(e => e.status === 'Approved').forEach(e => rows.push({ date: e.date, ref: e.no, text: `${e.category} — ${userName(s, e.salesmanId) || 'salesman'}${e.note ? ' · ' + e.note : ''}`, lines: [['Expense — Field ' + e.category.toLowerCase(), e.amount, 0], ['Cash with salesmen', 0, e.amount]] }))
   s.docs.filter(d => d.kind === 'SR').forEach(d => {
     const t = docTotals(d, v), I = itemMap(s), back = sum(d.lines.filter(l => l.restock), l => l.qty * (I[l.itemId]?.cost || 0))
     rows.push({ date: d.date, ref: d.no, text: 'Sales return from ' + P[d.partnerId]?.name, lines: [['Sales Returns', t.sub, 0], ['VAT Payable (Output)', t.tax, 0], ['Sundry Debtors', 0, t.total], ['Inventory', back, 0], ['Cost of Goods Sold', 0, back]] })
   })
   s.payments.forEach(p => {
-    const acc = payLedger(s, p)
-    if (p.kind === 'in') rows.push({ date: p.date, ref: p.no, text: 'Receipt from ' + P[p.partnerId]?.name, lines: [[acc, p.amount, 0], ['Sundry Debtors', 0, p.amount]] })
+    // a salesman's collection sits in "Cash with salesmen" / "Cheques in hand" until it reaches the office or the bank
+    const acc = p.kind === 'in' && p.salesmanId ? (p.mode === 'Cheque' ? 'Cheques in hand' : 'Cash with salesmen') : payLedger(s, p)
+    if (p.kind === 'in') rows.push({ date: p.date, ref: p.no, text: 'Receipt from ' + P[p.partnerId]?.name + (p.salesmanId ? ' (field)' : ''), lines: [[acc, p.amount, 0], ['Sundry Debtors', 0, p.amount]] })
+    if (p.cheque?.status === 'Cleared') rows.push({ date: p.cheque.clearedOn || p.date, ref: p.no + '-CLR', text: `Cheque ${p.cheque.no} cleared — ${P[p.partnerId]?.name}`, lines: [[bankLedger(s, p.cheque.bankId), p.amount, 0], ['Cheques in hand', 0, p.amount]] })
+    if (p.cheque?.status === 'Bounced') rows.push({ date: p.cheque.bouncedOn || p.date, ref: p.no + '-BNC', text: `Cheque ${p.cheque.no} bounced — ${P[p.partnerId]?.name}`, lines: [['Sundry Debtors', p.amount, 0], ['Cheques in hand', 0, p.amount]] })
     else rows.push({ date: p.date, ref: p.no, text: 'Payment to ' + P[p.partnerId]?.name, lines: [['Sundry Creditors (Import)', p.amount, 0], [p.mode === 'LC' ? 'Bank — LC Margin / TR Loan' : acc, 0, p.amount]] })
   })
   s.imports.filter(i => i.stage === 'Received').forEach(i => {
@@ -259,7 +265,7 @@ export function journal(s) {
 }
 
 export const ACCOUNT_TYPE = {
-  'Sundry Debtors': 'Asset', Inventory: 'Asset', 'Cash in Hand': 'Asset', 'L/C Margin Held': 'Asset', 'VAT Receivable (Input)': 'Asset',
+  'Sundry Debtors': 'Asset', Inventory: 'Asset', 'Cash in Hand': 'Asset', 'Cash with salesmen': 'Asset', 'Cheques in hand': 'Asset', 'L/C Margin Held': 'Asset', 'VAT Receivable (Input)': 'Asset',
   'Sundry Creditors (Import)': 'Liability', 'VAT Payable (Output)': 'Liability', 'Clearing & Duty Payable': 'Liability', 'Bank — LC Margin / TR Loan': 'Liability',
   'Shortage claim (supplier)': 'Asset', 'Opening Balance Equity': 'Equity', 'Stock Adjustment': 'Income', 'Sales — Spare Parts': 'Income', 'Sales Returns': 'Income', 'Cost of Goods Sold': 'Expense', 'Loss on purchase returns': 'Expense',
   'Bank Charges': 'Expense', 'Interest on Import Loan': 'Expense', 'Capital': 'Equity', 'Drawings': 'Equity', 'Trust Receipt Loan': 'Liability',
@@ -269,7 +275,7 @@ export const ACCOUNT_TYPE = {
 export function settle(s, pid) {
   const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
     .map(d => ({ d, amt: docTotals(d, s.company.vat).total, open: docTotals(d, s.company.vat).total, paidOn: null }))
-  const rcs = [...s.payments.filter(p => p.kind === 'in' && p.partnerId === pid), ...s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid).map(d => ({ date: d.date, amount: docTotals(d, s.company.vat).total }))].sort((a, b) => a.date.localeCompare(b.date))
+  const rcs = [...s.payments.filter(p => p.kind === 'in' && p.partnerId === pid && p.cheque?.status !== 'Bounced'), ...s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid).map(d => ({ date: d.date, amount: docTotals(d, s.company.vat).total }))].sort((a, b) => a.date.localeCompare(b.date))
   let k = 0
   rcs.forEach(r => {
     let left = r.amount
