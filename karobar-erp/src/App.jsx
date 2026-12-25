@@ -4,6 +4,7 @@ import { users } from './store/calc.js'
 import { docTotals } from './store/calc.js'
 import { rs, fmtDate } from './lib/format.js'
 import { setIntent } from './lib/intent.js'
+import { SALESMAN_APP } from './lib/app.js'
 import Dashboard from './modules/Dashboard.jsx'
 import Sales from './modules/Sales.jsx'
 import Transactions from './modules/Transactions.jsx'
@@ -18,6 +19,10 @@ import { Bell } from './components/Notifications.jsx'
 import Salesmen, { SalesmanForm } from './modules/Salesmen.jsx'
 
 const ALL = ['Owner']
+// the salesman phone app is the same code built with VITE_APP=salesman: only his screens, bottom tabs, no role switcher
+const SM_TABS = [['field', 'My day'], ['sales', 'Orders'], ['partners', 'Customers'], ['inventory', 'Stock']]
+const SM_KEY = 'karobar-salesman'
+const savedSalesman = () => { try { return localStorage.getItem(SM_KEY) || '' } catch { return '' } }
 export const NAV = [
   { id: 'cockpit', label: 'Cockpit', icon: 'M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z', C: Dashboard, roles: [...ALL, 'Supervisor', 'Accountant'] },
   { id: 'transactions', label: 'Transactions', icon: 'M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: Transactions, roles: [...ALL, 'Salesman', 'Billing', 'Accountant'] },
@@ -36,9 +41,29 @@ export const NAV = [
 const Icon = ({ d }) => <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
 
 export default function App() {
+  const { state, user, setUserId } = useStore()
+  if (SALESMAN_APP && (user.role !== 'Salesman' || savedSalesman() !== user.id)) return <PickSalesman onPick={id => { try { localStorage.setItem(SM_KEY, id) } catch { /* ignore */ } location.hash = 'field'; setUserId(id) }} />
+  return <Shell />
+}
+
+// first launch of the salesman app: choose who you are (the backend will replace this with a sign-in)
+function PickSalesman({ onPick }) {
+  const { state } = useStore()
+  const list = users(state).filter(u => u.role === 'Salesman' && u.active !== false)
+  return <div className="smpick">
+    <div className="smpick-card">
+      <div className="brand"><span className="mark">KK</span><div><b>Karobar Khata</b><small>Salesman app</small></div></div>
+      <h1>Who are you?</h1>
+      <p className="muted">Pick your name to see your route for today.</p>
+      <div className="smpick-list">{list.map(u => <button key={u.id} type="button" onClick={() => onPick(u.id)}><b>{u.name}</b><small>{(state.routes || []).filter(r => r.salesmanId === u.id).map(r => r.name).join(' · ') || 'No route yet'}</small></button>)}</div>
+    </div>
+  </div>
+}
+
+function Shell() {
   const { state, user, setUserId, toast } = useStore()
-  const allowed = NAV.filter(n => n.roles.includes(user.role))
-  const home = (allowed.find(n => n.id === 'cockpit') || allowed.find(n => n.id === 'sales') || allowed[0]).id
+  const allowed = NAV.filter(n => n.roles.includes(user.role) && (!SALESMAN_APP || SM_TABS.some(([id]) => id === n.id)))
+  const home = SALESMAN_APP ? 'field' : (allowed.find(n => n.id === 'cockpit') || allowed.find(n => n.id === 'sales') || allowed[0]).id
   const read = () => { const h = location.hash.slice(1); return allowed.find(n => n.id === h) ? h : home }
   const [page, setPage] = useState(read), [visit, setVisit] = useState(0)
   const [menu, setMenu] = useState(false)
@@ -61,6 +86,25 @@ export default function App() {
     ].filter(h => allowed.some(n => n.id === h.to))
   }, [q, state, allowed])
 
+  if (SALESMAN_APP) return (
+    <div className="shell smapp">
+      <div className="main">
+        <div className="top">
+          <div className="gsearch">
+            <input type="search" placeholder="Search part, customer, order…" value={q} onChange={e => setQ(e.target.value)} aria-label="Global search" />
+            {hits.length > 0 && <ul className="hits">{hits.map(h => <li key={h.k}><button onClick={() => go(h.to)}><i>{h.type}</i><b>{h.title}</b><small>{h.sub}</small></button></li>)}</ul>}
+          </div>
+          <Bell go={go} />
+          <ThemeToggle />
+          <button type="button" className="themebtn me-btn" aria-label={`${user.name} — switch salesman`} title="Not you? Switch" onClick={() => { try { localStorage.removeItem(SM_KEY) } catch { /* ignore */ } setUserId('u1') }}>{user.name.split(' ').map(w => w[0]).join('').slice(0, 2)}</button>
+        </div>
+        <main><Cur go={go} key={user.id + ':' + visit} /></main>
+      </div>
+      <nav className="tabbar" aria-label="Main">{SM_TABS.map(([id, label]) => { const n = NAV.find(x => x.id === id); const on = page === id || (id === 'sales' && page === 'sales')
+        return <a key={id} href={'#' + id} className={on ? 'on' : ''} onClick={e => { e.preventDefault(); go(id) }}><Icon d={id === 'partners' ? 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M17 3.5a4 4 0 0 1 0 7.5M22 21v-1a6 6 0 0 0-4-5.6' : n.icon} /><span>{label}</span></a> })}</nav>
+      {toast && <div className={`toast ${toast.ok ? '' : 'bad'}`} role="status">{toast.text}</div>}
+    </div>
+  )
   return (
     <div className={`shell ${menu ? 'menu-open' : ''}`}>
       <nav className="side">

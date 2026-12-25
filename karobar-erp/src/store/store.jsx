@@ -33,9 +33,20 @@ const migrate = st => {
   return { ...st, ...pur, trips: st.trips || seedTrips(st), reminders: st.reminders || [], notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
 }
 
-function load() {
-  try { const raw = localStorage.getItem(KEY); if (raw) { const st = JSON.parse(raw); if (!st.salesmen) st.salesmen = seedSalesmen(); return migrate(st) } } catch { /* storage blocked */ }
+// saved JSON (or nothing) → a ready state. The phone app passes what it read from its own storage.
+export function hydrate(raw) {
+  try { if (raw) { const st = JSON.parse(raw); if (!st.salesmen) st.salesmen = seedSalesmen(); return migrate(st) } } catch { /* bad or old data */ }
   return migrate(makeSeed())
+}
+function load() {
+  let raw = null; try { raw = localStorage.getItem(KEY) } catch { /* storage blocked */ }
+  return hydrate(raw)
+}
+export const STORE_KEY = KEY
+// web default: the browser's localStorage. The phone app passes its own { save, saveUser }.
+const webPersist = {
+  save: st => { try { localStorage.setItem(KEY, JSON.stringify(st)) } catch { /* ignore */ } },
+  saveUser: id => { try { localStorage.setItem(KEY + ':user', id) } catch { /* ignore */ } },
 }
 
 
@@ -92,15 +103,15 @@ function saveOneItem(s, item) {
   return code + ' added'
 }
 
-export function StoreProvider({ children }) {
-  const [state, setState] = useState(load)
-  const [userId, setUserId] = useState(() => { try { return localStorage.getItem(KEY + ':user') || 'u1' } catch { return 'u1' } })
+export function StoreProvider({ children, initialState, initialUser, persist = webPersist }) {
+  const [state, setState] = useState(() => initialState || load())
+  const [userId, setUserId] = useState(() => { if (initialUser) return initialUser; try { return localStorage.getItem(KEY + ':user') || 'u1' } catch { return 'u1' } })
   const [toast, setToast] = useState(null)
   const user = users(state).find(u => u.id === userId) || USERS[0]
   setDateMode(state.company.dateMode) // every date on screen follows the company's BS / AD choice
 
-  useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(state)) } catch { /* ignore */ } }, [state])
-  useEffect(() => { try { localStorage.setItem(KEY + ':user', userId) } catch { /* ignore */ } }, [userId])
+  useEffect(() => { persist.save(state) }, [state])
+  useEffect(() => { persist.saveUser(userId) }, [userId])
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3200); return () => clearTimeout(t) }, [toast])
 
   // every action: clone, mutate the draft, log it. Throwing an Error shows it as a toast.
@@ -118,7 +129,7 @@ export function StoreProvider({ children }) {
   }, [user])
 
   const actions = useMemo(() => makeActions(run, user), [run, user])
-  const value = { state, user, setUserId, actions, toast, reset: () => { setState(migrate(makeSeed())); setToast({ ok: true, text: 'Demo data reset' }) } }
+  const value = { state, user, setUserId, actions, toast, setToast, reset: () => { setState(migrate(makeSeed())); setToast({ ok: true, text: 'Demo data reset' }) } }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 

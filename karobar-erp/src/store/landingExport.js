@@ -28,17 +28,18 @@ export async function exportLandingExcel(s, imp, costOnly) {
   if (!costOnly) {
     const x = sheet()
     x.S(1, 0, `${imp.no} — custom sheet`); x.S(2, 0, `Vendor: ${sup}`); x.S(3, 0, `Exchange rate ₹1 = Rs ${L.rate}`)
-    const head = ['Part', 'Name', 'Qty', '₹ rate', '₹ amount', 'NPR value', ...costs.map(e => e.name), '+ costs', 'Landed total', 'Landed / pc', 'Selling', 'Margin %']
+    const head = ['Part no', 'Description', 'HSN code', 'Qty', 'Rate (INR)', 'Amount (INR)', 'Amount (NPR)', ...costs.map(e => e.name), '+ costs', 'Landed total', 'Landed / pc', 'Selling', 'Margin %']
     head.forEach((h, c) => x.S(5, c, h))
     const k = costs.length, R0 = 6
-    L.rows.forEach((r, i) => { const R = R0 + i, it = I[r.itemId]
-      x.S(R, 0, it?.code); x.S(R, 1, it?.name); x.N(R, 2, r.qty); x.N(R, 3, r.inrRate, NUM2); x.F(R, 4, `C${R}*D${R}`, NUM2); x.F(R, 5, `E${R}*${L.rate}`)
-      costs.forEach((e, j) => x.N(R, 6 + j, r.vals[e.name]))
-      x.F(R, 6 + k, k ? `SUM(${C(6)}${R}:${C(5 + k)}${R})` : '0'); x.F(R, 7 + k, `F${R}+${C(6 + k)}${R}`); x.F(R, 8 + k, `IF(C${R},${C(7 + k)}${R}/C${R},0)`, NUM2)
-      x.N(R, 9 + k, it?.price); x.F(R, 10 + k, `IF(${C(9 + k)}${R},(${C(9 + k)}${R}-${C(8 + k)}${R})/${C(9 + k)}${R}*100,0)`, '0.0') })
+    const line = id => imp.lines.find(l => l.itemId === id) || {}
+    L.rows.forEach((r, i) => { const R = R0 + i, it = I[r.itemId], ln = line(r.itemId)
+      x.S(R, 0, it?.code); x.S(R, 1, ln.desc || it?.name); x.S(R, 2, ln.hsn || ''); x.N(R, 3, r.qty); x.N(R, 4, r.inrRate, NUM2); x.F(R, 5, `D${R}*E${R}`, NUM2); x.F(R, 6, `F${R}*${L.rate}`)
+      costs.forEach((e, j) => x.N(R, 7 + j, r.vals[e.name]))
+      x.F(R, 7 + k, k ? `SUM(${C(7)}${R}:${C(6 + k)}${R})` : '0'); x.F(R, 8 + k, `G${R}+${C(7 + k)}${R}`); x.F(R, 9 + k, `IF(D${R},${C(8 + k)}${R}/D${R},0)`, NUM2)
+      x.N(R, 10 + k, it?.price); x.F(R, 11 + k, `IF(${C(10 + k)}${R},(${C(10 + k)}${R}-${C(9 + k)}${R})/${C(10 + k)}${R}*100,0)`, '0.0') })
     const T = R0 + L.rows.length
-    x.S(T, 0, 'Total'); [2, 4, 5, ...costs.map((_, j) => 6 + j), 6 + k, 7 + k].forEach(c => x.F(T, c, `SUM(${C(c)}${R0}:${C(c)}${T - 1})`))
-    XLSX.utils.book_append_sheet(wb, x.done([{ wch: 14 }, { wch: 28 }, ...head.slice(2).map(() => ({ wch: 13 }))]), 'Custom sheet')
+    x.S(T, 0, 'Total'); [3, 5, 6, ...costs.map((_, j) => 7 + j), 7 + k, 8 + k].forEach(c => x.F(T, c, `SUM(${C(c)}${R0}:${C(c)}${T - 1})`))
+    XLSX.utils.book_append_sheet(wb, x.done([{ wch: 14 }, { wch: 28 }, { wch: 11 }, ...head.slice(3).map(() => ({ wch: 13 }))]), 'Custom sheet')
   }
   const y = sheet()
   y.S(1, 0, `${imp.no} — costs`); ['Cost', 'Amount (Rs)', 'Duty %', 'Spread by', 'Treated as'].forEach((h, c) => y.S(3, c, h))
@@ -55,10 +56,10 @@ export function landingPrintHtml(s, imp, costOnly) {
   const { L, I, sup, costs, vat } = build(s, imp)
   const esc = v => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   const m = (v, d = 0) => (+v || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: d })
-  const row = (cells, cls = '') => `<tr class="${cls}">${cells.map((c, i) => `<td class="${i < 2 ? 'l' : 'r'}">${c}</td>`).join('')}</tr>`
-  const parts = `<table><tr>${['Part', 'Name', 'Qty', '₹ rate', '₹ amount', 'NPR value', ...costs.map(e => e.name), '+ costs', 'Landed total', 'Landed / pc'].map(h => `<th>${esc(h)}</th>`).join('')}</tr>` +
-    L.rows.map(r => row([esc(I[r.itemId]?.code), esc(I[r.itemId]?.name), m(r.qty), m(r.inrRate, 2), m(r.qty * r.inrRate, 2), m(r.value), ...costs.map(e => m(r.vals[e.name])), m(r.share), m(r.total), m(r.unit, 2)])).join('') +
-    row(['Total', '', m(L.rows.reduce((a, r) => a + r.qty, 0)), '', '', m(L.goods), ...costs.map(e => m(L.colTotals[e.name])), m(L.capitalised), m(L.total), ''], 'tot') + '</table>'
+  const row = (cells, cls = '') => `<tr class="${cls}">${cells.map((c, i) => `<td class="${i < 3 ? 'l' : 'r'}">${c}</td>`).join('')}</tr>`
+  const parts = `<table><tr>${['Part no', 'Description', 'HSN code', 'Qty', 'Rate (INR)', 'Amount (INR)', 'Amount (NPR)', ...costs.map(e => e.name), '+ costs', 'Landed total', 'Landed / pc'].map(h => `<th>${esc(h)}</th>`).join('')}</tr>` +
+    L.rows.map(r => { const ln = imp.lines.find(l => l.itemId === r.itemId) || {}; return row([esc(I[r.itemId]?.code), esc(ln.desc || I[r.itemId]?.name), esc(ln.hsn || ''), m(r.qty), m(r.inrRate, 2), m(r.qty * r.inrRate, 2), m(r.value), ...costs.map(e => m(r.vals[e.name])), m(r.share), m(r.total), m(r.unit, 2)]) }).join('') +
+    row(['Total', '', '', m(L.rows.reduce((a, r) => a + r.qty, 0)), '', m(L.rows.reduce((a, r) => a + r.qty * r.inrRate, 0), 2), m(L.goods), ...costs.map(e => m(L.colTotals[e.name])), m(L.capitalised), m(L.total), ''], 'tot') + '</table>'
   const all = [...costs, ...vat]
   const cost = `<table><tr><th>Cost</th><th>Treated as</th><th>Spread by</th><th>Amount (Rs)</th></tr>` +
     all.map(e => row([esc(e.name) + (e.pct ? ` (${esc(e.pct)}%)` : ''), isInputVat(e) ? 'Input VAT' : 'Stock cost', isInputVat(e) ? '—' : basisName(costBasis(imp, e)), m(e.amt)])).join('') +

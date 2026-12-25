@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { SALESMAN_APP } from '../lib/app.js'
 import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '../store/store.jsx'
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging } from '../store/calc.js'
@@ -30,9 +31,11 @@ function withCustomer(s, d, pid) {
 
 // what the customer has bought, owes and paid — shown while taking an order
 function CustomerHistory({ cust }) {
-  const { state: s } = useStore()
+  const { state: s, user } = useStore()
   const v = s.company.vat, I = itemMap(s)
-  const docs = s.docs.filter(d => d.partnerId === cust.id && d.opening == null && ['SO', 'INV', 'SR'].includes(d.kind)).sort((a, b) => b.date.localeCompare(a.date))
+  // salesmen see only orders that have been approved or acted on, not ones still waiting for approval
+  const waiting = d => d.kind === 'SO' && curStep(s, d)?.kind === 'review'
+  const docs = s.docs.filter(d => d.partnerId === cust.id && d.opening == null && ['SO', 'INV', 'SR'].includes(d.kind) && !(user.role === 'Salesman' && waiting(d))).sort((a, b) => b.date.localeCompare(a.date))
   const ag = aging(s, cust.id), old = ag['61-90'] + ag['90+']
   const lastPay = s.payments.filter(p => p.kind === 'in' && p.partnerId === cust.id).sort((a, b) => b.date.localeCompare(a.date))[0]
   const lastVisit = s.visits.filter(x => x.partnerId === cust.id && x.out).sort((a, b) => (b.date + b.in).localeCompare(a.date + a.in))[0]
@@ -58,6 +61,9 @@ function CustomerHistory({ cust }) {
 }
 
 const canInvoice = r => ['Owner', 'Billing'].includes(r)
+// a tapped phone notification leaves the order to open here
+const peekPushOpen = () => { try { return sessionStorage.getItem('karobar-open') } catch { return null } }
+const takePushOpen = () => { const id = peekPushOpen(); try { sessionStorage.removeItem('karobar-open') } catch { /* ignore */ } return id }
 
 // Sales module shell — same layout as Purchase: Customers · Quotes · Sales Orders · Challans · Invoices · Returns
 const MENU = [['customers', 'Customers'], ...TABS.map(([k, l]) => [k, { QT: 'Quotations', SO: 'Sales Orders', DC: 'Sales Challans', INV: 'Sales Invoices', SR: 'Sales Returns' }[k]])]
@@ -72,12 +78,14 @@ export default function Sales({ go, start }) {
     const p = peekIntent()
     const byIntent = { 'new-qt': 'QT', 'new-inv': 'INV', 'new-sr': 'SR', 'pending-owner': 'SO', 'to-bill': 'SO', 'to-pick': 'SO', 'new-so': 'SO' }[p]
     if (byIntent) return byIntent
-    if (typeof p === 'string' && p.startsWith('open:')) return 'SO' // opened from a notification
+    if ((typeof p === 'string' && p.startsWith('open:')) || peekPushOpen()) return 'SO' // opened from a notification
     let saved = null; try { saved = localStorage.getItem(KEY) } catch { /* ignore */ }
     if (saved && menu.some(([id]) => id === saved)) return saved
     return user.role === 'Billing' ? 'DC' : 'SO'
   })
   useEffect(() => { try { localStorage.setItem(KEY, view) } catch { /* ignore */ } }, [view])
+  // salesman phone app: the Orders tab is just his sales orders, the Customers tab just his customers
+  if (SALESMAN_APP) return start === 'customers' ? <Customers go={go} key={'c' + user.id} /> : <SalesDocs tab="SO" setTab={() => {}} key={'d' + user.id} />
   return <>
     <nav className="subnav" aria-label="Sales">
       {menu.map(([id, l]) => <button key={id} type="button" className={view === id ? 'on' : ''} onClick={() => setView(id)}>{l}</button>)}
@@ -94,7 +102,7 @@ function SalesDocs({ tab, setTab }) {
   const [q, setQ] = useState('')
   const [filter, setFilter] = useState({ 'pending-owner': 'Pending Owner', 'to-bill': 'To Bill', 'to-pick': 'To Pick' }[init] || def)
   const [edit, setEdit] = useState(() => init === 'new-so' ? withCustomer(s, blank('SO'), takeOrderFor()) : init === 'new-qt' ? blank('QT') : init === 'new-inv' && canInvoice(user.role) ? blank('INV') : null)
-  const [view, setView] = useState(() => takeIntentPrefix('open:')), [ret, setRet] = useState(init === 'new-sr' ? {} : null), [openList, setOpenList] = useState(false)
+  const [view, setView] = useState(() => takeIntentPrefix('open:') || takePushOpen()), [ret, setRet] = useState(init === 'new-sr' ? {} : null), [openList, setOpenList] = useState(false)
   const P = partnerMap(s), v = s.company.vat, month = todayISO().slice(0, 7), today = todayISO()
   const mine = d => user.role !== 'Salesman' || d.salesmanId === user.id
   const qtStatus = d => d.status === 'Open' && d.validTill && d.validTill < today ? 'Expired' : d.status
@@ -126,7 +134,7 @@ function SalesDocs({ tab, setTab }) {
       </div>
     </div>
 
-    <div className="stats">{tiles.map(([k, l, n, val]) => <button key={k} className={'stat click' + (tab === k ? ' sel' : '')} onClick={() => { setTab(k); setQ(''); if (k === 'SO') setOpenList(true) }} title={k === 'SO' ? 'Show the open orders with amounts' : undefined}><span className="lab">{l}</span><b>{n}</b><small>{val}</small></button>)}</div>
+    <div className="stats">{tiles.filter(([k]) => !SALESMAN_APP || k === 'SO').map(([k, l, n, val]) => <button key={k} className={'stat click' + (tab === k ? ' sel' : '')} onClick={() => { setTab(k); setQ(''); if (k === 'SO') setOpenList(true) }} title={k === 'SO' ? 'Show the open orders with amounts' : undefined}><span className="lab">{l}</span><b>{n}</b><small>{val}</small></button>)}</div>
 
     {tab === 'SO' && <div className="chips">{['all', ...orderStatuses(s), 'Rejected'].map(st => <button key={st} className={filter === st ? 'on' : ''} onClick={() => setFilter(st)}>{st === 'all' ? 'All' : st}{st !== 'all' && st !== 'Invoiced' && <i>{counts(st)}</i>}</button>)}</div>}
     <Search value={q} onChange={setQ} placeholder={`Filter ${NAME[tab]}s by number or customer`} />
@@ -262,7 +270,7 @@ function DocView({ id, onClose, onEdit, onReturn }) {
       <thead><tr><th>Part</th>{showStock && <th className="r">In stock</th>}<th className="r">Qty</th>{showPrices && <><th className="r">Rate</th><th className="r">Disc</th><th className="r">Amount</th></>}{d.kind === 'SR' && <th>Condition</th>}</tr></thead>
       <tbody>{d.lines.map(l => { const it = I[l.itemId], here = it?.stock[d.godown] || 0, all = it ? totalStock(it) : 0, want = qty[l.itemId] !== undefined && qty[l.itemId] !== '' ? +qty[l.itemId] : l.qty
         return <tr key={l.itemId} className={showStock && here < want ? 'short' : ''}><td><b>{it?.code}</b> {it?.name}</td>
-        {showStock && <td className="r"><b>{fmtQty(here)}</b> <small className="muted">{godownName(s, d.godown)}</small>{all !== here && <><br /><small className="muted">{fmtQty(all)} all godowns</small></>}{here < want && <><br /><small className="bad">short {fmtQty(want - here)}</small></>}</td>}
+        {showStock && <td className="r stockcell"><b>{fmtQty(here)}</b> <small className="muted gname">{godownName(s, d.godown)}</small>{all !== here && <><br /><small className="muted">{fmtQty(all)} all godowns</small></>}{here < want && <><br /><small className="bad">short {fmtQty(want - here)}</small></>}</td>}
         <td className="r">{editing ? <input className="qtyin" type="number" min="0" step={it ? 1 / 10 ** unitOf(s, it).decimals : 1} value={qty[l.itemId] ?? l.qty} onChange={e => setQty(q => ({ ...q, [l.itemId]: e.target.value }))} aria-label={`Qty ${it?.code}`} />
           : fmtQty(l.qty)}{editing && qty[l.itemId] !== undefined && qty[l.itemId] !== '' && +qty[l.itemId] !== l.qty && <><br /><small className="muted">was {fmtQty(l.qty)}</small></>}</td>
         {showPrices && <><td className="r">{rs2(l.price)}</td><td className="r">{l.disc ? l.disc + '%' : '—'}</td><td className="r">{rs2(lineNet(l))}</td></>}

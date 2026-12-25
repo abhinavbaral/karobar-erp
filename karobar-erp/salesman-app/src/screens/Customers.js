@@ -1,0 +1,71 @@
+// Customers: the shops on the salesman's routes — what each owes, how overdue, and quick call / WhatsApp / map.
+import { useMemo, useState } from 'react'
+import { FlatList, ScrollView, View } from 'react-native'
+import { useStore } from '../../../src/store/store.jsx'
+import { customerBalance, visibleCustomers, aging, docTotals } from '../../../src/store/calc.js'
+import { rs, fmtDate } from '../../../src/lib/format.js'
+import { useNav } from '../nav.js'
+import { T, Btn, Card, Input, Chip, Row, Stat, Badge, Empty, owes, useTheme, s as S } from '../ui.js'
+import { call, whatsapp, mapTo, waitingApproval, statusTone } from '../helpers.js'
+
+export default function Customers() {
+  const { state: st, user } = useStore(), nav = useNav(), { c } = useTheme()
+  const [q, setQ] = useState(''), [f, setF] = useState('all')
+  const rows = useMemo(() => visibleCustomers(st, user).map(p => { const ag = aging(st, p.id); return { p, bal: customerBalance(st, p.id), old: ag['61-90'] + ag['90+'] } }), [st, user])
+  const list = rows.filter(r => f === 'all' || (f === 'due' ? r.old > 0 : r.p.creditLimit && r.bal > r.p.creditLimit))
+    .filter(r => !q || (r.p.name + ' ' + r.p.town).toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => b.old - a.old || b.bal - a.bal)
+  return <FlatList contentContainerStyle={S.page} data={list} keyExtractor={r => r.p.id} keyboardShouldPersistTaps="handled"
+    ListHeaderComponent={<View>
+      <T style={S.h1}>Customers</T>
+      <T mute>{rows.length} shops on your routes</T>
+      <Input style={{ marginTop: 12 }} placeholder="Search shop or town" value={q} onChangeText={setQ} accessibilityLabel="Search customers" />
+      <View style={[S.wrap, { marginTop: 10 }]}>
+        <Chip text="All" on={f === 'all'} onPress={() => setF('all')} />
+        <Chip text={`Over 60 days ${rows.filter(r => r.old > 0).length}`} on={f === 'due'} onPress={() => setF('due')} />
+        <Chip text={`Over limit ${rows.filter(r => r.p.creditLimit && r.bal > r.p.creditLimit).length}`} on={f === 'over'} onPress={() => setF('over')} />
+      </View>
+    </View>}
+    ListEmptyComponent={<Empty text="No shops match." />}
+    renderItem={({ item: { p, bal, old } }) => <Card onPress={() => nav.push('customer', { id: p.id })} accessibilityLabel={p.name}>
+      <View style={S.between}><T b style={{ flex: 1 }}>{p.name}</T><T b>{owes(rs, bal)}</T></View>
+      <View style={[S.between, { marginTop: 2 }]}><T mute size={13}>{p.town}{p.creditLimit ? ` · limit ${rs(p.creditLimit)}` : ''}</T>{old > 0 && <T size={13} color={c.alert}>{rs(old)} over 60 days</T>}</View>
+    </Card>} />
+}
+
+export function CustomerView({ id }) {
+  const { state: st } = useStore(), nav = useNav()
+  const p = st.partners.find(x => x.id === id)
+  if (!p) return <View style={S.page}><Empty text="Shop not found." /></View>
+  const bal = customerBalance(st, p.id), ag = aging(st, p.id), v = st.company.vat
+  const docs = st.docs.filter(d => d.partnerId === p.id && d.opening == null && ['SO', 'INV', 'SR'].includes(d.kind) && !waitingApproval(st, d)).sort((a, b) => b.date.localeCompare(a.date))
+  const pays = st.payments.filter(x => x.kind === 'in' && x.partnerId === p.id).sort((a, b) => b.date.localeCompare(a.date))
+  const NAME = { SO: 'Order', INV: 'Invoice', SR: 'Return' }
+  return <ScrollView contentContainerStyle={S.page}>
+    <T style={S.h1}>{p.name}</T>
+    <T mute>{p.town}{p.phone ? ' · ' + p.phone : ''}{p.pan ? ' · PAN ' + p.pan : ''}</T>
+    <Row style={{ marginTop: 12 }}>
+      <Btn small title="Call" onPress={() => call(p)} disabled={!p.phone} style={{ marginRight: 8 }} />
+      <Btn small title="WhatsApp" onPress={() => whatsapp(p)} disabled={!p.phone} style={{ marginRight: 8 }} />
+      <Btn small title="Map ↗" onPress={() => mapTo(st, p)} style={{ marginRight: 8 }} />
+      <Btn small kind="primary" title="New order" onPress={() => nav.push('newOrder', { partnerId: p.id })} />
+    </Row>
+    <View style={[S.wrap, { marginHorizontal: -4, marginTop: 12 }]}>
+      <Stat label="Balance" value={owes(rs, bal)} />
+      <Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'None'} />
+      <Stat label="0–30 days" value={rs(ag['0-30'])} />
+      <Stat label="31–60 days" value={rs(ag['31-60'])} />
+      <Stat label="61–90 days" value={rs(ag['61-90'])} tone={ag['61-90'] ? 'alert' : undefined} />
+      <Stat label="Over 90 days" value={rs(ag['90+'])} tone={ag['90+'] ? 'alert' : undefined} />
+    </View>
+    <T style={S.h2}>Recent orders and invoices</T>
+    {docs.slice(0, 10).map(d => <Card key={d.id} onPress={d.kind === 'SO' ? () => nav.push('order', { id: d.id }) : undefined} accessibilityLabel={d.no}>
+      <View style={S.between}><T b>{NAME[d.kind]} {d.no}</T><T b>{rs(docTotals(d, v).total)}</T></View>
+      <View style={[S.between, { marginTop: 4 }]}><T mute size={13}>{fmtDate(d.date)}</T><Badge tone={d.kind === 'SR' ? 'warn' : statusTone(d.status)} text={d.kind === 'INV' ? 'Invoiced' : d.kind === 'SR' ? 'Return' : d.status} /></View>
+    </Card>)}
+    {!docs.length && <Empty text="No orders or invoices yet." />}
+    <T style={S.h2}>Payments received</T>
+    {pays.slice(0, 6).map((x, i) => <View key={i} style={[S.between, { marginBottom: 6 }]}><T>{fmtDate(x.date)}</T><T b>{rs(x.amount)}</T></View>)}
+    {!pays.length && <T mute>No payments yet.</T>}
+  </ScrollView>
+}

@@ -1,5 +1,6 @@
 // Inventory: Karobar's parts list plus LekhaKhata's stock masters (Inventory Info):
 import { fyStart } from '../lib/bs.js'
+import { SALESMAN_APP } from '../lib/app.js'
 import { DateInput } from '../components/DateInput.jsx'
 // Stock Items (one at a time or Multiple), Stock Groups, Units, Godowns and the Stock Summary.
 import { useMemo, useState } from 'react'
@@ -27,8 +28,8 @@ export default function Inventory() {
   const [tab, setTab] = useState(() => takeIntent('new-item') ? 'new' : 'items')
   const can = EDIT.includes(user.role)
   return <div className="page">
-    <div className="ph"><div><h1>Inventory</h1></div></div>
-    <Tabs value={tab === 'new' ? 'items' : tab} onChange={setTab} tabs={[['items', 'Stock items'], ...(can ? [['multi', 'Multiple stock items']] : []), ['groups', 'Stock groups'], ['units', 'Units'], ['godowns', 'Godowns'], ['summary', 'Stock summary']]} />
+    <div className="ph"><div><h1>{SALESMAN_APP ? 'Stock' : 'Inventory'}</h1></div></div>
+    {!SALESMAN_APP && <Tabs value={tab === 'new' ? 'items' : tab} onChange={setTab} tabs={[['items', 'Stock items'], ...(can ? [['multi', 'Multiple stock items']] : []), ['groups', 'Stock groups'], ['units', 'Units'], ['godowns', 'Godowns'], ['summary', 'Stock summary']]} />}
     {(tab === 'items' || tab === 'new') && <Items startNew={tab === 'new'} />}
     {tab === 'multi' && can && <MultiItems />}
     {tab === 'groups' && <StockGroups />}

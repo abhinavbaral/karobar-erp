@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { SALESMAN_APP } from '../lib/app.js'
 import { useStore } from '../store/store.jsx'
 import { docTotals } from '../store/calc.js'
 import { rs, todayISO, sum } from '../lib/format.js'
@@ -71,7 +72,7 @@ function MyDay({ go }) {
   const [outcome, setOutcome] = useState('Order taken'), [km, setKm] = useState('')
   const trip = (s.trips || []).filter(x => x.salesmanId === user.id && x.date === today).slice(-1)[0], onTrip = trip && !trip.end
   return <div className="page narrow">
-    <div className="ph"><div><h1>My day</h1><p className="muted">{route ? `${route.name} · ${route.days.includes(dow) ? 'scheduled today' : 'not scheduled today'}` : 'No route assigned'}. This is the screen the salesman sees on his phone.</p></div></div>
+    <div className="ph"><div><h1>My day</h1><p className="muted">{route ? `${route.name} · ${route.days.includes(dow) ? 'scheduled today' : 'not scheduled today'}` : 'No route assigned'}{SALESMAN_APP ? '' : '. This is the screen the salesman sees on his phone.'}</p></div></div>
     <div className={'tripbar' + (onTrip ? ' on' : '')}>
       {onTrip ? <><span><b>On trip</b> since {trip.start}{trip.startKm != null && ` · start ${trip.startKm.toLocaleString('en-IN')} km`} · {vis.length} visit{vis.length === 1 ? '' : 's'}</span>
           <input type="number" min="0" placeholder="End km" value={km} onChange={e => setKm(e.target.value)} aria-label="Odometer at end" />

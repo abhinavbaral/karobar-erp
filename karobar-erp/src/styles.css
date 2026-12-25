@@ -447,3 +447,26 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #1d4
 .bscal-foot { display: flex; justify-content: space-between; margin-top: 8px; }
 .form3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 10px; }
 @media (max-width: 600px) { .notes { position: fixed; left: 8px; right: 8px; top: 64px; width: auto; } }
+/* inside the Android app: keep clear of notches and the gesture bar */
+.native .top { padding-top: max(10px, env(safe-area-inset-top)); }
+.native .side { padding-top: max(18px, env(safe-area-inset-top)); padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+.native .drawer { padding-bottom: env(safe-area-inset-bottom); }
+.native body, .native { -webkit-tap-highlight-color: transparent; }
+@media (max-width: 600px) { .stockcell .gname { display: none } .drawer .qtyin { width: 64px } .drawer .tbl td, .drawer .tbl th { padding-left: 6px; padding-right: 6px } }
+
+/* salesman phone app: no sidebar, bottom tabs */
+.smapp { display: block; }
+.smapp .main { min-height: 100vh; padding-bottom: calc(66px + env(safe-area-inset-bottom)); }
+.smapp .top { gap: 8px; }
+.smapp .gsearch { flex: 1; min-width: 0; }
+.me-btn { font: 700 14px var(--fh); background: var(--navy, #012766); color: #fff; border-color: transparent; }
+.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; display: grid; grid-template-columns: repeat(4, 1fr); background: var(--bg); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.tabbar a { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 0 9px; color: var(--mute); text-decoration: none; font-size: 12px; font-weight: 500; min-height: 56px; justify-content: center; }
+.tabbar a.on { color: var(--navy, #012766); font-weight: 700; }
+[data-theme="dark"] .tabbar a.on { color: #8fb4ff; }
+.smpick { min-height: 100vh; display: grid; place-items: center; background: var(--navy, #012766); padding: 20px; }
+.smpick-card { background: var(--bg); border-radius: 16px; padding: 24px; width: min(420px, 100%); display: grid; gap: 12px; }
+.smpick-card .brand b { color: var(--ink); } .smpick-card .brand small { color: var(--mute); }
+.smpick-list { display: grid; gap: 8px; }
+.smpick-list button { text-align: left; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 10px; padding: 14px; display: grid; gap: 2px; font: inherit; cursor: pointer; min-height: 56px; }
+.smpick-list button small { color: var(--mute); }

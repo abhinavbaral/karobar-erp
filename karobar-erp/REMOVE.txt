@@ -1,0 +1,6 @@
+Delete these (replaced by salesman-app/):
+android/
+android-salesman/
+capacitor.config.json
+ANDROID.md
+scripts/copy-salesman.mjs
