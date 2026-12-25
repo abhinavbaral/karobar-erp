@@ -16,11 +16,13 @@ import OrderEditor from './src/screens/OrderEditor.js'
 import Customers, { CustomerView } from './src/screens/Customers.js'
 import Stock from './src/screens/Stock.js'
 import Money from './src/screens/Money.js'
+import Reports, { Report, Earnings } from './src/screens/Reports.js'
+import { Bills, Receipts, InactiveItems, ProductSales } from './src/screens/Insight.js'
 
 const ME_KEY = 'karobar-salesman:me', THEME_KEY = 'karobar-salesman:theme'
-const TABS = [['day', 'My day', '◎'], ['orders', 'Orders', '▤'], ['money', 'Money', '₨'], ['customers', 'Customers', '◉'], ['stock', 'Stock', '▣']]
-const ROOTS = { day: MyDay, orders: Orders, money: Money, customers: Customers, stock: Stock }
-const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money }
+const TABS = [['day', 'My day', '◎'], ['orders', 'Orders', '▤'], ['money', 'Money', '₨'], ['customers', 'Shops', '◉'], ['reports', 'Reports', '▥'], ['stock', 'Stock', '▣']]
+const ROOTS = { day: MyDay, orders: Orders, money: Money, customers: Customers, reports: Reports, stock: Stock }
+const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money, bills: Bills, receipts: Receipts, inactiveItems: InactiveItems, report: Report, earnings: Earnings, productSales: ProductSales }
 
 // saving: the whole state as JSON, written a moment after the last change so typing stays smooth
 let saveTimer = null
@@ -140,7 +142,7 @@ function TabBar({ tab, onTab }) {
       {TABS.map(([id, label, icon]) => { const on = tab === id; return <Pressable key={id} onPress={() => onTab(id)} accessibilityRole="tab" accessibilityState={{ selected: on }} accessibilityLabel={label}
         style={{ flex: 1, alignItems: 'center', paddingVertical: 8 }}>
         <Text style={{ fontSize: 18, color: on ? c.navy : c.mute }}>{icon}</Text>
-        <Text style={{ fontSize: 12, marginTop: 2, color: on ? c.navy : c.mute, fontWeight: on ? '700' : '400' }}>{label}</Text>
+        <Text numberOfLines={1} style={{ fontSize: 11, marginTop: 2, color: on ? c.navy : c.mute, fontWeight: on ? "700" : "400" }}>{label}</Text>
       </Pressable> })}
     </View>
   </SafeAreaView>

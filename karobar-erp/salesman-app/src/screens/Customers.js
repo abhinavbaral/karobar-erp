@@ -6,7 +6,9 @@ import { customerBalance, visibleCustomers, aging, docTotals } from '../../../sr
 import { rs, fmtDate } from '../../../src/lib/format.js'
 import { useNav } from '../nav.js'
 import { T, Btn, Card, Input, Chip, Row, Stat, Badge, Empty, owes, useTheme, s as S } from '../ui.js'
-import { call, whatsapp, mapTo, waitingApproval, statusTone } from '../helpers.js'
+import { call, whatsapp, waitingApproval, statusTone } from '../helpers.js'
+import Insight from './Insight.js'
+import { bsLong } from '../../../src/lib/bs.js'
 import { stationName, stationOf } from '../../../src/store/field.js'
 
 export default function Customers() {
@@ -44,15 +46,18 @@ export function CustomerView({ id }) {
   const NAME = { SO: 'Order', INV: 'Invoice', SR: 'Return' }
   return <ScrollView contentContainerStyle={S.page}>
     <T style={S.h1}>{p.name}</T>
-    <T mute>{p.town} · {stationName(st, p)} station{p.phone ? ' · ' + p.phone : ''}{p.pan ? ' · PAN ' + p.pan : ''}</T>
+    <T mute>{[p.shopType, p.town, stationName(st, p) + ' station'].filter(Boolean).join(' · ')}</T>
     <Row style={{ marginTop: 12, flexWrap: 'wrap', rowGap: 8 }}>
       <Btn small title="Call" onPress={() => call(p)} disabled={!p.phone} style={{ marginRight: 8 }} />
       <Btn small title="WhatsApp" onPress={() => whatsapp(p)} disabled={!p.phone} style={{ marginRight: 8 }} />
-      <Btn small title="Map ↗" onPress={() => mapTo(st, p)} style={{ marginRight: 8 }} />
       <Btn small kind="primary" title="New order" onPress={() => nav.push('newOrder', { partnerId: p.id })} style={{ marginRight: 8 }} />
       <Btn small kind="primary" title="Collect" onPress={() => nav.push('money', { partnerId: p.id })} />
     </Row>
-    <View style={[S.wrap, { marginHorizontal: -4, marginTop: 12 }]}>
+    <T style={S.h2}>At a glance</T>
+    <Insight pid={p.id} />
+    <Details p={p} />
+    <T style={S.h2}>Dues by age</T>
+    <View style={[S.wrap, { marginHorizontal: -4 }]}>
       <Stat label="Balance" value={owes(rs, bal)} />
       <Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'None'} />
       <Stat label="0–30 days" value={rs(ag['0-30'])} />
@@ -70,4 +75,22 @@ export function CustomerView({ id }) {
     {pays.slice(0, 6).map((x, i) => <View key={i} style={[S.between, { marginBottom: 6 }]}><T>{fmtDate(x.date)}</T><T b>{rs(x.amount)}</T></View>)}
     {!pays.length && <T mute>No payments yet.</T>}
   </ScrollView>
+}
+
+// everything the salesman should know about the shop before he walks in
+function Details({ p }) {
+  const { state: st } = useStore(), { c } = useTheme()
+  const routes = (st.routes || []).filter(r => r.stops.includes(p.id))
+  const contact = [p.salutation, p.first, p.last].filter(Boolean).join(' ')
+  const rows = [
+    ['Owner / contact', contact], ['Phone', p.phone], ["Owner's mobile", p.ownerPhone], ['Shop type', p.shopType], ['Deals in', (p.segments || []).join(', ')],
+    ['Station', stationName(st, p)], ['On route', routes.map(r => r.name + ' (' + r.days.join(', ') + ')').join('; ')],
+    ['Weekly off', p.weeklyOff], ['Best time to visit', p.visitTime], ['Landmark', p.landmark],
+    ['Customer since', p.since ? bsLong(p.since) : ''], ['Credit days', p.terms ? p.terms + ' days' : ''], ['PAN / VAT', p.pan], ['Remarks', p.remarks],
+  ].filter(([, v]) => v)
+  return <Card style={{ marginTop: 6 }}>
+    <T b size={16} style={{ marginBottom: 6 }}>Shop details</T>
+    {rows.map(([k, v]) => <View key={k} style={{ flexDirection: 'row', paddingVertical: 5, borderTopWidth: 1, borderTopColor: c.line }}>
+      <T mute size={13} style={{ width: 128 }}>{k}</T><T size={13} style={{ flex: 1 }}>{v}</T></View>)}
+  </Card>
 }

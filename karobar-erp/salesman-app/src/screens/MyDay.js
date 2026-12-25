@@ -1,13 +1,15 @@
 // My day: work the route shop by shop (check in, take order, collect, check out), targets, dues, collections by station, top customers.
 import { useState } from 'react'
-import { ScrollView, View, Pressable } from 'react-native'
+import { ScrollView, View, Pressable, Modal } from 'react-native'
 import { useStore } from '../../../src/store/store.jsx'
 import { docTotals } from '../../../src/store/calc.js'
-import { rs, todayISO, sum } from '../../../src/lib/format.js'
+import { rs, todayISO, sum, fmtDate } from '../../../src/lib/format.js'
+import { bsLong } from '../../../src/lib/bs.js'
+import Insight from './Insight.js'
 import { useNav } from '../nav.js'
 import { T, Btn, Card, Input, Chip, Badge, Stat, Row, useTheme, s as S } from '../ui.js'
-import { OUTCOMES, todaysRoute, mapTo, mapRoute } from '../helpers.js'
-import { progress, thisMonthKey, thisFYKey, fieldCollections, byStation, topCustomers, toCollect, cashWith, periodRange } from '../../../src/store/field.js'
+import { OUTCOMES, todaysRoute } from '../helpers.js'
+import { progress, thisMonthKey, thisFYKey, fieldCollections, byStation, topCustomers, toCollect, cashWith, periodRange, stationName, inactiveCustomers, inactiveProducts, INACTIVE_DAYS, earningsTotal, WEEKDAYS } from '../../../src/store/field.js'
 import Pie from '../Pie.js'
 
 export default function MyDay() {
@@ -15,37 +17,42 @@ export default function MyDay() {
   const today = todayISO(), { route, scheduled } = todaysRoute(st, user)
   const vis = st.visits.filter(v => v.salesmanId === user.id && v.date === today), live = vis.find(v => !v.out)
   const orders = st.docs.filter(d => d.kind === 'SO' && d.salesmanId === user.id && d.date === today)
-  const [outcome, setOutcome] = useState(OUTCOMES[0])
+  const got = fieldCollections(st, user.id).filter(p => p.date === today)
+  const [outcome, setOutcome] = useState(OUTCOMES[0]), [showVisited, setShowVisited] = useState(false)
   const P = id => st.partners.find(p => p.id === id)
-  const left = (route?.stops || []).filter(id => !vis.some(v => v.partnerId === id && v.out))
+  const first = user.name.split(' ')[0], hour = new Date().getHours()
+  const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
 
   return <ScrollView contentContainerStyle={S.page} keyboardShouldPersistTaps="handled">
-    <T style={S.h1}>My day</T>
-    <T mute>{route ? `${route.name} · ${scheduled ? 'scheduled today' : 'not scheduled today'}` : 'No route assigned yet — ask the office.'}</T>
+    <T mute>{bsLong(today)}</T>
+    <T style={S.h1} accessibilityRole="header">Hello, {first} 👋</T>
+    <T mute>{hello}. {route ? `Today's route: ${route.name}${scheduled ? '' : ' (not scheduled today)'}` : 'No route assigned yet — ask the office.'}</T>
 
     <View style={[S.wrap, { marginHorizontal: -4, marginTop: 10 }]}>
-      <Stat label="Shops visited" value={`${vis.filter(v => v.out).length}/${route?.stops.length || 0}`} />
+      <Pressable onPress={() => setShowVisited(true)} accessibilityRole="button" accessibilityLabel={`Shops visited ${vis.filter(v => v.out).length} of ${route?.stops.length || 0}. Show list`} style={({ pressed }) => [{ flex: 1, minWidth: '30%', backgroundColor: c.chip, borderRadius: 10, padding: 10, margin: 4 }, pressed && { opacity: 0.7 }]}>
+        <T mute size={12}>Shops visited</T><T b size={16}>{vis.filter(v => v.out).length}/{route?.stops.length || 0}</T><T size={11} color={c.info}>View ›</T>
+      </Pressable>
       <Stat label="Orders today" value={`${orders.length} · ${rs(sum(orders, o => docTotals(o, st.company.vat).sub))}`} />
+      <Stat label="Collected today" value={rs(sum(got, p => p.amount))} />
+      <Pressable onPress={() => nav.push('earnings', {})} accessibilityRole="button" accessibilityLabel="Total earnings. Open" style={({ pressed }) => [{ flex: 1, minWidth: '30%', backgroundColor: c.navy, borderRadius: 10, padding: 10, margin: 4 }, pressed && { opacity: 0.8 }]}>
+        <T size={12} color="#dbe4ff">Total earnings</T><T b size={16} color="#fff">{rs(earningsTotal(st, user.id, thisMonthKey()).total)}</T><T size={11} color="#dbe4ff">this month · View ›</T>
+      </Pressable>
     </View>
 
-
-    {live && <Card style={{ borderColor: c.info, backgroundColor: c.infoBg }}>
+    {live && <Card style={{ borderColor: c.info, backgroundColor: c.infoBg, marginTop: 6 }}>
       <T>Checked in at <T b>{P(live.partnerId).name}</T> since {live.in}</T>
+      <T mute size={12} style={{ marginBottom: 8 }}>{stationName(st, P(live.partnerId))} station{P(live.partnerId).weeklyOff ? ' · closed ' + P(live.partnerId).weeklyOff : ''}</T>
+      <Insight pid={live.partnerId} />
       <T mute size={13} style={{ marginTop: 10, marginBottom: 6 }}>How did the visit go?</T>
       <View style={S.wrap}>{OUTCOMES.map(o => <Chip key={o} text={o} on={outcome === o} onPress={() => setOutcome(o)} />)}</View>
       <Row style={{ marginTop: 4 }}>
         <Btn title="Take order" style={{ flex: 1, marginRight: 8 }} onPress={() => nav.push('newOrder', { partnerId: live.partnerId })} />
+        <Btn title="Collect" style={{ flex: 1, marginRight: 8 }} onPress={() => nav.push('money', { partnerId: live.partnerId })} />
         <Btn kind="primary" title="Check out" style={{ flex: 1 }} onPress={() => actions.checkOut(live.id, outcome)} />
       </Row>
     </Card>}
 
-    <TargetsCard />
-    <CollectCard />
-
-    {route && left.length > 0 && <Pressable onPress={() => mapRoute(st, left)} accessibilityRole="link" style={{ marginVertical: 6 }}>
-      <T color={c.info} b>Open the rest of today's route in Google Maps ↗</T></Pressable>}
-
-    <T style={S.h2}>Route</T>
+    <T style={S.h2}>Today's route</T>
     {(route?.stops || []).map((pid, i) => {
       const p = P(pid), v = vis.find(x => x.partnerId === pid)
       return <Card key={pid} style={v && !v.out ? { borderColor: c.info } : null}>
@@ -55,20 +62,65 @@ export default function MyDay() {
           </View>
           <Pressable style={{ flex: 1 }} onPress={() => nav.push('customer', { id: pid })} accessibilityRole="button" accessibilityLabel={'Open ' + p.name}>
             <T b>{p.name}</T>
-            <T mute size={13}>{p.town}{v ? ` · in ${v.in}${v.out ? ' · out ' + v.out + ' · ' + v.outcome : ''}` : ''}</T>
+            <T mute size={13}>{stationName(st, p)}{v ? ` · in ${v.in}${v.out ? ' · out ' + v.out + ' · ' + v.outcome : ''}` : p.weeklyOff === WEEKDAYS[new Date().getDay()] ? ' · closed today' : ''}</T>
           </Pressable>
-          {v && !v.out && <Badge tone="info" text="Here now" />}
+          {v && !v.out ? <Badge tone="info" text="Here now" /> : !v && !live ? <Btn small kind="primary" title="Check in" onPress={() => actions.checkIn(user.id, pid)} /> : null}
         </Row>
-        {!v && <Row style={{ marginTop: 10, justifyContent: 'flex-end' }}>
-          <Btn small title="Map ↗" onPress={() => mapTo(st, p)} style={{ marginRight: 8 }} />
-          {!live && <Btn small kind="primary" title="Check in" onPress={() => actions.checkIn(user.id, pid)} />}
-        </Row>}
       </Card>
     })}
+    {!route && <T mute>No route yet.</T>}
 
+    <TargetsCard />
+    <CollectCard />
+    <Inactive />
     <StationPie />
     <TopFive />
+    <VisitedSheet open={showVisited} onClose={() => setShowVisited(false)} vis={vis} />
   </ScrollView>
+}
+
+// list of shops visited today
+function VisitedSheet({ open, onClose, vis }) {
+  const { state: st } = useStore(), { c } = useTheme(), nav = useNav()
+  return <Modal visible={open} transparent animationType="slide" onRequestClose={onClose}>
+    <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' }} onPress={onClose} accessibilityLabel="Close" />
+    <View style={{ backgroundColor: c.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, maxHeight: '70%' }}>
+      <View style={[S.between, { marginBottom: 10 }]}><T b size={18}>Shops visited today</T><Btn small title="Close" onPress={onClose} /></View>
+      <ScrollView>{vis.slice().sort((a, b) => a.in.localeCompare(b.in)).map(v => { const p = st.partners.find(x => x.id === v.partnerId)
+        return <Card key={v.id} onPress={() => { onClose(); nav.push('customer', { id: p.id }) }} accessibilityLabel={p.name}>
+          <View style={S.between}><T b style={{ flex: 1 }}>{p.name}</T>{v.out ? <Badge tone="ok" text="Done" /> : <Badge tone="info" text="Here now" />}</View>
+          <T mute size={13}>{stationName(st, p)} · in {v.in}{v.out ? ' · out ' + v.out : ''}</T>
+          {v.outcome ? <T size={13}>{v.outcome}</T> : null}
+        </Card> })}
+        {!vis.length && <T mute>No visits yet today.</T>}</ScrollView>
+    </View>
+  </Modal>
+}
+
+// customers who haven't bought, or parts that haven't sold on his routes, for N days
+function Inactive() {
+  const { state: st, user } = useStore(), nav = useNav(), { c } = useTheme()
+  const [what, setWhat] = useState('customers'), [days, setDays] = useState(60), [all, setAll] = useState(false)
+  const list = what === 'customers' ? inactiveCustomers(st, user.id, days) : inactiveProducts(st, user.id, days)
+  const shown = all ? list : list.slice(0, 6)
+  const since = x => x.since == null ? 'never' : x.since + ' days'
+  return <Card style={{ marginTop: 6 }}>
+    <View style={S.between}><T b size={16}>Inactive</T><T mute size={12}>{list.length} {what}</T></View>
+    <View style={[S.wrap, { marginTop: 8 }]}><Chip text="Customers" on={what === 'customers'} onPress={() => setWhat('customers')} /><Chip text="Products" on={what === 'products'} onPress={() => setWhat('products')} /></View>
+    <View style={S.wrap}>{INACTIVE_DAYS.map(d => <Chip key={d} text={d + 'd'} on={days === d} onPress={() => setDays(d)} />)}</View>
+    <T mute size={12} style={{ marginBottom: 6 }}>{what === 'customers' ? `Shops you go to with no bill for ${days}+ days` : `Parts in stock you haven't sold for ${days}+ days — tap one to see where the company sold it`}</T>
+    {shown.map(x => what === 'customers'
+      ? <Pressable key={x.p.id} onPress={() => nav.push('customer', { id: x.p.id })} accessibilityRole="button" accessibilityLabel={`${x.p.name}, no bill for ${since(x)}`} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: c.line }}>
+          <View style={S.between}><T style={{ flex: 1 }}>{x.p.name}</T><Badge tone={x.since == null || x.since > 180 ? 'alert' : 'warn'} text={since(x)} /></View>
+          <T mute size={12}>{x.station}{x.last ? ' · last bill ' + fmtDate(x.last) : ' · never billed'}{x.lastVisit ? ' · you visited ' + fmtDate(x.lastVisit) : ''}</T>
+        </Pressable>
+      : <Pressable key={x.item.id} onPress={() => nav.push('productSales', { itemId: x.item.id })} accessibilityRole="button" accessibilityLabel={`${x.item.code}, not sold by you for ${since(x)}. Show where it sold`} style={{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: c.line }}>
+          <View style={S.between}><T style={{ flex: 1 }}><T b>{x.item.code}</T> {x.item.name}</T><Badge tone={x.since == null || x.since > 180 ? 'alert' : 'warn'} text={since(x)} /></View>
+          <T mute size={12}>{x.stock} in stock{x.last ? ' · you last sold it ' + fmtDate(x.last) : ' · you have never sold it'} · <T size={12} color={c.info}>where it sold ›</T></T>
+        </Pressable>)}
+    {!list.length && <T mute>Nothing inactive for {days}+ days.</T>}
+    {list.length > 6 && <Btn small title={all ? 'Show less' : `Show all ${list.length}`} onPress={() => setAll(!all)} style={{ marginTop: 8 }} />}
+  </Card>
 }
 
 const short = n => n >= 1e7 ? (n / 1e7).toFixed(n >= 1e8 ? 0 : 1) + ' cr' : n >= 1e5 ? (n / 1e5).toFixed(n >= 1e6 ? 0 : 1) + ' L' : Math.round(n).toLocaleString('en-IN')

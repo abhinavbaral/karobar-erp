@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react'
-import { SALESMAN_APP } from '../lib/app.js'
 import { useStore } from '../store/store.jsx'
 import { docTotals } from '../store/calc.js'
 import { rs, todayISO, sum } from '../lib/format.js'
-import { Btn, Badge, Card } from '../components/ui.jsx'
+import { Btn, Badge, Card, Tabs } from '../components/ui.jsx'
+import { Collections, CashWithSalesmen, Cheques, FieldExpenses, Targets, Stations, Earnings } from './FieldMoney.jsx'
 import { TOWNS } from '../store/seed.js'
 import GoogleMap, { hasGoogleKey } from '../components/GoogleMap.jsx'
 import { latLngOf, gmapsPlace, gmapsRoute } from '../lib/geo.js'
@@ -19,13 +19,15 @@ function pos(s, pid) {
   return [base[0] + Math.cos(k * 2.1) * 3.2 * (k > 0), base[1] + Math.sin(k * 2.1) * 3.2 * (k > 0)]
 }
 
-export default function FieldSales({ go }) {
-  const { user } = useStore()
-  return user.role === 'Salesman' ? <MyDay go={go} /> : <Control />
+// office view of the field team. Salesmen themselves work in the phone app (salesman-app/).
+export default function FieldSales() {
+  return <Control />
 }
 
 function Control() {
   const { state: s, user } = useStore()
+  const [tab, setTab] = useState('today')
+  const waitExp = (s.fieldExpenses || []).filter(e => e.status === 'Pending').length, openChq = (s.payments || []).filter(p => p.cheque && p.cheque.status === 'In hand').length
   const today = todayISO(), sms = salesmen(s, true)
   const vis = s.visits.filter(v => v.date === today)
   const W = 100, H = 92
@@ -35,7 +37,10 @@ function Control() {
   const lines = useMemo(() => sms.map(u => ({ id: u.id, color: smColor(s, u.id), path: vis.filter(v => v.salesmanId === u.id).sort((a, b) => a.in.localeCompare(b.in)).map(v => latLngOf(s, P(v.partnerId))).filter(Boolean) })).filter(l => l.path.length > 1), [s])
 
   return <div className="page">
-    <div className="ph"><div><h1>Field sales</h1><p className="muted">Today's trips and check-ins. Routes are set up under each salesman's Territory.</p></div></div>
+    <div className="ph"><div><h1>Field sales</h1><p className="muted">Trips, check-ins and the salesmen's money — collections by station, cash they hold, cheques, expenses and targets.</p></div></div>
+    <Tabs value={tab} onChange={setTab} tabs={[['today', 'Today'], ['collections', 'Collections'], ['cash', 'Cash with salesmen'], ['cheques', 'Cheques' + (openChq ? ` (${openChq})` : '')], ['expenses', 'Field expenses' + (waitExp ? ` (${waitExp})` : '')], ['targets', 'Targets'], ['earnings', 'Earnings'], ['stations', 'Stations']]} />
+    {tab === 'collections' && <Collections />}{tab === 'cash' && <CashWithSalesmen />}{tab === 'cheques' && <Cheques />}{tab === 'expenses' && <FieldExpenses />}{tab === 'targets' && <Targets />}{tab === 'stations' && <Stations />}{tab === 'earnings' && <Earnings />}
+    {tab === 'today' && <>
     <CommandCentre />
     <div className="grid g-main">
       <Card title="Jhapa & Ilam — visits today" className="mapcard">
@@ -61,61 +66,33 @@ function Control() {
           </div> })}
       </Card>
     </div>
+  </>}
   </div>
 }
 
-function MyDay({ go }) {
-  const { state: s, user, actions } = useStore()
-  const today = todayISO(), dow = DAYS[new Date().getDay()]
-  const routes = s.routes.filter(r => r.salesmanId === user.id), route = routes.find(r => r.days.includes(dow)) || routes[0]
-  const vis = s.visits.filter(v => v.salesmanId === user.id && v.date === today), live = vis.find(v => !v.out)
-  const [outcome, setOutcome] = useState('Order taken'), [km, setKm] = useState('')
-  const trip = (s.trips || []).filter(x => x.salesmanId === user.id && x.date === today).slice(-1)[0], onTrip = trip && !trip.end
-  return <div className="page narrow">
-    <div className="ph"><div><h1>My day</h1><p className="muted">{route ? `${route.name} · ${route.days.includes(dow) ? 'scheduled today' : 'not scheduled today'}` : 'No route assigned'}{SALESMAN_APP ? '' : '. This is the screen the salesman sees on his phone.'}</p></div></div>
-    <div className={'tripbar' + (onTrip ? ' on' : '')}>
-      {onTrip ? <><span><b>On trip</b> since {trip.start}{trip.startKm != null && ` · start ${trip.startKm.toLocaleString('en-IN')} km`} · {vis.length} visit{vis.length === 1 ? '' : 's'}</span>
-          <input type="number" min="0" placeholder="End km" value={km} onChange={e => setKm(e.target.value)} aria-label="Odometer at end" />
-          <Btn onClick={() => actions.endTrip(trip.id, km) && setKm('')}>End trip</Btn></>
-        : <><span>{trip ? <>Trip ended at {trip.end}{trip.endKm != null && trip.startKm != null && ` · ${trip.endKm - trip.startKm} km`}</> : 'Start your trip before the first shop.'}</span>
-          <input type="number" min="0" placeholder="Start km" value={km} onChange={e => setKm(e.target.value)} aria-label="Odometer at start" />
-          <Btn kind="primary" onClick={() => actions.startTrip(user.id, km) && setKm('')}>{trip ? 'Start another trip' : 'Start trip'}</Btn></>}
-    </div>
-    {live && <div className="live">
-      <p>Checked in at <b>{s.partners.find(p => p.id === live.partnerId).name}</b> since {live.in}</p>
-      <div className="row"><select value={outcome} onChange={e => setOutcome(e.target.value)} aria-label="Visit outcome">{['Order taken', 'Collected payment', 'No order — stock full', 'Shop closed', 'Complaint / return'].map(o => <option key={o}>{o}</option>)}</select>
-        <Btn onClick={() => { setOrderFor(live.partnerId); go('sales', 'new-so') }}>Take order</Btn><Btn kind="primary" onClick={() => actions.checkOut(live.id, outcome)}>Check out</Btn></div>
-    </div>}
-    {route && <p><a className="maplink" href={gmapsRoute(route.stops.filter(id => !vis.some(v => v.partnerId === id && v.out)).map(id => latLngOf(s, s.partners.find(x => x.id === id))))} target="_blank" rel="noreferrer">Open the rest of today's route in Google Maps ↗</a></p>}
-    <ol className="myroute">{(route?.stops || []).map((pid, i) => { const p = s.partners.find(x => x.id === pid), v = vis.find(x => x.partnerId === pid); return <li key={pid} className={v ? (v.out ? 'done' : 'now') : ''}>
-      <span className="n">{i + 1}</span><div><b>{p.name}</b><small className="muted">{p.town}{v && ` · in ${v.in}${v.out ? ' · out ' + v.out + ' · ' + v.outcome : ''}`}</small></div>
-      {!v && <a className="maplink sm" href={gmapsPlace(latLngOf(s, p), p.name)} target="_blank" rel="noreferrer" aria-label={'Directions to ' + p.name}>Map ↗</a>}
-      {!v && !live && onTrip && <Btn kind="primary" className="sm" onClick={() => actions.checkIn(user.id, pid)}>Check in</Btn>}
-    </li> })}</ol>
-  </div>
-}
 
 // owner / supervisor: where every salesman is right now, and today's activity as it happens
 function CommandCentre() {
   const { state: s } = useStore()
   const today = todayISO(), sms = salesmen(s, true), P = id => s.partners.find(x => x.id === id)
-  const trips = (s.trips || []).filter(x => x.date === today), vis = s.visits.filter(v => v.date === today)
+  const vis = s.visits.filter(v => v.date === today)
+  const coll = (s.payments || []).filter(p => p.salesmanId && p.date === today)
   const orders = s.docs.filter(d => d.kind === 'SO' && d.date === today)
   const cards = sms.map(u => {
-    const tr = trips.filter(x => x.salesmanId === u.id).slice(-1)[0], vs = vis.filter(v => v.salesmanId === u.id), live = vs.find(v => !v.out), os = orders.filter(o => o.salesmanId === u.id)
+    const vs = vis.filter(v => v.salesmanId === u.id).sort((a, b) => a.in.localeCompare(b.in)), live = vs.find(v => !v.out), os = orders.filter(o => o.salesmanId === u.id), cs = coll.filter(p => p.salesmanId === u.id), last = vs[vs.length - 1]
     const route = s.routes.find(r => r.salesmanId === u.id)
-    const status = live ? `At ${P(live.partnerId)?.name} since ${live.in}` : tr && !tr.end ? 'On the road' : tr ? `Trip ended ${tr.end}` : 'Not started'
-    const tone = live ? 'ok' : tr && !tr.end ? 'info' : tr ? 'mute' : 'warn'
-    return { u, tr, vs, os, status, tone, planned: route?.stops.length || 0 } })
+    const status = live ? `At ${P(live.partnerId)?.name} since ${live.in}` : last ? `Last out ${last.out} — ${P(last.partnerId)?.name}` : 'No visit yet'
+    const tone = live ? 'ok' : last ? 'info' : 'warn'
+    return { u, vs, os, cs, status, tone, planned: route?.stops.length || 0 } })
   const feed = [
-    ...trips.flatMap(x => [{ t: x.start, sid: x.salesmanId, text: 'started the trip' + (x.startKm != null ? ` at ${x.startKm.toLocaleString('en-IN')} km` : '') }, ...(x.end ? [{ t: x.end, sid: x.salesmanId, text: 'ended the trip' + (x.endKm != null && x.startKm != null ? ` · ${x.endKm - x.startKm} km` : '') }] : [])]),
+    ...coll.map(p => ({ t: (p.at || '').slice(11), sid: p.salesmanId, text: `collected ${rs(p.amount)} ${p.mode === 'Cheque' ? 'cheque' : 'cash'} from ${P(p.partnerId)?.name} · ${p.no}` })),
     ...vis.flatMap(v => [{ t: v.in, sid: v.salesmanId, text: `checked in at ${P(v.partnerId)?.name}` }, ...(v.out ? [{ t: v.out, sid: v.salesmanId, text: `checked out of ${P(v.partnerId)?.name} — ${v.outcome}` }] : [])]),
     ...orders.filter(o => o.salesmanId).map(o => ({ t: o.approvals?.[0]?.at?.slice(11) || '', sid: o.salesmanId, text: `took order ${o.no} for ${P(o.partnerId)?.name} · ${rs(docTotals(o, s.company.vat).total)}` })),
   ].filter(e => e.t).sort((a, b) => b.t.localeCompare(a.t))
-  return <Card title="Command centre" action={<span className="muted small">Today · {cards.filter(c => c.tr && !c.tr.end).length} on the road · {vis.length} visits · {orders.length} orders</span>}>
-    <div className="cc-grid">{cards.map(({ u, tr, vs, os, status, tone, planned }) => <div key={u.id} className="cc" style={{ borderLeftColor: smColor(s, u.id) }}>
+  return <Card title="Command centre" action={<span className="muted small">Today · {vis.length} visits · {orders.length} orders · {rs(sum(coll, p => p.amount))} collected</span>}>
+    <div className="cc-grid">{cards.map(({ u, vs, os, cs, status, tone, planned }) => <div key={u.id} className="cc" style={{ borderLeftColor: smColor(s, u.id) }}>
       <b>{u.name}</b> <Badge tone={tone}>{status}</Badge>
-      <small className="muted">{tr ? `Trip ${tr.start}${tr.end ? '–' + tr.end : ''}${tr.endKm != null && tr.startKm != null ? ` · ${tr.endKm - tr.startKm} km` : ''}` : 'No trip today'} · {vs.length}/{planned} shops · {os.length} order{os.length === 1 ? '' : 's'} {os.length ? rs(sum(os, o => docTotals(o, s.company.vat).sub)) : ''}</small>
+      <small className="muted">{vs.length}/{planned} shops · collected {rs(sum(cs, p => p.amount))} · {os.length} order{os.length === 1 ? '' : 's'} {os.length ? rs(sum(os, o => docTotals(o, s.company.vat).sub)) : ''}</small>
     </div>)}</div>
     <h4>Live feed</h4>
     <ul className="feed">{feed.slice(0, 30).map((e, i) => <li key={i}><span className="t">{e.t}</span><i style={{ background: smColor(s, e.sid) }} /><b>{userName(s, e.sid)}</b> {e.text}</li>)}

@@ -1,5 +1,7 @@
 // Sales → Customers: balances, aging and the customer form (same layout as Purchase → Vendors)
 import { useMemo, useState } from 'react'
+import { DateInput } from '../components/DateInput.jsx'
+import { stationOf, stationName, SHOP_TYPE_LIST, SEGMENTS, WEEKDAYS } from '../store/field.js'
 import { useStore } from '../store/store.jsx'
 import { aging, customerBalance, docTotals, salesmen, userName, visibleCustomers } from '../store/calc.js'
 import { rs, short, fmtDate, sum, todayISO } from '../lib/format.js'
@@ -70,7 +72,7 @@ function Statement({ id, onClose, onEdit }) {
   let run = 0; entries.forEach(e => { run += e.dr - e.cr; e.bal = run })
   const orders = s.docs.filter(d => d.kind === 'SO' && d.partnerId === id && d.status !== 'Invoiced' && d.status !== 'Rejected')
   const phone = p.mobile || p.workPhone || p.billing?.phone || p.phone
-  return <Drawer wide title={p.name} sub={[p.town, areaOf(s, p)?.name, p.pan && 'PAN ' + p.pan, phone, (p.terms || 45) + '-day credit'].filter(Boolean).join(' · ')} onClose={onClose}>
+  return <Drawer wide title={p.name} sub={[p.town, stationName(s, p) + ' station', areaOf(s, p)?.name, p.pan && 'PAN ' + p.pan, phone, (p.terms || 45) + '-day credit'].filter(Boolean).join(' · ')} onClose={onClose}>
     <p className="row">{onEdit && <Btn onClick={() => onEdit(p)}>Edit customer</Btn>}<a className="maplink" href={gmapsPlace(latLngOf(s, p), p.name + ' ' + p.town)} target="_blank" rel="noreferrer">Open in Google Maps ↗</a></p>
     <div className="stats"><Stat label="Outstanding" value={rs(run)} /><Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'Not set'} /><Stat label="Over 60 days" value={rs(ag['61-90'] + ag['90+'])} tone={ag['61-90'] + ag['90+'] ? 'down' : ''} /></div>
     <Bars rows={B.map(k => ({ label: BL[k], value: ag[k] }))} fmt={rs} accent />
@@ -123,8 +125,16 @@ function CustomerForm({ cust, onDone }) {
 
     <Tabs value={tab} onChange={setTab} tabs={[['other', 'Other details'], ['address', 'Address'], ['remarks', 'Remarks']]} />
     {tab === 'other' && <section className="fblock">
+      <Row label="Shop type"><select value={f.shopType || ''} onChange={e => set('shopType', e.target.value)} aria-label="Shop type"><option value="">—</option>{SHOP_TYPE_LIST.map(x => <option key={x}>{x}</option>)}</select></Row>
+      <Row label="Deals in"><div className="checks row wrap gap">{SEGMENTS.map(x => <label key={x} className="check"><input type="checkbox" checked={(f.segments || []).includes(x)} onChange={e => set('segments', e.target.checked ? [...(f.segments || []), x] : (f.segments || []).filter(y => y !== x))} /> {x}</label>)}</div></Row>
+      <Row label="Owner's mobile"><input type="tel" value={f.ownerPhone || ''} onChange={e => set('ownerPhone', e.target.value)} aria-label="Owner's mobile" /></Row>
+      <Row label="Customer since"><DateInput value={f.since || ''} onChange={v => set('since', v)} aria-label="Customer since" /></Row>
+      <Row label="Weekly off"><select value={f.weeklyOff || ''} onChange={e => set('weeklyOff', e.target.value)} aria-label="Weekly off"><option value="">—</option>{WEEKDAYS.map(x => <option key={x}>{x}</option>)}</select></Row>
+      <Row label="Best time to visit"><select value={f.visitTime || ''} onChange={e => set('visitTime', e.target.value)} aria-label="Best time to visit"><option value="">—</option>{['Morning', 'Afternoon', 'Evening'].map(x => <option key={x}>{x}</option>)}</select></Row>
+      <Row label="Landmark"><input value={f.landmark || ''} onChange={e => set('landmark', e.target.value)} placeholder="e.g. near bus park" aria-label="Landmark" /></Row>
       <Row label="PAN / VAT no."><input value={f.pan} onChange={e => set('pan', e.target.value)} aria-label="PAN" /></Row>
       <Row label="Area"><input value={areaOf(s, { town: f.billing.city })?.name || (f.billing.city ? 'No sales region has ' + f.billing.city + ' yet' : 'Set from the billing city (Address tab)')} disabled aria-label="Area" /></Row>
+      <Row label="Station"><select value={f.stationPinned ? f.stationId || '' : ''} onChange={e => setF(x => ({ ...x, stationId: e.target.value, stationPinned: !!e.target.value }))} aria-label="Station"><option value="">{'From the town' + (stationOf(s, { town: f.billing.city }) ? ' — ' + stationOf(s, { town: f.billing.city }).name : '')}</option>{(s.stations || []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Row>
       <Row label="Salesman"><select value={f.salesmanId} onChange={e => set('salesmanId', e.target.value)} aria-label="Salesman"><option value="">Unassigned</option>{salesmen(s).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Row>
       <Row label="Credit limit"><div className="prefix"><span>NPR</span><input type="number" min="0" value={f.creditLimit} onChange={e => set('creditLimit', e.target.value)} aria-label="Credit limit" placeholder="Orders above this need owner approval" /></div></Row>
       <Row label="Credit days"><input type="number" min="0" value={f.terms} onChange={e => set('terms', e.target.value)} aria-label="Credit days" /></Row>

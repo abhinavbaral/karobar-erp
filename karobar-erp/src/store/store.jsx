@@ -7,7 +7,7 @@ import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCu
 import { todayISO, nowHM, setDateMode } from '../lib/format.js'
 import { orderRoute, routeOf, stepStatus, stepTitle, canActStep, routeError, enteredBy, placeOnRoute, DEFAULT_ROUTE, fmtQty } from './route.js'
 import { unitOf } from './stock.js'
-import { seedStations, seedField, cashWith, EXP_CATS, CHEQUE_STATES, stationOf } from './field.js'
+import { seedStations, seedField, cashWith, EXP_CATS, CHEQUE_STATES, stationOf, customerDetails, seedVisitsAndEarnings, EARN_TYPES } from './field.js'
 
 const KEY = 'karobar-erp-v1'
 const Ctx = createContext(null)
@@ -33,10 +33,11 @@ const migrate = st => {
   const pur = st.expenses ? {} : seedPurchase(todayISO())
   // stations: every customer belongs to one; field money (collections, expenses, handovers, targets) seeded once
   const stations = st.stations || seedStations(st.partners)
-  const partners = (st.partners || []).map(p => p.type === 'C' && !p.stationId ? { ...p, stationId: stationOf({ stations }, p)?.id || '' } : p)
+  const partners = (st.partners || []).map((p, i) => customerDetails(p.type === 'C' && !p.stationId ? { ...p, stationId: stationOf({ stations }, p)?.id || '' } : p, i))
   let field = {}
+  const more = st.earnings ? {} : (() => { const x = seedVisitsAndEarnings({ ...st, partners }); return { visits: [...x.visits, ...(st.visits || [])], earnings: x.earnings } })()
   if (!st.fieldExpenses) { const f = seedField({ ...st, partners, stations, seq }); field = { payments: [...(st.payments || []), ...f.payments], fieldExpenses: f.fieldExpenses, handovers: f.handovers, targets: f.targets }; seq.RC = f.rc; seq.FE = f.fe; seq.HO = f.ho }
-  return { ...st, ...pur, trips: undefined, reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], stations, partners, fieldExpenses: st.fieldExpenses || [], handovers: st.handovers || [], targets: st.targets || [], ...field, notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, FE: 1, HO: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
+  return { ...st, ...pur, trips: undefined, reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], stations, partners, fieldExpenses: st.fieldExpenses || [], handovers: st.handovers || [], targets: st.targets || [], earnings: st.earnings || [], ...field, ...more, notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, FE: 1, HO: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
 }
 
 // saved JSON (or nothing) → a ready state. The phone app passes what it read from its own storage.
@@ -390,6 +391,25 @@ function makeActions(run, user) {
         return `${q.no} sent to the supervisor — the credit note is made when it's approved`
       }
       return doReturn(s, r)
+    }),
+    // earnings the owner / supervisor enter for a salesman; he sees the total in his app
+    saveEarning: (e) => run('Earning saved', s => {
+      if (!['Owner', 'Supervisor'].includes(user.role)) throw new Error('Only the owner or the supervisor enters earnings')
+      if (!(s.salesmen || []).some(m => m.id === e.salesmanId)) throw new Error('Choose the salesman')
+      if (!EARN_TYPES.includes(e.type)) throw new Error('Choose what it is for')
+      if (!/^\d{4}-\d{2}$/.test(e.period || '')) throw new Error('Choose the month')
+      const amount = Math.round((+e.amount || 0) * 100) / 100
+      if (!(amount > 0)) throw new Error('Enter the amount')
+      const rec = { id: e.id || 'e' + Date.now(), salesmanId: e.salesmanId, period: e.period, type: e.type, amount, note: (e.note || '').trim(), by: user.name, at: todayISO() }
+      const i = s.earnings.findIndex(x => x.id === e.id)
+      if (i >= 0) s.earnings[i] = rec; else s.earnings.push(rec)
+      notify(s, [e.salesmanId], 'invoiced', `${e.type} Rs ${amount.toLocaleString('en-IN')} added to your earnings by ${user.name}`)
+      return `${e.type} of Rs ${amount.toLocaleString('en-IN')} saved for ${userName(s, e.salesmanId)}`
+    }),
+    deleteEarning: (id) => run('Earning removed', s => {
+      if (!['Owner', 'Supervisor'].includes(user.role)) throw new Error('Only the owner or the supervisor changes earnings')
+      s.earnings = s.earnings.filter(x => x.id !== id)
+      return 'Removed'
     }),
     // ── field money ──────────────────────────────────────────────────────────────
     // a salesman's collection: cash or cheque, gets a receipt no. at once; it sits with him until the office takes it in

@@ -2,7 +2,6 @@
 import { Linking } from 'react-native'
 import { godownList, mainGodown } from '../../src/store/stock.js'
 import { curStep } from '../../src/store/route.js'
-import { latLngOf, gmapsPlace, gmapsRoute } from '../../src/lib/geo.js'
 
 export const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const OUTCOMES = ['Order taken', 'Collected payment', 'No order — stock full', 'Shop closed', 'Complaint / return']
@@ -32,8 +31,6 @@ export const todaysRoute = (st, user) => {
 }
 
 export const open = url => Linking.openURL(url).catch(() => {})
-export const mapTo = (st, p) => { const ll = latLngOf(st, p); ll && open(gmapsPlace(ll, p.name)) }
-export const mapRoute = (st, ids) => { const pts = ids.map(id => latLngOf(st, st.partners.find(x => x.id === id))).filter(Boolean); pts.length && open(gmapsRoute(pts)) }
 
 export function phoneDigits(p) {
   const raw = String(p.phone || '').trim(), d = raw.replace(/\D/g, '')
