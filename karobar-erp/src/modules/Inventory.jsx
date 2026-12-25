@@ -11,8 +11,12 @@ import { godownList, godownName, mainGodown, unitList, unitOf, groupList, stockG
 import { rs, short, fmtDate, sum, num, todayISO } from '../lib/format.js'
 import { Btn, Badge, Drawer, Field, Search, Stat, Empty, Tabs } from '../components/ui.jsx'
 import { takeIntent } from '../lib/intent.js'
+import { StockIn, StockApprovals, pendingFor } from './StockFlow.jsx'
+import { STOCK_DECIDERS } from '../store/store.jsx'
 
-const EDIT = ['Owner', 'Store']
+// stock masters and opening stock are stock in: owner or supervisor. Godown transfers also by the store keeper.
+const EDIT = ['Owner', 'Supervisor']
+const TRANSFER = ['Owner', 'Supervisor', 'Store']
 const FY_START = fyStart()
 
 // ledgers an item's sales can count in: anything under Sales Accounts
@@ -24,12 +28,15 @@ const vatModeOf = r => r == null || r === '' ? 'std' : +r === 0 ? 'exempt' : 'ot
 const GroupOptions = ({ s, none = '(no group)' }) => <><option value="">{none}</option>{stockGroupTree(s).map(g => <option key={g.id} value={g.id}>{'\u00a0\u00a0\u00a0'.repeat(g.depth)}{g.name}</option>)}</>
 
 export default function Inventory() {
-  const { user } = useStore()
-  const [tab, setTab] = useState(() => takeIntent('new-item') ? 'new' : 'items')
+  const { state: s0, user } = useStore()
+  const [tab, setTab] = useState(() => takeIntent('new-item') ? 'new' : takeIntent('stock-approvals') ? 'approvals' : 'items')
+  const waiting = pendingFor(s0, user).length
   const can = EDIT.includes(user.role)
   return <div className="page">
     <div className="ph"><div><h1>{SALESMAN_APP ? 'Stock' : 'Inventory'}</h1></div></div>
-    {!SALESMAN_APP && <Tabs value={tab === 'new' ? 'items' : tab} onChange={setTab} tabs={[['items', 'Stock items'], ...(can ? [['multi', 'Multiple stock items']] : []), ['groups', 'Stock groups'], ['units', 'Units'], ['godowns', 'Godowns'], ['summary', 'Stock summary']]} />}
+    {!SALESMAN_APP && <Tabs value={tab === 'new' ? 'items' : tab} onChange={setTab} tabs={[['items', 'Stock items'], ...(can ? [['multi', 'Multiple stock items']] : []), ['groups', 'Stock groups'], ['units', 'Units'], ['godowns', 'Godowns'], ['summary', 'Stock summary'], ...(STOCK_DECIDERS.includes(user.role) ? [['stockin', 'Stock in']] : []), ...([...STOCK_DECIDERS, 'Store'].includes(user.role) ? [['approvals', 'Stock approvals' + (waiting ? ` (${waiting})` : '')]] : [])]} />}
+    {tab === 'stockin' && <StockIn />}
+    {tab === 'approvals' && <StockApprovals />}
     {(tab === 'items' || tab === 'new') && <Items startNew={tab === 'new'} />}
     {tab === 'multi' && can && <MultiItems />}
     {tab === 'groups' && <StockGroups />}
@@ -102,7 +109,7 @@ function ItemView({ id, onClose, showCost }) {
       <span>VAT <b>{vatLabel(it)}</b></span><span>Sales count in <b>{it.salesLedger || 'Sales — Spare Parts'}</b></span>
       {it.opening && <span>Opening <b>{it.opening.qty} {unitOf(s, it).symbol} × {rs(it.opening.rate)}</b> in {godownName(s, it.opening.godown)}</span>}
     </div>
-    {EDIT.includes(user.role) && G.length > 1 && <div className="transfer">
+    {TRANSFER.includes(user.role) && G.length > 1 && <div className="transfer">
       <h4>Transfer between godowns</h4>
       <div className="row">
         <select value={tr.from} onChange={e => setTr({ ...tr, from: e.target.value })} aria-label="From godown">{G.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>

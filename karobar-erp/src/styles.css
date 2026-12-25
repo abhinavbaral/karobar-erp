@@ -470,3 +470,23 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent, #1d4
 .smpick-list { display: grid; gap: 8px; }
 .smpick-list button { text-align: left; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 10px; padding: 14px; display: grid; gap: 2px; font: inherit; cursor: pointer; min-height: 56px; }
 .smpick-list button small { color: var(--mute); }
+
+/* stock approvals */
+.sreq { border-left: 4px solid var(--warn, #b54708); }
+.sreq .tbl { margin: 10px 0 6px; }
+.sreq-act { margin-top: 10px; justify-content: flex-end; }
+.sreq-act .reason { flex: 1 1 220px; }
+.sreq.compact { margin: 0 0 14px; box-shadow: none; }
+
+/* order lines on a phone: one card per part, totals underneath (no sideways scrolling) */
+@media (max-width: 600px) {
+  .drawer .tbl.lines, .drawer .tbl.lines tbody, .drawer .tbl.lines tfoot { display: block; width: 100% }
+  .drawer .tbl.lines thead { display: none }
+  .drawer .tbl.lines tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; padding: 12px 0; border-bottom: 1px solid var(--line) }
+  .drawer .tbl.lines tbody td { display: block; border: 0; padding: 0 !important; text-align: left }
+  .drawer .tbl.lines tbody td:first-child { grid-column: 1 / -1 }
+  .drawer .tbl.lines tbody td[data-l]::before { content: attr(data-l); display: block; font-size: 12px; color: var(--muted, #667085) }
+  .drawer .tbl.lines tfoot tr { display: flex; justify-content: space-between; padding: 6px 0 }
+  .drawer .tbl.lines tfoot td { border: 0; padding: 0 !important }
+  .drawer .tbl.lines .qtyin { width: 100% }
+}

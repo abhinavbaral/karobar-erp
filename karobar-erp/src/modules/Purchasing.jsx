@@ -15,7 +15,7 @@ const BORDERS = ['Kakarbhitta', 'Jogbani', 'Birgunj', 'Bhairahawa']
 const DOCS = ['Commercial invoice', 'Packing list', 'LR / bilty', 'Certificate of origin', 'Insurance', 'Bank documents released']
 const USUAL = { transit: 2, border: 6, customs: 2, cleared: 4 } // usual days from the previous milestone
 const RETURN_REASONS = ['Damaged in transit', 'Wrong part supplied', 'Quality defect', 'Short received']
-const editRoles = { po: ['Owner', 'Accountant'], track: ['Owner', 'Accountant', 'Store'], entry: ['Owner', 'Store', 'Accountant'], ret: ['Owner', 'Store', 'Accountant'] }
+const editRoles = { po: ['Owner', 'Accountant'], track: ['Owner', 'Accountant', 'Store'], entry: ['Owner', 'Supervisor'], ret: ['Owner', 'Store', 'Accountant'] }
 
 export default function Purchasing() {
   const { state: s, user, actions } = useStore()

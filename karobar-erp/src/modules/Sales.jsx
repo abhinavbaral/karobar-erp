@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { SALESMAN_APP } from '../lib/app.js'
+import { openReq, STOCK_DECIDERS } from '../store/store.jsx'
+import { StockReqCard } from './StockFlow.jsx'
 import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '../store/store.jsx'
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging } from '../store/calc.js'
@@ -130,7 +132,7 @@ function SalesDocs({ tab, setTab }) {
         {tab === 'QT' && canCreate && <Btn kind="primary" onClick={() => setEdit(blank('QT'))}>New quotation</Btn>}
         {tab === 'SO' && canCreate && <Btn kind="primary" onClick={() => setEdit(blank('SO'))}>New sales order</Btn>}
         {tab === 'INV' && canInvoice(user.role) && <Btn kind="primary" onClick={() => setEdit(blank('INV'))}>New sales invoice</Btn>}
-        {tab === 'SR' && ['Owner', 'Billing', 'Store'].includes(user.role) && <Btn kind="primary" onClick={() => setRet({})}>New sales return</Btn>}
+        {tab === 'SR' && ['Owner', 'Supervisor', 'Store'].includes(user.role) && <Btn kind="primary" onClick={() => setRet({})}>New sales return</Btn>}
       </div>
     </div>
 
@@ -146,7 +148,9 @@ function SalesDocs({ tab, setTab }) {
         <td>{tab === 'DC' ? d.vehicle || '—' : tab === 'SR' ? s.docs.find(x => x.id === d.baseId)?.no : tab === 'QT' ? fmtDate(d.validTill) : userName(s, d.salesmanId) || '—'}</td>
         <td className="r">{rs(docTotals(d, v).total)}</td>
         <td><Badge tone={STATUS_TONE[tab === 'QT' ? qtStatus(d) : d.status]}>{tab === 'QT' ? qtStatus(d) : tab === 'INV' && d.direct ? 'Direct' : d.status}</Badge>{tab === 'SO' && d.changes?.length > 0 && <> <Badge tone="warn">Qty changed</Badge></>}</td>
-        <td className="r">{tab === 'SO' && (() => { const st = curStep(s, d); if (!canActStep(user, st)) return null
+        <td className="r">{tab === 'SO' && (() => { const st = curStep(s, d), q = st?.kind === 'pack' && openReq(s, d.id)
+            if (q) return <Badge tone="warn">{q.status === 'Pending Owner' ? 'Stock out with owner' : 'Stock out with supervisor'}</Badge>
+            if (!canActStep(user, st)) return null
             return st.kind === 'review' ? <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); actions.approve(d.id) }}>{actLabel(st)}</Btn>
               : <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); setView(d.id) }}>{st.kind === 'pack' ? 'Pack…' : 'Invoice…'}</Btn> })()}
           {tab === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); actions.invoiceChallan(d.id) }}>Raise invoice</Btn>}</td>
@@ -231,7 +235,7 @@ function DocView({ id, onClose, onEdit, onReturn }) {
   const returned = d.kind === 'INV' ? sum(s.docs.filter(x => x.kind === 'SR' && x.baseId === d.id).flatMap(x => x.lines), l => l.qty) : 0
   const showPrices = d.kind !== 'DC'
   // sales order route
-  const R = d.kind === 'SO' ? routeOf(s, d) : [], st = curStep(s, d), mayAct = canActStep(user, st), editing = mayAct && st.editQty
+  const R = d.kind === 'SO' ? routeOf(s, d) : [], st = curStep(s, d), sreq = d.kind === 'SO' && st?.kind === 'pack' && openReq(s, d.id), mayAct = canActStep(user, st), editing = mayAct && st.editQty && !sreq
   const packed = children.some(x => x.kind === 'DC'), packAt = R.findIndex(x => x.kind === 'pack')
   const showStock = d.kind === 'SO' && st && st.kind !== 'bill'
   const edited = Object.entries(qty).filter(([k, v]) => v !== '' && +v !== d.lines.find(l => l.itemId === k)?.qty)
@@ -242,17 +246,19 @@ function DocView({ id, onClose, onEdit, onReturn }) {
   return <Drawer wide title={`${label} ${d.no}`} sub={`${c?.name} · ${fmtDate(d.date)} · ${godownName(s, d.godown)}`} onClose={onClose}
     foot={<>
       {d.kind === 'QT' && d.status === 'Open' && <><Btn onClick={() => onEdit(d)}>Edit</Btn><Btn kind="primary" onClick={() => actions.quoteToOrder(d.id)}>Convert to sales order</Btn></>}
-      {d.kind === 'SO' && mayAct && <>
+      {d.kind === 'SO' && sreq && <span className="muted">{sreq.no} — packed by {sreq.by}, waiting for {sreq.status === 'Pending Owner' ? 'the owner' : 'the supervisor'} before stock leaves</span>}
+      {d.kind === 'SO' && mayAct && !sreq && <>
         {st.kind === 'pack' && <><input className="reason" placeholder="Vehicle no." value={veh.vehicle} onChange={e => setVeh({ ...veh, vehicle: e.target.value })} aria-label="Vehicle number" /><input className="reason" placeholder="Driver" value={veh.driver} onChange={e => setVeh({ ...veh, driver: e.target.value })} aria-label="Driver" /></>}
         {!packed && <><input className="reason" placeholder="Reason to reject" value={reason} onChange={e => setReason(e.target.value)} aria-label="Reason to reject" />
           <Btn kind="danger" onClick={() => actions.reject(d.id, reason || 'No reason given')}>Reject</Btn></>}
         {edited.length > 0 && <Btn onClick={() => actions.saveOrderQty(d.id, qty) && done()}>Save qty only</Btn>}
         <Btn kind="primary" onClick={() => actions.approve(d.id, { ...veh, qty }) && done()}>{actLabel(st)}{edited.length ? ` with ${edited.length} change${edited.length > 1 ? 's' : ''}` : ''}</Btn>
       </>}
-      {d.kind === 'SO' && st && !mayAct && <span className="muted">Waiting for {stepTitle(st).replace(/ (approves|packs|invoices)$/, '')}. Switch role in the sidebar to act.</span>}
+      {d.kind === 'SO' && st && !mayAct && !sreq && <span className="muted">Waiting for {stepTitle(st).replace(/ (approves|packs|invoices)$/, '')}. Switch role in the sidebar to act.</span>}
       {d.kind === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" onClick={() => actions.invoiceChallan(d.id)}>Raise invoice</Btn>}
-      {d.kind === 'INV' && ['Owner', 'Billing', 'Store'].includes(user.role) && returned < sum(d.lines, l => l.qty) && <Btn onClick={() => onReturn(d.id)}>Sales return…</Btn>}
+      {d.kind === 'INV' && ['Owner', 'Supervisor', 'Store'].includes(user.role) && returned < sum(d.lines, l => l.qty) && <Btn onClick={() => onReturn(d.id)}>Sales return…</Btn>}
     </>}>
+    {sreq && <StockReqCard q={sreq} compact />}
     {d.kind === 'SO' && d.status !== 'Rejected' && <Steps steps={stepLabels} at={st ? d.step : d.status === 'Invoiced' ? R.length : -1} />}
     {d.note && <div className={d.status === 'Rejected' ? 'warn' : 'info'}>{d.kind === 'SR' ? 'Reason: ' : ''}{d.note}</div>}
     {flags.length > 0 && <div className="warn"><b>Needs the owner's eye:</b><ul>{flags.map(w => <li key={w}>{w}</li>)}</ul></div>}
@@ -266,15 +272,15 @@ function DocView({ id, onClose, onEdit, onReturn }) {
         {d.kind === 'DC' && <><br /><small>Vehicle {d.vehicle || '—'} · Driver {d.driver || '—'}</small></>}</div>
     </div>}
 
-    <div className="scroll"><table className="tbl">
+    <div className="scroll"><table className="tbl lines">
       <thead><tr><th>Part</th>{showStock && <th className="r">In stock</th>}<th className="r">Qty</th>{showPrices && <><th className="r">Rate</th><th className="r">Disc</th><th className="r">Amount</th></>}{d.kind === 'SR' && <th>Condition</th>}</tr></thead>
       <tbody>{d.lines.map(l => { const it = I[l.itemId], here = it?.stock[d.godown] || 0, all = it ? totalStock(it) : 0, want = qty[l.itemId] !== undefined && qty[l.itemId] !== '' ? +qty[l.itemId] : l.qty
         return <tr key={l.itemId} className={showStock && here < want ? 'short' : ''}><td><b>{it?.code}</b> {it?.name}</td>
-        {showStock && <td className="r stockcell"><b>{fmtQty(here)}</b> <small className="muted gname">{godownName(s, d.godown)}</small>{all !== here && <><br /><small className="muted">{fmtQty(all)} all godowns</small></>}{here < want && <><br /><small className="bad">short {fmtQty(want - here)}</small></>}</td>}
-        <td className="r">{editing ? <input className="qtyin" type="number" min="0" step={it ? 1 / 10 ** unitOf(s, it).decimals : 1} value={qty[l.itemId] ?? l.qty} onChange={e => setQty(q => ({ ...q, [l.itemId]: e.target.value }))} aria-label={`Qty ${it?.code}`} />
+        {showStock && <td className="r stockcell" data-l="In stock"><b>{fmtQty(here)}</b> <small className="muted gname">{godownName(s, d.godown)}</small>{all !== here && <><br /><small className="muted">{fmtQty(all)} all godowns</small></>}{here < want && <><br /><small className="bad">short {fmtQty(want - here)}</small></>}</td>}
+        <td className="r" data-l="Qty">{editing ? <input className="qtyin" type="number" min="0" step={it ? 1 / 10 ** unitOf(s, it).decimals : 1} value={qty[l.itemId] ?? l.qty} onChange={e => setQty(q => ({ ...q, [l.itemId]: e.target.value }))} aria-label={`Qty ${it?.code}`} />
           : fmtQty(l.qty)}{editing && qty[l.itemId] !== undefined && qty[l.itemId] !== '' && +qty[l.itemId] !== l.qty && <><br /><small className="muted">was {fmtQty(l.qty)}</small></>}</td>
-        {showPrices && <><td className="r">{rs2(l.price)}</td><td className="r">{l.disc ? l.disc + '%' : '—'}</td><td className="r">{rs2(lineNet(l))}</td></>}
-        {d.kind === 'SR' && <td>{l.restock ? 'Good — back in stock' : 'Damaged — not restocked'}</td>}</tr> })}</tbody>
+        {showPrices && <><td className="r" data-l="Rate">{rs2(l.price)}</td><td className="r" data-l="Disc">{l.disc ? l.disc + '%' : '—'}</td><td className="r" data-l="Amount">{rs2(lineNet(l))}</td></>}
+        {d.kind === 'SR' && <td data-l="Condition">{l.restock ? 'Good — back in stock' : 'Damaged — not restocked'}</td>}</tr> })}</tbody>
       {showPrices ? <tfoot><tr><td colSpan={showStock ? 5 : 4} className="r">Taxable</td><td className="r">{rs2(t.sub)}</td></tr><tr><td colSpan={showStock ? 5 : 4} className="r">VAT</td><td className="r">{rs2(t.tax)}</td></tr><tr className="big"><td colSpan={showStock ? 5 : 4} className="r">Total</td><td className="r">{rs2(t.total)}</td></tr></tfoot>
         : <tfoot><tr className="big"><td>Total pieces</td><td className="r">{sum(d.lines, l => l.qty)}</td></tr></tfoot>}
     </table></div>
@@ -308,8 +314,8 @@ function ReturnForm({ preset, onClose }) {
   const preview = { lines: rows.map(r => ({ ...r, qty: r.qty })), opening: undefined }
   const credit = docTotals({ lines: rows.map(r => ({ qty: lines[r.itemId]?.qty || 0, price: r.price, disc: r.disc })) }, v).total
   const set = (id, p) => setLines(x => ({ ...x, [id]: { qty: 0, restock: true, ...x[id], ...p } }))
-  return <Drawer wide title="New sales return" sub="Credit note against an invoice" onClose={onClose}
-    foot={<><span className="tot">Credit to customer <b>{rs2(credit)}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" disabled={!credit} onClick={() => actions.salesReturn({ invoiceId: invId, reason, lines: rows.map(r => ({ itemId: r.itemId, qty: lines[r.itemId]?.qty || 0, restock: lines[r.itemId]?.restock ?? true })) }) && onClose()}>Post credit note</Btn></>}>
+  return <Drawer wide title={STOCK_DECIDERS.includes(user.role) ? "New sales return" : "Stock back"} sub={STOCK_DECIDERS.includes(user.role) ? "Credit note against an invoice" : "Goes to the supervisor — the credit note is made when it is approved"} onClose={onClose}
+    foot={<><span className="tot">Credit to customer <b>{rs2(credit)}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" disabled={!credit} onClick={() => actions.salesReturn({ invoiceId: invId, reason, lines: rows.map(r => ({ itemId: r.itemId, qty: lines[r.itemId]?.qty || 0, restock: lines[r.itemId]?.restock ?? true })) }) && onClose()}>{STOCK_DECIDERS.includes(user.role) ? 'Post credit note' : 'Submit for approval'}</Btn></>}>
     <Field label="Invoice"><select value={invId} onChange={e => { setInvId(e.target.value); setLines({}) }}><option value="">Choose the invoice…</option>{invoices.map(d => <option key={d.id} value={d.id}>{d.no} · {fmtDate(d.date)} · {P[d.partnerId]?.name} · {rs(docTotals(d, v).total)}</option>)}</select></Field>
     {inv && <>
       <p className="muted small">{P[inv.partnerId]?.name} · from {inv.godown} · good parts go back into {inv.godown}</p>

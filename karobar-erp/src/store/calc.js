@@ -244,12 +244,15 @@ export function journal(s) {
   ;(s.ledgers || []).filter(l => +l.opening).forEach(l => rows.push({ date: fyStart(), ref: 'OPEN-' + l.id, text: 'Opening balance ' + l.name, lines: +l.opening > 0 ? [[l.name, +l.opening, 0], ['Opening Balance Equity', 0, +l.opening]] : [['Opening Balance Equity', -l.opening, 0], [l.name, 0, -l.opening]] }))
   // bank opening balances
   bankAccounts(s).filter(b => +b.opening).forEach(b => rows.push({ date: b.openingDate || fyStart(), ref: 'OPEN-' + b.id, text: 'Opening balance ' + bankLabel(b), lines: +b.opening > 0 ? [['Bank — ' + b.name, +b.opening, 0], ['Opening Balance Equity', 0, +b.opening]] : [['Opening Balance Equity', -b.opening, 0], ['Bank — ' + b.name, 0, -b.opening]] }))
+  // stock in outside a purchase order (owner / supervisor). Opening stock is left to the opening-stock line below.
+  ;(s.stockIns || []).filter(x => x.type === 'other').forEach(x => { const v = Math.round(sum(x.lines, l => l.qty * l.rate)); if (v) rows.push({ date: x.date, ref: x.no, text: 'Stock in — ' + (x.note || 'outside a purchase order'), lines: [['Inventory', v, 0], ['Stock Adjustment', 0, v]] }) })
   // opening stock, so Inventory never runs negative and the balance sheet balances
   const cogsAll = sum(rows.flatMap(r => r.lines.filter(l => l[0] === 'Cost of Goods Sold')), l => l[1])
   const grnAll = sum(rows.flatMap(r => r.ref.startsWith('GRN') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[1])
   const retAll = sum(rows.flatMap(r => r.ref.startsWith('PR-') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[2])
   const srBack = sum(rows.flatMap(r => r.ref.startsWith('SR-') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[1])
-  const openStock = Math.round(stockValue(s) + cogsAll - grnAll + retAll - srBack)
+  const sinAll = sum(rows.flatMap(r => r.ref.startsWith('SIN-') ? r.lines.filter(l => l[0] === 'Inventory') : []), l => l[1])
+  const openStock = Math.round(stockValue(s) + cogsAll - grnAll + retAll - srBack - sinAll)
   const first = rows.reduce((m, r) => r.date < m ? r.date : m, '9999')
   if (openStock > 0) rows.push({ date: first, ref: 'OPEN-STOCK', text: 'Opening stock', lines: [['Inventory', openStock, 0], ['Opening Balance Equity', 0, openStock]] })
   return rows.sort((a, b) => b.date.localeCompare(a.date))
@@ -258,7 +261,7 @@ export function journal(s) {
 export const ACCOUNT_TYPE = {
   'Sundry Debtors': 'Asset', Inventory: 'Asset', 'Cash in Hand': 'Asset', 'L/C Margin Held': 'Asset', 'VAT Receivable (Input)': 'Asset',
   'Sundry Creditors (Import)': 'Liability', 'VAT Payable (Output)': 'Liability', 'Clearing & Duty Payable': 'Liability', 'Bank — LC Margin / TR Loan': 'Liability',
-  'Shortage claim (supplier)': 'Asset', 'Opening Balance Equity': 'Equity', 'Sales — Spare Parts': 'Income', 'Sales Returns': 'Income', 'Cost of Goods Sold': 'Expense', 'Loss on purchase returns': 'Expense',
+  'Shortage claim (supplier)': 'Asset', 'Opening Balance Equity': 'Equity', 'Stock Adjustment': 'Income', 'Sales — Spare Parts': 'Income', 'Sales Returns': 'Income', 'Cost of Goods Sold': 'Expense', 'Loss on purchase returns': 'Expense',
   'Bank Charges': 'Expense', 'Interest on Import Loan': 'Expense', 'Capital': 'Equity', 'Drawings': 'Equity', 'Trust Receipt Loan': 'Liability',
 }
 

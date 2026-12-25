@@ -30,7 +30,7 @@ const migrate = st => {
   const route = st.orderRoute || DEFAULT_ROUTE
   docs.forEach((d, i) => { docs[i] = placeOnRoute(d, route) })
   const pur = st.expenses ? {} : seedPurchase(todayISO())
-  return { ...st, ...pur, trips: st.trips || seedTrips(st), reminders: st.reminders || [], notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
+  return { ...st, ...pur, trips: st.trips || seedTrips(st), reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
 }
 
 // saved JSON (or nothing) → a ready state. The phone app passes what it read from its own storage.
@@ -155,6 +155,80 @@ function createPO(s, f) {
 
 const nextNo = (s, k) => k + '-' + String(s.seq[k]++).padStart(4, '0')
 
+// ── stock out / stock back / stock in ──────────────────────────────────────────
+// Store keeper's stock out (packing) and stock back (returns) wait for the supervisor, who can ask the owner.
+// The owner and supervisor post their own straight away; only they take stock in.
+export const STOCK_DECIDERS = ['Owner', 'Supervisor']
+const usersWithRole = (s, role) => users(s).filter(u => u.role === role).map(u => u.id)
+const partnerName = (s, id) => s.partners.find(p => p.id === id)?.name || ''
+export const openReq = (s, docId) => (s.stockReqs || []).find(q => q.docId === docId && q.status.startsWith('Pending'))
+const itemOf = (s, id) => s.items.find(i => i.id === id)
+
+function checkPack(s, d, role) {
+  const why = needsOwner(s, d)
+  if (why.length && role !== 'Owner' && !d.approvals.some(x => x.step === 'Owner' && x.action === 'Approved')) throw new Error(why[0] + ' — the owner has to approve this order before it is packed')
+  const short = d.lines.filter(l => (itemOf(s, l.itemId).stock[d.godown] || 0) < l.qty)
+  if (short.length) throw new Error(`Not enough stock in ${godownName(s, d.godown)} for ${short.map(l => itemOf(s, l.itemId).code).join(', ')} — lower the quantity or ask the owner`)
+}
+// makes the challan and takes the stock out; returns the challan no.
+function doPack(s, d, extra = {}) {
+  const no = nextNo(s, 'DC')
+  s.docs.push({ ...structuredClone(d), id: 'dc' + Date.now(), kind: 'DC', no, date: todayISO(), status: 'Not invoiced', baseId: d.id, approvals: [], route: undefined, step: undefined, changes: undefined, packReq: undefined, vehicle: extra.vehicle || '', driver: extra.driver || '', note: '' })
+  d.lines.forEach(l => { const it = itemOf(s, l.itemId); it.stock[d.godown] -= l.qty; s.moves.push({ date: todayISO(), itemId: it.id, godown: d.godown, qty: -l.qty, ref: no }) })
+  return no
+}
+function checkReturn(s, r) {
+  const inv = s.docs.find(d => d.id === r.invoiceId)
+  if (!inv) throw new Error('Choose the invoice being returned')
+  const lines = r.lines.filter(l => l.qty > 0)
+  if (!lines.length) throw new Error('Enter a quantity to return')
+  const waiting = (s.stockReqs || []).filter(q => q.kind === 'back' && q.invoiceId === inv.id && q.status.startsWith('Pending') && q !== r.via)
+  for (const l of lines) {
+    const sold = inv.lines.find(x => x.itemId === l.itemId)?.qty || 0
+    const back = s.docs.filter(d => d.kind === 'SR' && d.baseId === inv.id).flatMap(d => d.lines).filter(x => x.itemId === l.itemId).reduce((a, x) => a + x.qty, 0)
+      + waiting.flatMap(q => q.lines).filter(x => x.itemId === l.itemId).reduce((a, x) => a + x.qty, 0)
+    if (l.qty > sold - back) throw new Error(`${itemOf(s, l.itemId).code}: only ${sold - back} can still be returned on ${inv.no}` + (waiting.length ? ' (counting returns waiting for approval)' : ''))
+  }
+  return inv
+}
+// credit note + good parts back into the godown
+function doReturn(s, r) {
+  const inv = checkReturn(s, r), lines = r.lines.filter(l => l.qty > 0)
+  const no = nextNo(s, 'SR')
+  const srLines = lines.map(l => { const o = inv.lines.find(x => x.itemId === l.itemId); return { itemId: l.itemId, qty: +l.qty, price: o.price, disc: o.disc || 0, restock: !!l.restock } })
+  s.docs.push({ id: 'sr' + Date.now(), kind: 'SR', no, date: todayISO(), partnerId: inv.partnerId, salesmanId: inv.salesmanId, godown: inv.godown, lines: srLines, status: 'Credited', baseId: inv.id, approvals: [], note: r.reason || '', ...(r.via ? { reqNo: r.via.no, enteredBy: r.via.by } : {}) })
+  srLines.filter(l => l.restock).forEach(l => { const it = itemOf(s, l.itemId); it.stock[inv.godown] = (it.stock[inv.godown] || 0) + l.qty; s.moves.push({ date: todayISO(), itemId: it.id, godown: inv.godown, qty: l.qty, ref: no }) })
+  return `Credit note ${no} against ${inv.no}` + (srLines.some(l => l.restock) ? ' — good parts back in stock' : '')
+}
+// e = { godown, type: 'opening' | 'other', note, lines: [{ itemId, qty, rate }], newItems: [item…] (from Excel) }
+export const STOCK_IN_TYPES = [['opening', 'Opening stock'], ['other', 'Other stock in']]
+function doStockIn(s, e, user) {
+  if (!s.godowns.some(g => g.id === e.godown)) throw new Error('Choose the godown the stock goes into')
+  ;(e.newItems || []).forEach(it => saveOneItem(s, it))
+  const lines = (e.lines || []).map(l => ({ ...l, itemId: l.itemId || s.items.find(i => i.code.toLowerCase() === String(l.code || '').trim().toLowerCase())?.id, qty: +l.qty, rate: +l.rate || 0 })).filter(l => l.itemId || l.code || l.qty)
+  if (!lines.length) throw new Error('Add at least one part')
+  lines.forEach((l, k) => {
+    if (!l.itemId) throw new Error(`Row ${k + 1}: part no. ${l.code || '(blank)'} is not a stock item`)
+    if (!(l.qty > 0)) throw new Error(`Row ${k + 1}: ${itemOf(s, l.itemId).code} needs a quantity`)
+    if (l.rate < 0) throw new Error(`Row ${k + 1}: rate can't be negative`)
+    const u = unitOf(s, itemOf(s, l.itemId)), f = 10 ** (u?.decimals || 0)
+    if (Math.round(l.qty * f) !== l.qty * f) throw new Error(`Row ${k + 1}: ${u.symbol} allows ${u.decimals} decimal place${u.decimals === 1 ? '' : 's'}`)
+  })
+  const dup = lines.find((l, k) => lines.findIndex(x => x.itemId === l.itemId) !== k)
+  if (dup) throw new Error(`${itemOf(s, dup.itemId).code} is on two rows — put it on one`)
+  const no = nextNo(s, 'SIN'), date = todayISO()
+  lines.forEach(l => {
+    const it = itemOf(s, l.itemId), had = totalStock(it)
+    if (l.rate) it.cost = had > 0 ? ((it.cost || 0) * had + l.rate * l.qty) / (had + l.qty) : l.rate // weighted average
+    it.stock[e.godown] = (it.stock[e.godown] || 0) + l.qty
+    s.moves.push({ date, itemId: it.id, godown: e.godown, qty: l.qty, ref: no })
+  })
+  s.stockIns.unshift({ id: 'sin' + Date.now(), no, date, godown: e.godown, type: e.type === 'opening' ? 'opening' : 'other', note: (e.note || '').trim(), source: e.source || 'typed',
+    lines: lines.map(l => ({ itemId: l.itemId, qty: l.qty, rate: l.rate })), by: user.name, role: user.role, newItems: (e.newItems || []).length })
+  const n = lines.length, made = (e.newItems || []).length
+  return `${no}: ${n} part${n === 1 ? '' : 's'} into ${godownName(s, e.godown)}` + (made ? ` · ${made} new stock item${made === 1 ? '' : 's'} created` : '')
+}
+
 function makeActions(run, user) {
   const stamp = (doc, step, action, note) => doc.approvals.push({ step, by: user.name, role: user.role, at: todayISO() + ' ' + nowHM(), action, note })
   const curStepOf = (s, d) => (d.kind === 'SO' && d.step != null ? routeOf(s, d)[d.step] : null)
@@ -235,13 +309,17 @@ function makeActions(run, user) {
         return `${d.no} approved — now with ${stepTitle(curStepOf(s, d)).replace(/ (approves|packs|invoices)$/, '')}`
       }
       if (st.kind === 'pack') { // packing makes the delivery challan; stock leaves the godown here
-        const why = needsOwner(s, d)
-        if (why.length && r !== 'Owner' && !d.approvals.some(x => x.step === 'Owner' && x.action === 'Approved')) throw new Error(why[0] + ' — the owner has to approve this order before it is packed')
-        const short = d.lines.filter(l => (s.items.find(i => i.id === l.itemId).stock[d.godown] || 0) < l.qty)
-        if (short.length) throw new Error(`Not enough stock in ${godownName(s, d.godown)} for ${short.map(l => s.items.find(i => i.id === l.itemId).code).join(', ')} — lower the quantity or ask the owner`)
-        const no = nextNo(s, 'DC')
-        s.docs.push({ ...structuredClone(d), id: 'dc' + Date.now(), kind: 'DC', no, date: todayISO(), status: 'Not invoiced', baseId: d.id, approvals: [], route: undefined, step: undefined, changes: undefined, vehicle: extra.vehicle || '', driver: extra.driver || '', note: '' })
-        d.lines.forEach(l => { const it = s.items.find(i => i.id === l.itemId); it.stock[d.godown] -= l.qty; s.moves.push({ date: todayISO(), itemId: it.id, godown: d.godown, qty: -l.qty, ref: no }) })
+        checkPack(s, d, r)
+        if (!STOCK_DECIDERS.includes(r)) { // store keeper: stock leaves only once the supervisor approves
+          if (openReq(s, d.id)) throw new Error(`${d.no} is already packed and waiting for the supervisor`)
+          const q = { id: 'sa' + Date.now(), no: nextNo(s, 'SA'), kind: 'out', docId: d.id, partnerId: d.partnerId, godown: d.godown, lines: d.lines.map(l => ({ itemId: l.itemId, qty: l.qty })),
+            extra: { vehicle: extra.vehicle || '', driver: extra.driver || '' }, by: user.name, byId: user.id, byRole: r, step: st.role, at: todayISO() + ' ' + nowHM(), status: 'Pending Supervisor', log: [] }
+          s.stockReqs.unshift(q); d.packReq = q.id
+          stamp(d, st.role, 'Packed', `${q.no} — waiting for the supervisor before stock leaves` + (changed ? ` · ${changed} qty change${changed > 1 ? 's' : ''}` : ''))
+          notify(s, usersWithRole(s, 'Supervisor'), 'step', `${q.no}: ${user.name} packed ${d.no} for ${partnerName(s, d.partnerId)} — approve the stock out`, d.id)
+          return `${d.no} packed — ${q.no} sent to the supervisor; stock leaves when it's approved`
+        }
+        const no = doPack(s, d, extra)
         stamp(d, st.role, 'Picked', 'Challan ' + no + owner); goStep(s, d, d.step + 1)
         return `${d.no} packed — challan ${no} made, stock issued`
       }
@@ -306,20 +384,59 @@ function makeActions(run, user) {
       return `Sales invoice ${no} raised from challan ${dc.no}`
     }),
     salesReturn: (r) => run('Sales return', s => {
-      const inv = s.docs.find(d => d.id === r.invoiceId)
-      if (!inv) throw new Error('Choose the invoice being returned')
-      const lines = r.lines.filter(l => l.qty > 0)
-      if (!lines.length) throw new Error('Enter a quantity to return')
-      for (const l of lines) {
-        const sold = inv.lines.find(x => x.itemId === l.itemId)?.qty || 0
-        const back = s.docs.filter(d => d.kind === 'SR' && d.baseId === inv.id).flatMap(d => d.lines).filter(x => x.itemId === l.itemId).reduce((a, x) => a + x.qty, 0)
-        if (l.qty > sold - back) throw new Error(`${s.items.find(i => i.id === l.itemId).code}: only ${sold - back} can still be returned on ${inv.no}`)
+      if (!STOCK_DECIDERS.includes(user.role)) { // store keeper: goods come back only once the supervisor approves
+        const inv = checkReturn(s, r)
+        const q = { id: 'sa' + Date.now(), no: nextNo(s, 'SA'), kind: 'back', invoiceId: inv.id, partnerId: inv.partnerId, godown: inv.godown, lines: r.lines.filter(l => l.qty > 0).map(l => ({ itemId: l.itemId, qty: +l.qty, restock: !!l.restock })),
+          reason: r.reason || '', by: user.name, byId: user.id, byRole: user.role, at: todayISO() + ' ' + nowHM(), status: 'Pending Supervisor', log: [] }
+        s.stockReqs.unshift(q)
+        notify(s, usersWithRole(s, 'Supervisor'), 'step', `${q.no}: ${user.name} entered goods back from ${partnerName(s, inv.partnerId)} on ${inv.no} — approve the return`)
+        return `${q.no} sent to the supervisor — the credit note is made when it's approved`
       }
-      const no = nextNo(s, 'SR')
-      const srLines = lines.map(l => { const o = inv.lines.find(x => x.itemId === l.itemId); return { itemId: l.itemId, qty: l.qty, price: o.price, disc: o.disc || 0, restock: !!l.restock } })
-      s.docs.push({ id: 'sr' + Date.now(), kind: 'SR', no, date: todayISO(), partnerId: inv.partnerId, salesmanId: inv.salesmanId, godown: inv.godown, lines: srLines, status: 'Credited', baseId: inv.id, approvals: [], note: r.reason || '' })
-      srLines.filter(l => l.restock).forEach(l => { const it = s.items.find(i => i.id === l.itemId); it.stock[inv.godown] = (it.stock[inv.godown] || 0) + l.qty; s.moves.push({ date: todayISO(), itemId: it.id, godown: inv.godown, qty: l.qty, ref: no }) })
-      return `Credit note ${no} against ${inv.no}` + (srLines.some(l => l.restock) ? ' — good parts back in stock' : '')
+      return doReturn(s, r)
+    }),
+    // supervisor (or owner) decides a store keeper's stock out / stock back: approve, reject, or ask the owner
+    decideStock: (id, what, note) => run(what === 'approve' ? 'Approved' : what === 'owner' ? 'Sent to owner' : 'Rejected', s => {
+      const q = s.stockReqs.find(x => x.id === id), r = user.role
+      if (!q) throw new Error('That request is gone')
+      if (!q.status.startsWith('Pending')) throw new Error(`${q.no} is already ${q.status.toLowerCase()}`)
+      if (q.status === 'Pending Owner' && r !== 'Owner') throw new Error(`${q.no} is with the owner now`)
+      if (!STOCK_DECIDERS.includes(r)) throw new Error('Only the supervisor or the owner can decide stock out and stock back')
+      const at = todayISO() + ' ' + nowHM(), why = (note || '').trim()
+      const d = q.kind === 'out' && s.docs.find(x => x.id === q.docId)
+      const label = q.kind === 'out' ? `stock out for ${d?.no}` : 'stock back'
+      if (what === 'owner') {
+        if (r === 'Owner') throw new Error('You are the owner — approve or reject it')
+        q.status = 'Pending Owner'; q.log.push({ at, by: user.name, role: r, action: 'Asked owner', note: why })
+        notify(s, usersWithRole(s, 'Owner'), 'step', `${q.no}: ${user.name} asks you to decide the ${label}${why ? ' — ' + why : ''}`, d?.id)
+        return `${q.no} sent to the owner`
+      }
+      if (what === 'reject') {
+        if (!why) throw new Error('Say why it is rejected, so the store keeper can fix it')
+        q.status = 'Rejected'; q.log.push({ at, by: user.name, role: r, action: 'Rejected', note: why })
+        if (d) { delete d.packReq; d.approvals.push({ step: 'Supervisor', by: user.name, role: r, at, action: 'Stock out rejected', note: `${q.no}: ${why}` }) }
+        notify(s, [q.byId], 'rejected', `${q.no} (${label}) rejected by ${user.name}: ${why}`, d?.id)
+        return `${q.no} rejected — ${q.by} has been told`
+      }
+      if (q.kind === 'out') {
+        const st = curStepOf(s, d)
+        if (!d || d.packReq !== q.id || st?.kind !== 'pack') throw new Error(`${d?.no || 'The order'} is no longer waiting to be packed`)
+        checkPack(s, d, 'Supervisor', q.lines)
+        const no = doPack(s, d, q.extra)
+        d.approvals.push({ step: q.step, by: q.by, role: q.byRole, at, action: 'Picked', note: `Challan ${no} · ${q.no} approved by ${user.name} (${r})` })
+        delete d.packReq; goStep(s, d, d.step + 1)
+        q.status = 'Approved'; q.result = no; q.log.push({ at, by: user.name, role: r, action: 'Approved', note: why })
+        notify(s, [q.byId], 'invoiced', `${q.no} approved — challan ${no} made for ${d.no}, stock issued`, d.id)
+        return `${q.no} approved — challan ${no} made, stock issued from ${godownName(s, d.godown)}`
+      }
+      const msg = doReturn(s, { invoiceId: q.invoiceId, lines: q.lines, reason: q.reason, via: q })
+      q.status = 'Approved'; q.result = s.docs[s.docs.length - 1].no; q.log.push({ at, by: user.name, role: r, action: 'Approved', note: why })
+      notify(s, [q.byId], 'invoiced', `${q.no} approved — ${msg}`)
+      return `${q.no} approved — ${msg}`
+    }),
+    // stock in: only the owner or supervisor. Opening stock, or goods taken in outside a purchase order.
+    stockIn: (e) => run('Stock in', s => {
+      if (!STOCK_DECIDERS.includes(user.role)) throw new Error('Only the owner or the supervisor can take stock in')
+      return doStockIn(s, e, user)
     }),
     reject: (id, reason) => run('Rejected', s => {
       const d = s.docs.find(x => x.id === id), st = curStepOf(s, d)
@@ -368,6 +485,7 @@ function makeActions(run, user) {
       return `Proforma ${i.pi.no} accepted — L/C amount set to ₹${Math.round(i.lc.amountInr).toLocaleString('en-IN')}`
     }),
     postEntry: (id, e) => run('Purchase entry', s => {
+      if (!STOCK_DECIDERS.includes(user.role)) throw new Error('Only the owner or the supervisor can take stock in')
       const imp = s.imports.find(x => x.id === id)
       if (!imp.tracking.events.cleared) throw new Error('Mark the shipment as cleared from customs first (step 4)')
       if (!imp.costLocked) throw new Error('Lock the custom sheet first (step 5)')

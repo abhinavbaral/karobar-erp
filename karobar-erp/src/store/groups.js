@@ -46,7 +46,7 @@ const BY_NAME = {
   'Bank — LC Margin / TR Loan': 'Secured Loans', 'Trust Receipt Loan': 'Secured Loans',
   'Opening Balance Equity': 'Capital Account', Capital: 'Capital Account', Drawings: 'Capital Account',
   'Sales — Spare Parts': 'Sales Accounts', 'Sales Returns': 'Sales Accounts', 'Cost of Goods Sold': 'Purchase Accounts',
-  'Loss on purchase returns': 'Indirect Expenses', 'Bank Charges': 'Indirect Expenses', 'Interest on Import Loan': 'Indirect Expenses',
+  'Stock Adjustment': 'Indirect Incomes', 'Loss on purchase returns': 'Indirect Expenses', 'Bank Charges': 'Indirect Expenses', 'Interest on Import Loan': 'Indirect Expenses',
 }
 function defaultGroupName(s, name) {
   if (BY_NAME[name]) return BY_NAME[name]
