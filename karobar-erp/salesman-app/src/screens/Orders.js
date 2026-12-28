@@ -48,8 +48,7 @@ export function OrderView({ id }) {
 
     <T style={S.h2}>Parts</T>
     {d.lines.map((l, i) => { const it = I[l.itemId]; return <Card key={i}>
-      <View style={S.between}><T b>{it?.code}</T><T b>{rs2(lineNet(l))}</T></View>
-      <T>{it?.name}</T>
+      <View style={S.between}><T style={{ flex: 1 }}><T b>{it?.code}</T> {it?.name}</T><T b>{rs2(lineNet(l))}</T></View>
       <T mute size={13}>{fmtQty(l.qty)} {unitOf(st, it)?.symbol || 'pcs'} × {rs2(l.price)}{l.disc ? ` − ${l.disc}%` : ''}</T>
     </Card> })}
     <Card>

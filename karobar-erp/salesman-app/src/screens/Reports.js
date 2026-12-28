@@ -47,7 +47,7 @@ export function Report({ id }) {
   let body = null
   if (id === 'monthly') {
     const rows = monthlySales(st, user.id, 6), max = Math.max(1, ...rows.map(r => Math.max(r.sales, r.collected)))
-    body = <>{rows.map(r => <Card key={r.key}>
+    body = <>{rows.slice().reverse().map(r => <Card key={r.key}>
       <View style={S.between}><T b>{bsMonthLabel(r.key)}</T><T mute size={12}>{r.qty} pcs</T></View>
       <View style={[S.between, { marginTop: 6 }]}><T size={13}>Sales</T><T size={13} b>{rs(r.sales)}</T></View><Bar value={r.sales} max={max} />
       <View style={[S.between, { marginTop: 6 }]}><T size={13}>Collected</T><T size={13} b>{rs(r.collected)}</T></View><Bar value={r.collected} max={max} color={c.ok} />
@@ -63,7 +63,7 @@ export function Report({ id }) {
   if (id === 'items') {
     const rows = itemWise(st, user.id, per), max = Math.max(1, ...rows.map(r => r.value))
     body = <><PeriodChips value={per} onChange={setPer} />
-      {rows.slice(0, 30).map(r => <Card key={r.item.id}><View style={S.between}><T b>{r.item.code}</T><T b>{rs(r.value)}</T></View><T size={13}>{r.item.name}</T><Bar value={r.value} max={max} />
+      {rows.slice(0, 30).map(r => <Card key={r.item.id}><View style={S.between}><T style={{ flex: 1 }}><T b>{r.item.code}</T> {r.item.name}</T><T b>{rs(r.value)}</T></View><Bar value={r.value} max={max} />
         <T mute size={12} style={{ marginTop: 4 }}>{r.qty} pcs · {r.shops} shop{r.shops === 1 ? '' : 's'}</T></Card>)}
       {!rows.length && <Empty text="Nothing sold in this period." />}</>
   }

@@ -6,7 +6,7 @@ export const Btn = ({ kind = 'ghost', className = '', type = 'button', ...p }) =
 const TONE = {
   'Pending Supervisor': 'warn', 'Pending Owner': 'alert', 'To Pick': 'info', 'To Bill': 'info', Invoiced: 'ok', Rejected: 'mute',
   Open: 'info', Converted: 'mute', Received: 'ok', Cleared: 'ok', 'At customs': 'warn', Dispatched: 'info', 'LC opened': 'info', Proforma: 'mute', 'PO sent': 'mute',
-  Opened: 'info', Applied: 'warn', 'Docs received': 'warn', Retired: 'ok', 'Not applied': 'mute', Low: 'alert', OK: 'ok',
+  Opened: 'info', Applied: 'warn', Amended: 'info', Retired: 'ok', 'Not applied': 'mute', Low: 'alert', OK: 'ok',
 }
 export const Badge = ({ children, tone }) => <span className={`badge ${tone || TONE[children] || 'mute'}`}>{children}</span>
 
@@ -45,7 +45,7 @@ export function Drawer({ title, sub, onClose, children, foot, wide }) {
   )
 }
 
-export const Field = ({ label, children, hint }) => <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>
+export const Field = ({ label, children, hint, wide }) => <label className={'field' + (wide ? ' wide' : '')}><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>
 
 export function Search({ value, onChange, placeholder = 'Search…' }) {
   return <input className="search" type="search" value={value} placeholder={placeholder} onChange={e => onChange(e.target.value)} />

@@ -1,3 +1,4 @@
+import { takeIntentPrefix } from '../lib/intent.js'
 import { useMemo, useState } from 'react'
 import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '../store/store.jsx'
@@ -9,7 +10,9 @@ import { Ledgers, Groups, GroupedTrialBalance } from './ChartOfAccounts.jsx'
 
 export default function Finance() {
   const { state: s, user } = useStore()
-  const [tab, setTab] = useState('day'), [q, setQ] = useState(''), [acc, setAcc] = useState('')
+  // opened from a "Posted" badge elsewhere: go straight to that ledger
+  const [acc0] = useState(() => takeIntentPrefix('ledger:'))
+  const [tab, setTab] = useState(acc0 ? 'ledger' : 'day'), [q, setQ] = useState(''), [acc, setAcc] = useState(acc0 || '')
   const openLedger = a => { setAcc(a); setTab('ledger') }
   const canJv = ['Owner', 'Accountant'].includes(user.role)
   const J = useMemo(() => journal(s), [s]), TB = useMemo(() => trialBalance(s), [s])

@@ -145,8 +145,8 @@ export const TRACK = [['dispatched', 'Dispatched'], ['transit', 'In transit'], [
 export function poStep(imp) {
   if (imp.po?.status !== 'Sent') return 0
   if (!imp.pi?.accepted) return 1
-  if (!(imp.lc?.mode === 'TT' ? imp.lc.ttPaidOn : ['Opened', 'Docs received', 'Accepted', 'Retired'].includes(imp.lc?.status))) return 2
-  if (!imp.tracking?.events?.cleared) return 3
+  if (!(imp.lc?.mode === 'TT' ? imp.lc.ttPaidOn : ['Opened', 'Amended', 'Retired'].includes(imp.lc?.status))) return 2
+  // tracking doesn't hold the order back: with the L/C opened it can go on to the custom sheet
   if (!imp.costLocked) return 4
   if (imp.stage !== 'Received') return 5
   if (!lcClosed(imp)) return 6
@@ -159,7 +159,7 @@ export function stageOf(imp) {
   if (e.cleared) return 'Cleared'
   if (e.border || e.customs) return 'At customs'
   if (e.dispatched || e.transit) return 'Dispatched'
-  if (['Opened', 'Docs received', 'Accepted'].includes(imp.lc?.status) || imp.lc?.ttPaidOn) return 'LC opened'
+  if (['Opened', 'Amended'].includes(imp.lc?.status) || imp.lc?.ttPaidOn) return 'LC opened'
   if (imp.pi?.accepted || imp.pi?.no) return 'Proforma'
   return 'PO sent'
 }
@@ -235,9 +235,12 @@ export function journal(s) {
   s.imports.filter(i => i.stage === 'Received').forEach(i => {
     const L = landed(s, i), got = receivedValue(s, i)
     // L/C commission posted earlier sits in its own ledger until the goods come in; the entry clears it into stock cost
-    const cj = (s.journals || []).find(j => j.importId === i.id && j.kind === 'commission' && /Bank Commission$/.test(j.lines[0][0]))
-    const comm = cj ? Math.min(cj.lines[0][1], L.capitalised) : 0
-    rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Purchase entry — ' + P[i.supplierId]?.name, lines: [['Inventory', got, 0], ['Shortage claim (supplier)', L.total - got, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors (Import)', 0, L.goods], ['Clearing & Duty Payable', 0, L.capitalised + L.vatPaid - comm], ...(comm ? [[cj.lines[0][0], 0, comm]] : [])] })
+    // L/C commission and amendment charges posted earlier sit in the commission ledger until the goods come in
+    const cjs = (s.journals || []).filter(j => j.importId === i.id && (j.kind === 'commission' || String(j.kind).startsWith('amend')) && /Bank Commission$/.test(j.lines[0][0]))
+    const comm = Math.min(sum(cjs, j => j.lines[0][1]), L.capitalised)
+    const ij = (s.journals || []).find(j => j.importId === i.id && j.kind === 'insurance'), insL = insuranceLedger(i)
+    const ins = ij ? Math.min(sum(ij.lines.filter(l => l[0] === insL), l => l[1]), L.capitalised - comm) : 0
+    rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Purchase entry — ' + P[i.supplierId]?.name, lines: [['Inventory', got, 0], ['Shortage claim (supplier)', L.total - got, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors (Import)', 0, L.goods], ['Clearing & Duty Payable', 0, L.capitalised + L.vatPaid - comm - ins], ...(comm ? [[cjs[0].lines[0][0], 0, comm]] : []), ...(ins ? [[insL, 0, ins]] : [])] })
     ;(i.returns || []).forEach(r => {
       const sup = returnValue(s, i, r), unit = id => L.rows.find(x => x.itemId === id)?.unit || 0
       const inv = sum(r.lines.filter(l => l.reason !== 'Short received'), l => l.qty * unit(l.itemId)), short = sum(r.lines.filter(l => l.reason === 'Short received'), l => l.qty * unit(l.itemId))
@@ -292,11 +295,16 @@ export const accType = (a, s) => s ? natureType(s, a) : ACCOUNT_TYPE[a] || (a.st
 // every account a journal line may use
 // the two ledgers every L/C has: its margin and its bank commission
 // each L/C (or TT/RTGS) keeps its own margin and commission ledgers: "L/C EU104SI0957 Margin Held", "TT SWF2291 Margin Held"
-export const lcRef = (imp, lc = imp.lc) => lc.mode === 'TT' ? `TT ${(lc.ttRef || imp.no).trim()}` : `L/C ${(lc.no || imp.no).trim()}`
+// "TT 88231" / "L/C 1002" — no second prefix when the number already starts with it ("TT/NIC/88231")
+const refWith = (p, v) => (new RegExp('^' + p.replace('/', '\\/?') + '\\b', 'i').test(v) ? v : p + ' ' + v)
+export const lcRef = (imp, lc = imp.lc) => lc.mode === 'TT' ? refWith('TT', (lc.ttRef || imp.no).trim()) : refWith('L/C', (lc.no || imp.no).trim())
 export const marginLedger = (imp, lc = imp.lc) => `${lcRef(imp, lc)} Margin Held`
 export const commissionLedger = (imp, lc = imp.lc) => `${lcRef(imp, lc)} Bank Commission`
 export const commissionCost = lc => lc.mode === 'TT' ? 'TT commission' : 'L/C commission'
-export const lcLedgers = s => s.imports.filter(i => (i.lc?.mode === 'LC' && i.lc.no) || (i.lc?.mode === 'TT' && (i.lc.posts?.margin || i.lc.posts?.commission))).flatMap(i => [marginLedger(i), commissionLedger(i)])
+// marine insurance on an L/C: its own ledger ("L/C 123 Insurance") until the goods come in, then cleared into stock cost
+export const insuranceLedger = (imp, lc = imp.lc) => `${lcRef(imp, lc)} Insurance`
+export const INSURANCE_COST = 'Marine insurance'
+export const lcLedgers = s => s.imports.filter(i => (i.lc?.mode === 'LC' && i.lc.no) || (i.lc?.mode === 'TT' && (i.lc.posts?.margin || i.lc.posts?.commission))).flatMap(i => [marginLedger(i), commissionLedger(i), ...(i.lc?.posts?.insurance ? [insuranceLedger(i)] : [])])
 export const accountList = (s, cats = []) => {
   const off = new Set((s.ledgers || []).filter(l => l.active === false).map(l => l.name))
   const used = new Set(trialBalance(s).map(a => a.name))

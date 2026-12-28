@@ -274,3 +274,17 @@ export function seedVisitsAndEarnings(s) {
   })
   return { visits, earnings }
 }
+
+// each bill of a shop and how many days it took to be paid (receipts matched to the oldest bills first)
+export function billPayDays(s, pid) {
+  const v = s.company.vat, bills = invoicesOf(s, pid).map(d => ({ id: d.id, no: d.no, date: d.date, total: docTotals(d, v).total, left: docTotals(d, v).total, paidOn: null }))
+  let i = 0
+  for (const p of receiptsOf(s, pid)) {
+    let rest = p.amount
+    while (rest > 0.5 && i < bills.length) {
+      const take = Math.min(rest, bills[i].left); bills[i].left -= take; rest -= take
+      if (bills[i].left <= 0.5) { bills[i].paidOn = p.date; i++ }
+    }
+  }
+  return bills.map(b => ({ ...b, days: b.paidOn ? daysSince(b.date, b.paidOn) : null, age: daysSince(b.date), part: b.left > 0.5 && b.left < b.total - 0.5 })).reverse()
+}

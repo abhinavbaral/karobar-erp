@@ -12,13 +12,20 @@ import { bankAccounts, trialBalance } from '../store/calc.js'
 import { rs } from '../lib/format.js'
 
 export default function Settings() {
-  const { state: s, actions, reset } = useStore()
+  const { state: s, actions, reset, clear } = useStore()
   const [c, setC] = useState(s.company), [sure, setSure] = useState(false)
   return <div className="page">
     <div className="ph"><div><h1>Settings</h1><p className="muted">Company, approval rules and who sees what.</p></div></div>
     <div className="grid g-2">
       <Card title="Company & rules">
-        <Field label="Company name"><input value={c.name} onChange={e => setC({ ...c, name: e.target.value })} /></Field>
+        <div className="form2">
+          <Field label="Company name"><input value={c.name || ''} onChange={e => setC({ ...c, name: e.target.value })} aria-label="Company name" placeholder="e.g. Eastern Auto Distributors Pvt. Ltd." /></Field>
+          <Field label="Short name" hint="Shown in the sidebar badge"><input value={c.short || ''} maxLength={4} onChange={e => setC({ ...c, short: e.target.value.toUpperCase() })} aria-label="Short name" /></Field>
+          <Field label="PAN / VAT no."><input value={c.pan || ''} onChange={e => setC({ ...c, pan: e.target.value })} aria-label="PAN" /></Field>
+          <Field label="Phone"><input value={c.phone || ''} onChange={e => setC({ ...c, phone: e.target.value })} aria-label="Company phone" /></Field>
+          <Field label="Address"><input value={c.address || ''} onChange={e => setC({ ...c, address: e.target.value })} aria-label="Company address" placeholder="e.g. Damak-5, Jhapa" /></Field>
+          <Field label="Email"><input value={c.email || ''} onChange={e => setC({ ...c, email: e.target.value })} aria-label="Company email" /></Field>
+        </div>
         <div className="form2">
           <Field label="VAT rate" hint="13% in Nepal"><input type="number" step="0.01" value={c.vat} onChange={e => setC({ ...c, vat: +e.target.value })} /></Field>
           <Field label="INR → NPR rate" hint="Used for LC and landed cost"><input type="number" step="0.01" value={c.inrRate} onChange={e => setC({ ...c, inrRate: +e.target.value })} /></Field>
@@ -28,9 +35,11 @@ export default function Settings() {
         </div>
         <Btn kind="primary" onClick={() => actions.setCompany(c)}>Save</Btn>
       </Card>
-      <Card title="Demo data">
-        <p className="muted">Everything you do is saved in this browser only. Resetting brings back the original sample shipments, orders and visits.</p>
-        {sure ? <div className="row"><Btn kind="danger" onClick={() => { reset(); setSure(false) }}>Yes, reset everything</Btn><Btn onClick={() => setSure(false)}>Cancel</Btn></div> : <Btn onClick={() => setSure(true)}>Reset demo data</Btn>}
+      <Card title="Data">
+        <p className="muted">Everything is saved in this browser only. <b>Clear everything</b> leaves blank software: no company details, items, customers, vendors, banks, salesmen, bills or journals. <b>Load demo data</b> brings in the sample company to show how it works. Either one replaces what is here now.</p>
+        {sure === 'clear' ? <div className="row"><Btn kind="danger" onClick={() => { clear(); setSure(false) }}>Yes, clear everything</Btn><Btn onClick={() => setSure(false)}>Cancel</Btn></div>
+          : sure === 'demo' ? <div className="row"><Btn kind="danger" onClick={() => { reset(); setSure(false) }}>Yes, replace with demo data</Btn><Btn onClick={() => setSure(false)}>Cancel</Btn></div>
+          : <div className="row"><Btn onClick={() => setSure('clear')}>Clear everything</Btn><Btn onClick={() => setSure('demo')}>Load demo data</Btn></div>}
       </Card>
     </div>
     <Card title="Appearance"><p className="muted small">Light: blue sidebar, white pages. Dark: white sidebar, dark pages. Match device follows the phone or computer setting. Saved on this browser.</p><Appearance /></Card>

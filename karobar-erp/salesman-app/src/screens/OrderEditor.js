@@ -50,9 +50,8 @@ export default function OrderEditor({ partnerId }) {
 
       {doc.lines.map((l, i) => { const it = I[l.itemId], last = cust && lastSoldTo(st, cust.id, l.itemId), have = it.stock[doc.godown] || 0
         return <Card key={l.itemId} style={{ marginTop: 10 }}>
-          <View style={S.between}><T b>{it.code}</T>
+          <View style={S.between}><T style={{ flex: 1 }}><T b>{it.code}</T> {it.name}</T>
             <Pressable onPress={() => set({ lines: doc.lines.filter((_, j) => j !== i) })} accessibilityRole="button" accessibilityLabel={'Remove ' + it.code} style={{ padding: 4 }}><T color={c.alert} b>Remove</T></Pressable></View>
-          <T>{it.name}</T>
           <T mute size={13} color={have < l.qty ? c.warn : undefined}>{have} in {godownName(st, doc.godown)}{have < l.qty ? ' — not enough, store will be told' : ''}</T>
           <Row style={{ marginTop: 8 }}>
             <Num label="Qty" value={l.qty} onChange={n => setLine(i, { qty: n })} />
@@ -122,7 +121,7 @@ function History({ cust }) {
     {more && <>
       <T mute size={13} style={{ marginTop: 8 }}>Last payment: {lastPay ? rs(lastPay.amount) + ' · ' + fmtDate(lastPay.date) : 'none'}</T>
       <T b size={14} style={{ marginTop: 10 }}>Last bought</T>
-      {bought.slice(0, 6).map(b => <T key={b.itemId} size={14}>{I[b.itemId]?.code} · {b.qty} × {rs(b.price)}{b.disc ? ' −' + b.disc + '%' : ''} · {fmtDate(b.date)}</T>)}
+      {bought.slice(0, 6).map(b => <T key={b.itemId} size={14}><T size={14} b>{I[b.itemId]?.code}</T> {I[b.itemId]?.name} · {b.qty} × {rs(b.price)}{b.disc ? ' −' + b.disc + '%' : ''} · {fmtDate(b.date)}</T>)}
       {!bought.length && <T mute size={14}>Nothing invoiced yet.</T>}
       <T b size={14} style={{ marginTop: 10 }}>Recent</T>
       {docs.slice(0, 5).map(d => <T key={d.id} size={14}>{d.no} · {fmtDate(d.date)} · {rs(docTotals(d, v).total)}</T>)}

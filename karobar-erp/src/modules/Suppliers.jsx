@@ -1,3 +1,4 @@
+import ListSelect, { beneficiaries } from '../components/ListSelect.jsx'
 import { useMemo, useState } from 'react'
 import { WhatsAppPanel, lastReminder, ago } from '../components/WhatsApp.jsx'
 import { useStore } from '../store/store.jsx'
@@ -48,12 +49,13 @@ const Row = ({ label, req, children }) => <div className="frow"><label className
 const Stat2 = ({ label, value, sub }) => <div className="stat"><span className="lab">{label}</span><b>{value}</b>{sub && <small>{sub}</small>}</div>
 
 // New / edit vendor: contact block, then Other details · Address · Remarks
-function SupplierForm({ sup, onDone }) {
-  const { actions } = useStore()
+export function SupplierForm({ sup, onDone, backLabel = 'Vendors' }) {
+  const { state: s, actions } = useStore()
   const [f, setF] = useState(() => ({
     salutation: '', first: '', last: '', company: '', name: '', email: '', workPhone: '', mobile: '', language: 'English',
     pan: '', currency: 'INR', opening: '', paymentTerms: 'Against L/C', remarks: '', active: true,
     ...sup, billing: { ...blankAddr(), ...(sup?.billing || {}) }, shipping: { ...blankAddr(), ...(sup?.shipping || {}) },
+    bank: { beneficiary: '', bank: '', branch: '', account: '', ifsc: '', swift: '', micr: '', ...(sup?.bank || {}) },
   }))
   const [tab, setTab] = useState('other')
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
@@ -67,7 +69,7 @@ function SupplierForm({ sup, onDone }) {
   </div>
 
   return <form className="page supform" onSubmit={save}>
-    <div className="ph"><div><button type="button" className="back" onClick={onDone}>← Vendors</button><h1>{sup ? 'Edit vendor' : 'New vendor'}</h1></div></div>
+    <div className="ph"><div><button type="button" className="back" onClick={onDone}>← {backLabel}</button><h1>{sup ? 'Edit vendor' : 'New vendor'}</h1></div></div>
     <section className="fblock">
       <Row label="Primary contact"><div className="three">
         <select value={f.salutation} onChange={e => set('salutation', e.target.value)} aria-label="Salutation"><option value="">Salutation</option>{['Mr.', 'Mrs.', 'Ms.', 'Dr.'].map(x => <option key={x}>{x}</option>)}</select>
@@ -81,7 +83,7 @@ function SupplierForm({ sup, onDone }) {
       <Row label="Vendor language"><select value={f.language} onChange={e => set('language', e.target.value)} aria-label="Vendor language"><option>English</option><option>Nepali</option><option>Hindi</option></select></Row>
     </section>
 
-    <Tabs value={tab} onChange={setTab} tabs={[['other', 'Other details'], ['address', 'Address'], ['remarks', 'Remarks']]} />
+    <Tabs value={tab} onChange={setTab} tabs={[['other', 'Other details'], ['address', 'Address'], ['bank', 'Bank details'], ['remarks', 'Remarks']]} />
     {tab === 'other' && <section className="fblock">
       <Row label="PAN / tax no."><input value={f.pan} onChange={e => set('pan', e.target.value)} aria-label="PAN" placeholder="PAN, or GSTIN for Indian vendors" /></Row>
       <Row label="Currency"><select value={f.currency} onChange={e => set('currency', e.target.value)} aria-label="Currency">{CURRENCIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Row>
@@ -94,6 +96,13 @@ function SupplierForm({ sup, onDone }) {
       {addr('shipping', 'Shipping address', <button type="button" className="linkbtn" onClick={() => set('shipping', { ...f.billing })}> (↓ Copy billing address)</button>)}
       <datalist id="countries">{['India', 'Nepal', 'China', 'Bangladesh', 'Thailand'].map(c => <option key={c} value={c} />)}</datalist>
     </div>}
+    {tab === 'bank' && <section className="fblock">
+      <p className="muted small">Goes on the proforma invoice and the L/C application.</p>
+      {[['beneficiary', 'Beneficiary name'], ['bank', 'Bank name'], ['branch', 'Branch / address'], ['account', 'Account no.'], ['ifsc', 'IFSC code'], ['swift', 'SWIFT code'], ['micr', 'MICR code']].map(([k, l]) =>
+        <Row key={k} label={l}>{k === 'beneficiary' ? <ListSelect listKey="beneficiary" value={f.bank.beneficiary} extra={[f.name, ...beneficiaries(s)]} onChange={v => setF(x => ({ ...x, bank: { ...x.bank, beneficiary: v } }))} aria-label={l} />
+          : k === 'bank' ? <ListSelect listKey="bankName" value={f.bank.bank} onChange={v => setF(x => ({ ...x, bank: { ...x.bank, bank: v } }))} aria-label={l} />
+          : <input value={f.bank[k]} onChange={e => setF(x => ({ ...x, bank: { ...x.bank, [k]: e.target.value } }))} aria-label={l} />}</Row>)}
+    </section>}
     {tab === 'remarks' && <section className="fblock"><Row label="Remarks"><textarea rows="5" value={f.remarks} onChange={e => set('remarks', e.target.value)} placeholder="For internal use — not shown to the vendor" aria-label="Remarks" /></Row></section>}
 
     <div className="savebar"><Btn kind="primary" type="submit">Save</Btn><Btn type="button" onClick={onDone}>Cancel</Btn></div>

@@ -204,8 +204,11 @@ export function makeSeed() {
   const visits = []
   const nowH = new Date().getHours()
   ;[['u3', ['c1', 'c2', 'c3']], ['u4', ['c7', 'c9']], ['u5', ['c14']]].forEach(([sm, stops]) => {
+    const nowD = new Date(), now = nowD.getHours() + nowD.getMinutes() / 60
     stops.forEach((pid, i) => {
-      const inH = 9 + i * 1.5, done = i < stops.length - 1 || nowH > 15
+      const inH = 9 + i * 1.5
+      if (inH > now) return // nothing later than the current time
+      const done = inH + 0.6 <= now && (i < stops.length - 1 || nowH > 15)
       visits.push({ id: 'v' + sm + pid, salesmanId: sm, partnerId: pid, date: today, in: hm(inH), out: done ? hm(inH + 0.6) : '', outcome: done ? ['Order taken', 'Collected payment', 'No order — stock full'][i % 3] : '' })
     })
   })

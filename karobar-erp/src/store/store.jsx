@@ -1,18 +1,106 @@
+import DEMO_IMPORT from './demoImport.json'
 import { createContext, useContext, useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { fyStart } from '../lib/bs.js'
 import { seedGroups, groupById, groupSubtree, groupOfLedger, groupDeleteBlock } from './groups.js'
-import { migrateStock, godownList, godownName, mainGodown, unitList, groupList as stockGroups, stockGroupSubtree, stockDeleteBlock, itemUsed } from './stock.js'
+import { migrateStock, seedStockGroups, godownList, godownName, mainGodown, unitList, groupList as stockGroups, stockGroupSubtree, stockDeleteBlock, itemUsed } from './stock.js'
 import { makeSeed, USERS, seedSalesmen, seedRegions, seedPurchase, seedBanks } from './seed.js'
-import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT, docTotals, userName, commissionCost } from './calc.js'
+import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT, docTotals, userName, commissionCost, insuranceLedger, INSURANCE_COST } from './calc.js'
 import { todayISO, nowHM, setDateMode } from '../lib/format.js'
-import { orderRoute, routeOf, stepStatus, stepTitle, canActStep, routeError, enteredBy, placeOnRoute, DEFAULT_ROUTE, fmtQty } from './route.js'
+import { orderRoute, routeOf, sendTarget, stepStatus, stepTitle, canActStep, routeError, enteredBy, placeOnRoute, DEFAULT_ROUTE, fmtQty } from './route.js'
 import { unitOf } from './stock.js'
 import { seedStations, seedField, cashWith, EXP_CATS, CHEQUE_STATES, stationOf, customerDetails, seedVisitsAndEarnings, EARN_TYPES } from './field.js'
 
 const KEY = 'karobar-erp-v1'
 const Ctx = createContext(null)
 
-const migrate = st => {
+// Once: the demo's open orders go, so the client can follow a new order into the books himself.
+// Purchase side: every PO/import, request, RFQ and its L/C journals. Sales side: orders not yet billed and unbilled
+// delivery challans (their stock comes back). Posted bills, and the orders behind them, stay as sales history.
+// "L/C amendment charges" in the custom sheet = every posted amendment charge of this order (not once it is locked)
+const AMEND_COST = 'L/C amendment charges'
+function amendCost(s, imp, newLines, dropNo) {
+  if (imp.costLocked) return
+  const old = (s.journals || []).filter(j => j.importId === imp.id && String(j.kind).startsWith('amend') && j.no !== dropNo && /Bank Commission$/.test(j.lines[0][0]))
+  // the journal being posted is already in s.journals; the one being reversed is left out by its number
+  const total = Math.round(old.reduce((a, j) => a + j.lines[0][1], 0))
+  imp.expenses = imp.expenses.filter(e => e.name !== AMEND_COST).concat(total ? [{ name: AMEND_COST, amt: total }] : [])
+}
+
+// "Freight charge" in the custom sheet = the freight posted on the order's "To pay" LRs (not once the sheet is locked)
+function freightCost(s, imp, dropNo) {
+  if (imp.costLocked) return
+  const js = (s.journals || []).filter(j => j.importId === imp.id && String(j.kind).startsWith('freight') && j.no !== dropNo)
+  const total = Math.round(js.reduce((a, j) => a + j.lines[0][1], 0))
+  imp.expenses = imp.expenses.filter(e => e.name !== 'Freight charge').concat([{ name: 'Freight charge', amt: total }])
+}
+
+// one row of an item master / Excel import → the stock item (made if new; a known part only gets its empty fields filled)
+function upsertItem(s, r, k, at, code) {
+  let made = 0
+        let it = s.items.find(i => i.code.toLowerCase() === code.toLowerCase())
+        let groupId = r.groupId || ''
+        if (!groupId && r.group) {
+          const g = s.stockGroups.find(x => [x.name, x.alias].filter(Boolean).some(n => n.toLowerCase() === String(r.group).trim().toLowerCase()))
+          if (g) groupId = g.id
+          else { const ng = { id: 'g' + Date.now().toString(36) + k, name: String(r.group).trim(), alias: '', parentId: null, addQty: true }; s.stockGroups.push(ng); groupId = ng.id }
+        }
+        if (!it) {
+          if (!String(r.name || '').trim()) throw new Error(at + code + ' is a new part — give its description')
+          saveOneItem(s, { code, name: r.name, groupId, company: r.company, brand: r.brand, hsn: r.hsn, unit: s.units.find(u => u.symbol === r.unit || u.id === r.unit)?.id || 'pcs', inr: +r.inr || 0, cost: +r.cost || 0, price: +r.price || 0, mrp: +r.mrp || 0, reorder: 10 })
+          it = s.items.find(i => i.code.toLowerCase() === code.toLowerCase()); made = 1
+        } else {
+          // fill what the master doesn't have yet; never overwrite what is already there
+          for (const [k, v] of [['hsn', r.hsn], ['company', r.company], ['brand', r.brand]]) if (!it[k] && v) it[k] = String(v).trim()
+          if (groupId && !it.groupId) { it.groupId = groupId; it.cat = s.stockGroups.find(g => g.id === groupId)?.name || '' }
+          for (const [k, v] of [['inr', r.inr], ['price', r.price], ['mrp', r.mrp]]) if (!+it[k] && +v > 0) it[k] = +v
+          if (!+it.cost && +r.cost > 0 && !Object.values(it.stock || {}).some(q => q > 0)) it.cost = +r.cost
+        }
+  return { it, made }
+}
+
+function clearDemoOrders(st) {
+  if (st.ordersCleared) return st
+  const gone = new Set((st.docs || []).filter(d => (d.kind === 'SO' && d.status !== 'Invoiced') || (d.kind === 'DC' && d.status === 'Not invoiced')).map(d => d.id))
+  const goneDocs = (st.docs || []).filter(d => gone.has(d.id)), refs = new Set(goneDocs.map(d => d.no))
+  const items = (st.items || []).map(i => ({ ...i, stock: { ...(i.stock || {}) } }))
+  ;(st.moves || []).filter(m => refs.has(m.ref)).forEach(m => { const it = items.find(i => i.id === m.itemId); if (it) it.stock[m.godown] = (it.stock[m.godown] || 0) - m.qty })
+  const impIds = new Set((st.imports || []).map(i => i.id))
+  return { ...st, ordersCleared: true, imports: [], purchaseRequests: [], rfqs: [], stockReqs: [], items,
+    docs: (st.docs || []).filter(d => !gone.has(d.id)),
+    moves: (st.moves || []).filter(m => !refs.has(m.ref)),
+    payments: (st.payments || []).filter(p => !(p.kind === 'out' && p.mode === 'LC') && !impIds.has(p.importId)),
+    journals: (st.journals || []).filter(j => !impIds.has(j.importId)),
+    notifications: (st.notifications || []).filter(n => !gone.has(n.docId) && !impIds.has(n.importId)) }
+}
+
+// Once: a complete received import (Brakes India, L/C SI1326 M 44306 — the office's own cost sheet) from PO to L/C closed,
+// with its journals and stock, so every figure can be followed into the ledgers. Numbers are taken from the running series.
+function addReceivedDemo(st) {
+  if (st.receivedDemo) return st
+  // continue each series after whatever is already there (on first load the counters may not exist yet)
+  const top = (list, re) => Math.max(0, ...(list || []).map(x => +((x.no || '').match(re) || [])[1] || 0))
+  const seq = { ...st.seq }
+  seq.JV = Math.max(+seq.JV || 1, top(st.journals, /^JV-(\d+)$/) + 1)
+  seq.IMP = Math.max(+seq.IMP || 1, top(st.imports, /^IMP-(\d+)$/) + 1)
+  if ((st.imports || []).some(i => i.lc?.no === DEMO_IMPORT.imports[0].lc.no)) return { ...st, receivedDemo: true }
+  const map = {}
+  DEMO_IMPORT.imports.forEach(i => { map[i.no] = 'IMP-' + String(seq.IMP++).padStart(3, '0') })
+  DEMO_IMPORT.journals.forEach(j => { map[j.no] = 'JV-' + String(seq.JV++).padStart(4, '0') })
+  // older data may not have its stock groups yet: make them from the item categories first, so they aren't skipped later
+  if (!st.stockGroups) st = { ...st, stockGroups: seedStockGroups(st.items || []) }
+  const grp = st.stockGroups.find(g => g.name.toLowerCase() === DEMO_IMPORT.stockGroups[0].name.toLowerCase())
+  if (grp) map[DEMO_IMPORT.stockGroups[0].id] = grp.id
+  const re = new RegExp(Object.keys(map).map(k => k.replace(/[-]/g, '\\-')).join('|'), 'g')
+  const fx = JSON.parse(JSON.stringify(DEMO_IMPORT).replace(re, m => map[m]))
+  return { ...st, receivedDemo: true, seq,
+    imports: [...(st.imports || []), ...fx.imports], items: [...st.items, ...fx.items], journals: [...(st.journals || []), ...fx.journals],
+    moves: [...(st.moves || []), ...fx.moves], partners: [...st.partners, ...fx.partners],
+    stockGroups: grp ? st.stockGroups : [...(st.stockGroups || []), ...fx.stockGroups] }
+}
+
+const withBrands = st => st.brands ? st : { ...st, brands: [...new Set((st.items || []).map(i => i.brand).filter(Boolean))].sort().map((name, k) => ({ id: 'br' + k, name, company: (st.items || []).find(i => i.brand === name && i.company)?.company || '' })) }
+const migrate = st0 => {
+  const st = withBrands(addReceivedDemo(clearDemoOrders(st0)))
   const regions = st.regions || seedRegions()
   // older saves kept territory as free text: match it to a region, or make one from it
   const salesmen = (st.salesmen || []).map(m => {
@@ -35,15 +123,30 @@ const migrate = st => {
   const stations = st.stations || seedStations(st.partners)
   const partners = (st.partners || []).map((p, i) => customerDetails(p.type === 'C' && !p.stationId ? { ...p, stationId: stationOf({ stations }, p)?.id || '' } : p, i))
   let field = {}
+  closeOldVisits(st)
   const more = st.earnings ? {} : (() => { const x = seedVisitsAndEarnings({ ...st, partners }); return { visits: [...x.visits, ...(st.visits || [])], earnings: x.earnings } })()
   if (!st.fieldExpenses) { const f = seedField({ ...st, partners, stations, seq }); field = { payments: [...(st.payments || []), ...f.payments], fieldExpenses: f.fieldExpenses, handovers: f.handovers, targets: f.targets }; seq.RC = f.rc; seq.FE = f.fe; seq.HO = f.ho }
-  return { ...st, ...pur, trips: undefined, reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], stations, partners, fieldExpenses: st.fieldExpenses || [], handovers: st.handovers || [], targets: st.targets || [], earnings: st.earnings || [], ...field, ...more, notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, FE: 1, HO: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
+  return { ...st, ...pur, trips: undefined, reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], stations, partners, fieldExpenses: st.fieldExpenses || [], handovers: st.handovers || [], targets: st.targets || [], earnings: st.earnings || [], ...field, ...more, notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, FE: 1, HO: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ['Docs received', 'Accepted'].includes(i.lc?.status) ? { ...i, lc: { ...i.lc, status: 'Opened' } } : i).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
 }
 
 // saved JSON (or nothing) → a ready state. The phone app passes what it read from its own storage.
+// The software starts blank. Data saved before the blank start is wiped once; demo data loaded later is kept.
 export function hydrate(raw) {
-  try { if (raw) { const st = JSON.parse(raw); if (!st.salesmen) st.salesmen = seedSalesmen(); return migrate(st) } } catch { /* bad or old data */ }
-  return migrate(makeSeed())
+  try { if (raw) { const st = JSON.parse(raw); if (!st.blankStart) return makeBlank(); if (!st.salesmen) st.salesmen = seedSalesmen(); return migrate(st) } } catch { /* bad or old data */ }
+  return makeBlank()
+}
+export const makeDemo = () => migrate({ ...makeSeed(), blankStart: true })
+
+// Nothing entered: no company details, items, parties, banks, staff in the field, bills or journals.
+// Kept: the account groups, units, one main godown, the order route and notification settings.
+export function makeBlank() {
+  const d = migrate(makeSeed())
+  const empty = Object.fromEntries(Object.entries(d).filter(([, v]) => Array.isArray(v)).map(([k]) => [k, []]))
+  const main = (d.godowns || []).find(g => g.system) || { id: 'MAIN', system: true }
+  return { ...d, ...empty, blank: true, blankStart: true, ordersCleared: true, receivedDemo: true,
+    company: { name: '', short: '', pan: '', address: '', phone: '', email: '', vat: 0.13, inrRate: d.company.inrRate, ownerDiscount: 10, dateMode: 'BS' },
+    groups: d.groups, units: d.units, godowns: [{ ...main, name: 'Main godown' }], orderRoute: d.orderRoute, notifyOn: d.notifyOn, ledgerGroups: {},
+    seq: Object.fromEntries(Object.keys(d.seq).map(k => [k, 1])) }
 }
 function load() {
   let raw = null; try { raw = localStorage.getItem(KEY) } catch { /* storage blocked */ }
@@ -63,6 +166,8 @@ const QUIET = Symbol('quiet')
 // demo: today's salesmen who already checked in are on a trip that began 20 minutes before their first visit
 function saveOneItem(s, item) {
   const code = (item.code || '').trim(), name = (item.name || '').trim()
+  const brand = (item.brand || '').trim()
+  if (brand) { s.brands = s.brands || []; if (!s.brands.some(b => b.name.toLowerCase() === brand.toLowerCase())) s.brands.push({ id: 'br' + Date.now().toString(36) + s.brands.length, name: brand, company: (item.company || '').trim() }) }
   if (!code) throw new Error('Give the item a part no.')
   if (!name) throw new Error('Give the item a name.')
   if (s.items.some(i => i.id !== item.id && i.code.toLowerCase() === code.toLowerCase())) throw new Error('Part no. ' + code + ' is already used by another item.')
@@ -70,7 +175,7 @@ function saveOneItem(s, item) {
   if (!unit) throw new Error('Choose a unit for the item.')
   if (item.groupId && !s.stockGroups.some(g => g.id === item.groupId)) throw new Error('That stock group does not exist.')
   if (item.vatRate != null && item.vatRate !== '' && (!Number.isFinite(+item.vatRate) || +item.vatRate < 0 || +item.vatRate > 100)) throw new Error('VAT rate must be between 0 and 100.')
-  for (const [k, what] of [['reorder', 'Reorder level'], ['price', 'Dealer price'], ['mrp', 'MRP'], ['inr', 'Vendor rate']]) if (+item[k] < 0) throw new Error(what + ' can’t be negative.')
+  for (const [k, what] of [['reorder', 'Reorder level'], ['price', 'Sales rate'], ['mrp', 'MRP'], ['inr', 'INR rate'], ['cost', 'Cost rate']]) if (+item[k] < 0) throw new Error(what + ' can’t be negative.')
   const op = item.opening && +item.opening.qty ? { qty: +item.opening.qty, rate: +item.opening.rate || 0, godown: item.opening.godown || mainGodown(s).id } : null
   if (op) {
     if (op.qty < 0 || op.rate < 0) throw new Error('Opening quantity and rate can’t be negative.')
@@ -79,7 +184,7 @@ function saveOneItem(s, item) {
     if (!s.godowns.some(g => g.id === op.godown)) throw new Error('That godown does not exist.')
   }
   const group = s.stockGroups.find(g => g.id === item.groupId)
-  const rec = { code, name, brand: (item.brand || '').trim(), fits: (item.fits || '').trim(), unit: unit.id, groupId: item.groupId || null, cat: group?.name || '',
+  const rec = { code, name, brand: (item.brand || '').trim(), company: (item.company || '').trim(), hsn: String(item.hsn || '').trim(), fits: (item.fits || '').trim(), unit: unit.id, groupId: item.groupId || null, cat: group?.name || '',
     inr: +item.inr || 0, price: +item.price || 0, mrp: +item.mrp || 0, reorder: +item.reorder || 0,
     vatRate: item.vatRate === '' || item.vatRate == null ? null : +item.vatRate, salesLedger: item.salesLedger || '' }
   const was = item.id && s.items.find(i => i.id === item.id)
@@ -98,6 +203,7 @@ function saveOneItem(s, item) {
   }
   const it = { ...rec, id: 'i' + Date.now() + Math.random().toString(36).slice(2, 6), cost: 0, stock: {}, opening: null }
   s.items.push(it); setOpening(it)
+  if (!op && +item.cost > 0) it.cost = +item.cost // cost rate (NPR) of a new part, until stock comes in
   return code + ' added'
 }
 
@@ -127,7 +233,8 @@ export function StoreProvider({ children, initialState, initialUser, persist = w
   }, [user])
 
   const actions = useMemo(() => makeActions(run, user), [run, user])
-  const value = { state, user, setUserId, actions, toast, setToast, reset: () => { setState(migrate(makeSeed())); setToast({ ok: true, text: 'Demo data reset' }) } }
+  const value = { state, user, setUserId, actions, toast, setToast, reset: () => { setState(makeDemo()); setToast({ ok: true, text: 'Demo data loaded' }) },
+    clear: () => { setState(makeBlank()); setUserId(USERS[0].id); setToast({ ok: true, text: 'Everything cleared — blank software' }) } }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }
 
@@ -135,6 +242,11 @@ export const useStore = () => useContext(Ctx)
 
 
 // new draft purchase order (also used when an RFQ is awarded)
+// the custom sheet's usual costs (import duty and excise come from the pragyapan, per part)
+export const COST_HEADS = ['Custom L/U', 'CSF', 'Freight charge', 'Load / unload charge', 'Truck fare', 'Miscellaneous expenses']
+export const DELIVERY_TERMS = ['EXW', 'FCA', 'FOB', 'CFR', 'CIF', 'CPT', 'CIP', 'DAP', 'DDP', 'FOR border']
+export const PAYMENT_TERMS = ['L/C at sight', 'Usance L/C', 'TT in advance', 'TT against documents', 'Documents against payment (DP)', 'Documents against acceptance (DA)', 'Open account']
+
 function createPO(s, f) {
   if (!f.supplierId) throw new Error('Choose a vendor')
   const no = 'IMP-' + String(s.seq.IMP++).padStart(3, '0')
@@ -142,10 +254,10 @@ function createPO(s, f) {
         id: 'im' + Date.now(), no, flow: 2, date: todayISO(), supplierId: f.supplierId, border: f.border || 'Kakarbhitta', godown: f.godown || mainGodown(s).id, eta: f.expected || '',
         stage: 'PO sent', inrRate: s.company.inrRate, costBasis: 'value', lines: f.lines || [], poLines: [],
         po: { status: 'Draft', sentOn: '', terms: 'FOR border, Indian side', payment: 'Irrevocable LC at sight', expected: f.expected || '', notes: '' },
-        pi: { no: '', date: '', validTill: '', accepted: false },
+        pi: { no: '', date: '', validTill: '', accepted: false, delivery: 'FOB', place: '', payment: 'L/C at sight', usanceDays: '', tolerance: 10, otherTerms: '', bank: { ...(s.partners.find(p => p.id === f.supplierId)?.bank || {}) } },
         lc: { mode: 'LC', no: '', bank: '', amountInr: 0, applied: '', opened: '', lastShipment: '', expiry: '', usance: 0, maturity: '', margin: 20, status: 'Not applied', loanNo: '', loanAmt: 0, interest: 10.5, loanDue: '', ttPaidOn: '' },
-        tracking: { invoiceNo: '', transporter: '', lrNo: '', vehicle: '', cartons: '', weight: '', ppNo: '', docs: {}, events: {} },
-        expenses: [{ name: 'Customs VAT', amt: 0, vat: true }, { name: 'Customs duty', amt: 0, pct: '', vat: false }],
+        tracking: { invoiceNo: '', invoices: [], files: [], docs: {}, events: {} },
+        expenses: [{ name: 'Customs VAT', amt: 0, vat: true }, { name: 'Customs duty', amt: 0, pct: '', vat: false }, ...COST_HEADS.map(name => ({ name, amt: 0, vat: false }))],
         costLocked: false, entry: null, returns: [],
       })
   return no
@@ -227,6 +339,12 @@ function doStockIn(s, e, user) {
   return `${no}: ${n} part${n === 1 ? '' : 's'} into ${godownName(s, e.godown)}` + (made ? ` · ${made} new stock item${made === 1 ? '' : 's'} created` : '')
 }
 
+// a visit left open on an earlier day is closed so it can't block today's check-ins
+function closeOldVisits(s) {
+  const today = todayISO()
+  ;(s.visits || []).forEach(v => { if (!v.out && v.date < today) { v.out = '—'; v.outcome = 'Not checked out' } })
+}
+
 function makeActions(run, user) {
   const stamp = (doc, step, action, note) => doc.approvals.push({ step, by: user.name, role: user.role, at: todayISO() + ' ' + nowHM(), action, note })
   const curStepOf = (s, d) => (d.kind === 'SO' && d.step != null ? routeOf(s, d)[d.step] : null)
@@ -298,13 +416,40 @@ function makeActions(run, user) {
     approve: (id, extra = {}) => run('Approved', s => {
       const d = s.docs.find(x => x.id === id), st = curStepOf(s, d), r = user.role
       if (!st) throw new Error(`${d.no} is "${d.status}" — nothing to approve`)
-      if (!canActStep(user, st)) throw new Error(`${d.no} is waiting for ${stepTitle(st).replace(/ (approves|packs|invoices)$/, '')}`)
+      if (!canActStep(user, st, d)) throw new Error(d.askOwner && r === 'Supervisor' ? `${d.no} is with the owner — you asked for the owner's approval` : `${d.no} is waiting for ${stepTitle(st).replace(/ (approves|packs|invoices)$/, '')}`)
       const changed = extra.qty ? applyQty(s, d, extra.qty, st) : 0
       const owner = r === 'Owner' && st.role !== 'Owner' ? ' (by owner)' : ''
+      const qtyNote = changed ? changed + ' qty change' + (changed > 1 ? 's' : '') : ''
       if (st.kind === 'review') {
-        stamp(d, st.role, 'Approved', (changed ? changed + ' qty change' + (changed > 1 ? 's' : '') : '') + owner)
-        goStep(s, d, d.step + 1)
-        return `${d.no} approved — now with ${stepTitle(curStepOf(s, d)).replace(/ (approves|packs|invoices)$/, '')}`
+        const R = routeOf(s, d), who = x => stepTitle(x).replace(/ (approves|packs|invoices)$/, '')
+        if (r === 'Supervisor') {
+          if (extra.to === 'owner') { // supervisor asks the owner: the order goes to (or stays at) the owner's approval
+            const j = st.role === 'Owner' ? d.step : R.findIndex((x, k) => k > d.step && x.kind === 'review' && x.role === 'Owner')
+            if (j < 0) throw new Error('This order route has no owner step — the owner can add one under Settings › Order route')
+            if (st.role !== 'Owner') stamp(d, st.role, 'Approved', [qtyNote, 'asked the owner'].filter(Boolean).join(' · '))
+            else stamp(d, 'Supervisor', 'Asked owner', qtyNote)
+            d.askOwner = true
+            if (j !== d.step) goStep(s, d, j)
+            else notify(s, usersWithRole(s, 'Owner'), 'step', `${user.name} asks you to approve ${d.no} for ${partnerName(s, d.partnerId)}`, d.id)
+            return `${d.no} sent to the owner for approval`
+          }
+          const why = needsOwner(s, d), ownerOk = d.approvals.some(x => x.role === 'Owner' && x.action === 'Approved')
+          if (why.length && !ownerOk) throw new Error(why[0] + ' — this needs the owner: use Ask owner')
+          const j = sendTarget(s, d)
+          if (j == null) throw new Error('Nothing comes after this step')
+          stamp(d, st.role, 'Approved', [qtyNote, st.role === 'Owner' ? 'by supervisor' : '', R[d.step + 1] && d.step + 1 < j ? 'sent straight to ' + who(R[j]) : ''].filter(Boolean).join(' · '))
+          for (let k = d.step + 1; k < j; k++) d.approvals.push({ step: R[k].role, by: 'System', at: todayISO() + ' ' + nowHM(), action: 'Skipped', note: 'Supervisor sent it on' })
+          goStep(s, d, j)
+          return `${d.no} approved — sent to ${who(curStepOf(s, d))}`
+        }
+        stamp(d, st.role, 'Approved', qtyNote + owner)
+        if (r === 'Owner' && st.role === 'Supervisor') notify(s, usersWithRole(s, 'Supervisor'), 'invoiced', `The owner approved ${d.no} for ${partnerName(s, d.partnerId)} — it was waiting for you, nothing left to do`, d.id)
+        delete d.askOwner
+        // the owner just approved: an owner approval right after it would only ask him twice
+        let j = d.step + 1
+        if (r === 'Owner') while (j < R.length - 1 && R[j].kind === 'review' && R[j].role === 'Owner') { d.approvals.push({ step: 'Owner', by: 'System', at: todayISO() + ' ' + nowHM(), action: 'Skipped', note: 'Owner already approved' }); j++ }
+        goStep(s, d, j)
+        return `${d.no} approved — now with ${who(curStepOf(s, d))}`
       }
       if (st.kind === 'pack') { // packing makes the delivery challan; stock leaves the godown here
         checkPack(s, d, r)
@@ -333,7 +478,7 @@ function makeActions(run, user) {
     // change quantities without moving the order on (the person whose step it is, or the owner)
     saveOrderQty: (id, qty) => run('Quantities saved', s => {
       const d = s.docs.find(x => x.id === id), st = curStepOf(s, d)
-      if (!st || !canActStep(user, st) || !st.editQty) throw new Error('Quantities can only be changed at a step that allows it')
+      if (!st || !canActStep(user, st, d) || !st.editQty) throw new Error('Quantities can only be changed at a step that allows it')
       const n = applyQty(s, d, qty, st)
       if (!n) throw new Error('No quantity was changed')
       return `${n} quantit${n > 1 ? 'ies' : 'y'} changed on ${d.no}`
@@ -451,6 +596,7 @@ function makeActions(run, user) {
       if (what !== 'approve' && !(note || '').trim()) throw new Error('Say why it is rejected')
       e.status = what === 'approve' ? 'Approved' : 'Rejected'; e.decidedBy = user.name; e.decidedAt = todayISO() + ' ' + nowHM(); e.reason = (note || '').trim()
       notify(s, [e.salesmanId], what === 'approve' ? 'invoiced' : 'rejected', `${e.no} (${e.category}, Rs ${e.amount.toLocaleString('en-IN')}) ${e.status.toLowerCase()} by ${user.name}${e.reason ? ': ' + e.reason : ''}`)
+      if (user.role === 'Owner') notify(s, usersWithRole(s, 'Supervisor'), 'invoiced', `The owner ${e.status.toLowerCase()} ${e.no} (${userName(s, e.salesmanId)}'s ${e.category.toLowerCase()}) — it was waiting for you`)
       return `${e.no} ${e.status.toLowerCase()}`
     }),
     // the office takes the salesman's cash (into the cash box or straight to the bank)
@@ -511,6 +657,8 @@ function makeActions(run, user) {
       const at = todayISO() + ' ' + nowHM(), why = (note || '').trim()
       const d = q.kind === 'out' && s.docs.find(x => x.id === q.docId)
       const label = q.kind === 'out' ? `stock out for ${d?.no}` : 'stock back'
+      const wasSup = q.status === 'Pending Supervisor' && r === 'Owner' && what !== 'owner'
+      if (wasSup) notify(s, usersWithRole(s, 'Supervisor'), what === 'approve' ? 'invoiced' : 'rejected', `The owner ${what === 'approve' ? 'approved' : 'rejected'} ${q.no} (${q.kind === 'out' ? 'stock out' : 'stock back'}) — it was waiting for you, nothing left to do`, d?.id)
       if (what === 'owner') {
         if (r === 'Owner') throw new Error('You are the owner — approve or reject it')
         q.status = 'Pending Owner'; q.log.push({ at, by: user.name, role: r, action: 'Asked owner', note: why })
@@ -548,11 +696,12 @@ function makeActions(run, user) {
     reject: (id, reason) => run('Rejected', s => {
       const d = s.docs.find(x => x.id === id), st = curStepOf(s, d)
       if (d.kind === 'SO') {
-        if (!st || !canActStep(user, st)) throw new Error(`You can't reject ${d.no} at this step`)
+        if (!st || !canActStep(user, st, d)) throw new Error(`You can't reject ${d.no} at this step`)
         if (s.docs.some(x => x.kind === 'DC' && x.baseId === d.id)) throw new Error(`${d.no} is already packed — take the goods back with a sales return instead`)
       }
       stamp(d, user.role, 'Rejected', reason); d.status = 'Rejected'; d.note = reason; if (d.kind === 'SO') d.step = null
       if (d.kind === 'SO') notify(s, [enteredId(d)], 'rejected', `${d.no} for ${s.partners.find(p => p.id === d.partnerId)?.name} was rejected by ${user.name} (${user.role}): ${reason}`, d.id)
+      if (d.kind === 'SO' && user.role === 'Owner' && st?.role === 'Supervisor') notify(s, usersWithRole(s, 'Supervisor'), 'rejected', `The owner rejected ${d.no} — it was waiting for you, nothing left to do`, d.id)
       return d.no + ' rejected'
     }),
     receipt: (p) => run('Receipt', s => {
@@ -574,6 +723,36 @@ function makeActions(run, user) {
       i.stage = stageOf(i)
       return msg || 'Saved ' + i.no
     }),
+    // PO lines from the item master (+) or an Excel sheet: new part nos become stock items, known ones are reused
+    // baseLines: the lines on screen (unsaved edits kept); linesRev tells the screen to reload them
+    poAddItems: (id, rows, baseLines) => run('Parts added', s => {
+      const imp = s.imports.find(x => x.id === id)
+      if (imp.po.status === 'Sent') throw new Error('The purchase order is sent — changes go on the proforma invoice')
+      if (!rows.length) throw new Error('Nothing to add')
+      if (baseLines) imp.lines = baseLines.map(l => ({ ...l }))
+      imp.linesRev = (imp.linesRev || 0) + 1
+      let made = 0, added = 0, updated = 0, stored = 0
+      rows.forEach((r, k) => {
+        const code = String(r.code || '').trim(), at = rows.length > 1 ? `Row ${r.line || k + 1}: ` : ''
+        if (!code) throw new Error(at + 'part no. is missing')
+        if (!(+r.qty > 0) && !r.storeOnly) throw new Error(at + code + ' needs a quantity')
+        if (+r.inr < 0 || !Number.isFinite(+r.inr)) throw new Error(at + code + ': INR rate looks wrong')
+        const { it, made: m } = upsertItem(s, r, k, at, code); made += m
+        if (!(+r.qty > 0)) { stored++; return } // item master only: kept as a stock item, not put on the order
+        const line = imp.lines.find(l => l.itemId === it.id), inr = r.inr === '' || r.inr == null ? (it.inr || 0) : +r.inr
+        if (line) { line.qty = +r.qty; line.inrRate = inr; if (r.hsn) line.hsn = String(r.hsn).trim(); updated++ }
+        else { imp.lines.push({ itemId: it.id, qty: +r.qty, inrRate: inr, hsn: String(r.hsn || it.hsn || '').trim() }); added++ }
+      })
+      return [added && `${added} part${added > 1 ? 's' : ''} added to ${imp.no}`, updated && `${updated} updated`, made && `${made} new stock item${made > 1 ? 's' : ''} created`, stored && !made && 'saved to the item master (not on the order — no qty)', stored && made && 'not put on the order (no qty)'].filter(Boolean).join(' · ')
+    }),
+    // the item master on its own (custom sheet, or anywhere outside a draft PO): store the part, return nothing else
+    storeItem: (r) => run('Item saved', s => {
+      const code = String(r.code || '').trim()
+      if (!code) throw new Error('Part No is missing')
+      const known = s.items.some(i => i.code.toLowerCase() === code.toLowerCase())
+      const { it } = upsertItem(s, r, 0, '', code)
+      return known ? it.code + ' is already a stock item — its empty details were filled in' : it.code + ' saved to the item master'
+    }),
     newImport: (f) => run('Purchase order created', s => { const no = createPO(s, f); return no + ' created as a draft purchase order' }),
     sendPO: (id) => run('PO sent', s => {
       const i = s.imports.find(x => x.id === id)
@@ -594,7 +773,6 @@ function makeActions(run, user) {
     postEntry: (id, e) => run('Purchase entry', s => {
       if (!STOCK_DECIDERS.includes(user.role)) throw new Error('Only the owner or the supervisor can take stock in')
       const imp = s.imports.find(x => x.id === id)
-      if (!imp.tracking.events.cleared) throw new Error('Mark the shipment as cleared from customs first (step 4)')
       if (!imp.costLocked) throw new Error('Lock the custom sheet first (step 5)')
       if (imp.stage === 'Received') throw new Error('Purchase entry is already posted')
       if (!e.billNo) throw new Error('Enter the vendor bill number')
@@ -609,6 +787,9 @@ function makeActions(run, user) {
         s.moves.push({ date: e.date, itemId: it.id, godown: e.godown, qty: q, ref: 'GRN ' + imp.no })
       })
       imp.entry = { ...e, postedOn: todayISO() }; imp.godown = e.godown; imp.stage = 'Received'; imp.receivedOn = e.date
+      // goods in the godown have been cleared: date the tracking milestones that were left empty
+      const ev = imp.tracking.events = { ...(imp.tracking.events || {}) }
+      for (const k of ['dispatched', 'transit', 'border', 'customs', 'cleared']) if (!ev[k]) ev[k] = e.date
       const short = L.rows.reduce((a, r) => a + Math.max(0, r.qty - (e.received[r.itemId] ?? r.qty)), 0)
       return `${imp.no} received into ${godownName(s, e.godown)}; stock and average costs updated` + (short ? ` · ${short} pcs short — raise a return/claim in step 8` : '')
     }),
@@ -666,7 +847,7 @@ function makeActions(run, user) {
       const rec = { name, alias: alias.toLowerCase() === name.toLowerCase() ? '' : alias, parentId, addQty: !!g.addQty }
       const was = g.id && s.stockGroups.find(x => x.id === g.id)
       if (was) { Object.assign(was, rec); s.items.filter(i => i.groupId === was.id).forEach(i => { i.cat = name }) }
-      else s.stockGroups.push({ id: 'sg' + Date.now(), ...rec })
+      else s.stockGroups.push({ id: g.newId && !s.stockGroups.some(x => x.id === g.newId) ? g.newId : 'sg' + Date.now(), ...rec })
       return 'Stock group "' + name + '" saved'
     }),
     saveUnit: (u) => run('Unit saved', s => {
@@ -680,8 +861,32 @@ function makeActions(run, user) {
         const f = 10 ** decimals, frac = q => Math.round(q * f) !== q * f
         if (decimals < was.decimals && s.items.some(i => i.unit === was.id && (Object.values(i.stock).some(frac) || s.moves.some(m => m.itemId === i.id && frac(m.qty))))) throw new Error('Some quantities in ' + was.symbol + ' already use more decimal places.')
         Object.assign(was, { symbol, name: (u.name || '').trim(), decimals })
-      } else s.units.push({ id: 'u' + Date.now(), symbol, name: (u.name || '').trim(), decimals })
+      } else s.units.push({ id: u.newId && !s.units.some(x => x.id === u.newId) ? u.newId : 'u' + Date.now(), symbol, name: (u.name || '').trim(), decimals })
       return 'Unit ' + symbol + ' saved'
+    }),
+    // remembered values for repeating fields (delivery place, other terms, bank names, beneficiaries)
+    addListValue: (key, value) => run('Added', s => {
+      const v = String(value || '').trim()
+      if (!v) throw new Error('Type something to add.')
+      s.lists = s.lists || {}; s.lists[key] = s.lists[key] || []
+      if (s.lists[key].some(x => x.toLowerCase() === v.toLowerCase())) return '"' + v + '" is already in the list'
+      s.lists[key].push(v); return '"' + v + '" added'
+    }),
+    // brands: a small master so the same brand isn't typed three ways; items keep the brand's name
+    saveBrand: (b) => run('Brand saved', s => {
+      const name = (b.name || '').trim(), company = (b.company || '').trim()
+      if (!name) throw new Error('Give the brand a name.')
+      s.brands = s.brands || []
+      const was = b.id && s.brands.find(x => x.id === b.id)
+      if (s.brands.some(x => x !== was && x.name.toLowerCase() === name.toLowerCase())) throw new Error('There is already a brand called ' + name + '.')
+      if (was) { const old = was.name; s.items.filter(i => i.brand === old).forEach(i => { i.brand = name; if (company && !i.company) i.company = company }); Object.assign(was, { name, company }) }
+      else s.brands.push({ id: 'br' + Date.now().toString(36), name, company })
+      return 'Brand "' + name + '" saved'
+    }),
+    deleteBrand: (id) => run('Brand deleted', s => {
+      const b = (s.brands || []).find(x => x.id === id), n = s.items.filter(i => i.brand === b.name).length
+      if (n) throw new Error(`${n} item${n > 1 ? 's use' : ' uses'} ${b.name}.`)
+      s.brands = s.brands.filter(x => x !== b); return 'Brand "' + b.name + '" deleted'
     }),
     saveGodown: (g) => run('Godown saved', s => {
       const name = (g.name || '').trim()
@@ -689,7 +894,7 @@ function makeActions(run, user) {
       if (s.godowns.some(x => x.id !== g.id && x.name.toLowerCase() === name.toLowerCase())) throw new Error('There is already a godown called ' + name + '.')
       const was = g.id && s.godowns.find(x => x.id === g.id)
       if (was) was.name = name
-      else { const id = 'G' + Date.now().toString(36).toUpperCase(); s.godowns.push({ id, name, system: false }); s.items.forEach(i => { i.stock[id] = 0 }) }
+      else { const id = g.newId && !s.godowns.some(x => x.id === g.newId) ? g.newId : 'G' + Date.now().toString(36).toUpperCase(); s.godowns.push({ id, name, system: false }); s.items.forEach(i => { i.stock[id] = 0 }) }
       return 'Godown "' + name + '" saved'
     }),
     deleteStockMaster: (kind, id) => run('Deleted', s => {
@@ -700,9 +905,11 @@ function makeActions(run, user) {
       if (kind === 'unit') { const u = s.units.find(x => x.id === id); s.units = s.units.filter(x => x !== u); return 'Unit ' + u.symbol + ' deleted' }
       const g = s.godowns.find(x => x.id === id); s.godowns = s.godowns.filter(x => x !== g); s.items.forEach(i => { delete i.stock[id] }); return 'Godown "' + g.name + '" deleted'
     }),
-    checkIn: (salesmanId, partnerId) => run('Check-in', s => {
-      if (s.visits.some(v => v.salesmanId === salesmanId && !v.out)) throw new Error('Check out of the current shop first')
-      s.visits.push({ id: 'v' + Date.now(), salesmanId, partnerId, date: todayISO(), in: nowHM(), out: '', outcome: '' })
+    checkIn: (salesmanId, partnerId, gps) => run('Check-in', s => {
+      closeOldVisits(s)
+      const open = s.visits.find(v => v.salesmanId === salesmanId && !v.out)
+      if (open) throw new Error(`Check out of ${s.partners.find(p => p.id === open.partnerId)?.name} first`)
+      s.visits.push({ id: 'v' + Date.now(), salesmanId, partnerId, date: todayISO(), in: nowHM(), out: '', outcome: '', ...(gps ? { gps } : {}) })
       return 'Checked in at ' + s.partners.find(p => p.id === partnerId).name
     }),
     checkOut: (visitId, outcome) => run('Check-out', s => {
@@ -811,11 +1018,14 @@ function makeActions(run, user) {
         // renaming keeps the history: move manual journal lines to the new ledger name
         if (old.name !== name) s.journals.forEach(j => j.lines.forEach(l => { if (l[0] === 'Bank — ' + old.name) l[0] = 'Bank — ' + name }))
         Object.assign(old, rec)
-      } else s.bankAccounts.push({ ...rec, id: 'ba' + Date.now() })
+      } else { delete rec.newId; s.bankAccounts.push({ ...rec, id: b.newId && !s.bankAccounts.some(x => x.id === b.newId) ? b.newId : 'ba' + Date.now() }) }
       if (!s.bankAccounts.some(x => x.isDefault)) s.bankAccounts[0].isDefault = true
       return name + ' saved'
     }),
     postJournal: (j) => run('Journal posted', s => {
+      // every line needs a real ledger: no bank account yet means the generic "Bank" — stop and ask for one
+      if ((j.lines || []).some(l => l[0] === 'Bank' && (l[1] || l[2]))) throw new Error('Choose the bank account, or create it with + first')
+      if ((j.lines || []).some(l => !String(l[0] || '').trim() && (l[1] || l[2]))) throw new Error('Every line needs a ledger')
       const lines = (j.lines || []).filter(l => l[0] && (+l[1] || +l[2])).map(([a, dr, cr]) => [a, Math.round((+dr || 0) * 100) / 100, Math.round((+cr || 0) * 100) / 100])
       if (lines.length < 2) throw new Error('A journal needs at least one debit and one credit line')
       if (lines.some(l => l[1] < 0 || l[2] < 0 || (l[1] && l[2]))) throw new Error('Each line is either a debit or a credit, never negative')
@@ -836,6 +1046,15 @@ function makeActions(run, user) {
           const nm = commissionCost(imp.lc)
           imp.expenses = imp.expenses.filter(e => e.name !== nm).concat([{ name: nm, amt: Math.round(dr) }])
         }
+        // marine insurance: premium + stamp duty + charge go into landed cost; its VAT is input VAT (posted here)
+        // amendment charges: all of them together are one cost in the custom sheet
+        if (String(j.kind).startsWith('amend')) amendCost(s, imp, lines)
+        if (String(j.kind).startsWith('freight')) freightCost(s, imp)
+        if (j.kind === 'insurance') {
+          const cap = Math.round(lines.filter(l => l[0] === insuranceLedger(imp)).reduce((a, l) => a + l[1], 0))
+          if (!imp.costLocked) imp.expenses = imp.expenses.filter(e => e.name !== INSURANCE_COST).concat([{ name: INSURANCE_COST, amt: cap }])
+          imp.lc.insurance = { ...(imp.lc.insurance || {}), postedOn: j.date }
+        }
       }
       return no + ' posted · Rs ' + Math.round(dr).toLocaleString('en-IN')
     }),
@@ -851,6 +1070,9 @@ function makeActions(run, user) {
         if (j.kind === 'settle') imp.lc.paidOn = ''
         const { [j.kind]: _, ...rest } = imp.lc.posts || {}; imp.lc.posts = rest
         if (j.kind === 'commission' && !imp.costLocked) imp.expenses = imp.expenses.filter(e => e.name !== 'L/C commission')
+        if (j.kind === 'insurance') { if (!imp.costLocked) imp.expenses = imp.expenses.filter(e => e.name !== INSURANCE_COST); if (imp.lc.insurance) delete imp.lc.insurance.postedOn }
+        if (String(j.kind).startsWith('amend')) amendCost(s, imp, null, j.no)
+        if (String(j.kind).startsWith('freight')) freightCost(s, imp, j.no)
       }
       s.journals = s.journals.filter(x => x !== j)
       return no + ' reversed'
@@ -866,7 +1088,7 @@ function makeActions(run, user) {
       const phone = c.mobile || c.workPhone || c.billing?.phone || ''
       let p = c.id && s.partners.find(x => x.id === c.id)
       if (p) Object.assign(p, { ...rec, name, town: town || p.town, phone: phone || p.phone })
-      else { p = { ...rec, name, id: 'c' + Date.now(), type: 'C', town, phone, active: true }; s.partners.push(p) }
+      else { const { newId, ...r2 } = rec; p = { ...r2, name, id: newId && !s.partners.some(x => x.id === newId) ? newId : 'c' + Date.now(), type: 'C', town, phone, active: true }; s.partners.push(p) }
       // station: the one chosen, else the station of the customer's town
       if (c.stationPinned && c.stationId) { p.stationId = c.stationId; p.stationPinned = true } else { delete p.stationPinned; p.stationId = stationOf(s, { town: p.town })?.id || '' }
       // opening balance lives as an opening invoice, like the seeded ones
@@ -883,7 +1105,8 @@ function makeActions(run, user) {
       if (sup.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(sup.email)) throw new Error('Email address looks wrong')
       const town = [sup.billing?.city, sup.billing?.country].filter(Boolean).join(', ')
       if (sup.id) { Object.assign(s.partners.find(p => p.id === sup.id), { ...sup, name, town: town || s.partners.find(p => p.id === sup.id).town }); return name + ' updated' }
-      s.partners.push({ ...sup, name, id: 's' + Date.now(), type: 'S', town, active: true })
+      const { newId, ...rest } = sup
+      s.partners.push({ ...rest, name, id: newId && !s.partners.some(p => p.id === newId) ? newId : 's' + Date.now(), type: 'S', town, active: true })
       return name + ' added as a vendor'
     }),
     saveExpense: (e) => run('Expense saved', s => {

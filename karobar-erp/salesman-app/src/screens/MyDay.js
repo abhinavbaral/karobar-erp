@@ -6,6 +6,8 @@ import { docTotals } from '../../../src/store/calc.js'
 import { rs, todayISO, sum, fmtDate } from '../../../src/lib/format.js'
 import { bsLong } from '../../../src/lib/bs.js'
 import Insight from './Insight.js'
+import { hereNow } from '../location.js'
+import { visibleCustomers } from '../../../src/store/calc.js'
 import { useNav } from '../nav.js'
 import { T, Btn, Card, Input, Chip, Badge, Stat, Row, useTheme, s as S } from '../ui.js'
 import { OUTCOMES, todaysRoute } from '../helpers.js'
@@ -18,7 +20,9 @@ export default function MyDay() {
   const vis = st.visits.filter(v => v.salesmanId === user.id && v.date === today), live = vis.find(v => !v.out)
   const orders = st.docs.filter(d => d.kind === 'SO' && d.salesmanId === user.id && d.date === today)
   const got = fieldCollections(st, user.id).filter(p => p.date === today)
-  const [outcome, setOutcome] = useState(OUTCOMES[0]), [showVisited, setShowVisited] = useState(false)
+  const [outcome, setOutcome] = useState(OUTCOMES[0]), [showVisited, setShowVisited] = useState(false), [picking, setPicking] = useState(false), [busy, setBusy] = useState('')
+  // check in at any shop, in any order; the phone's location goes with it when the salesman allows it
+  const checkIn = async pid => { setBusy(pid); const gps = await hereNow(); setBusy(''); actions.checkIn(user.id, pid, gps) }
   const P = id => st.partners.find(p => p.id === id)
   const first = user.name.split(' ')[0], hour = new Date().getHours()
   const hello = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening'
@@ -32,8 +36,8 @@ export default function MyDay() {
       <Pressable onPress={() => setShowVisited(true)} accessibilityRole="button" accessibilityLabel={`Shops visited ${vis.filter(v => v.out).length} of ${route?.stops.length || 0}. Show list`} style={({ pressed }) => [{ flex: 1, minWidth: '30%', backgroundColor: c.chip, borderRadius: 10, padding: 10, margin: 4 }, pressed && { opacity: 0.7 }]}>
         <T mute size={12}>Shops visited</T><T b size={16}>{vis.filter(v => v.out).length}/{route?.stops.length || 0}</T><T size={11} color={c.info}>View ›</T>
       </Pressable>
-      <Stat label="Orders today" value={`${orders.length} · ${rs(sum(orders, o => docTotals(o, st.company.vat).sub))}`} />
-      <Stat label="Collected today" value={rs(sum(got, p => p.amount))} />
+      <Tap label="Orders today" value={`${orders.length} · ${rs(sum(orders, o => docTotals(o, st.company.vat).sub))}`} onPress={() => nav.push('todayOrders', {})} />
+      <Tap label="Collected today" value={rs(sum(got, p => p.amount))} onPress={() => nav.push('todayCollections', {})} />
       <Pressable onPress={() => nav.push('earnings', {})} accessibilityRole="button" accessibilityLabel="Total earnings. Open" style={({ pressed }) => [{ flex: 1, minWidth: '30%', backgroundColor: c.navy, borderRadius: 10, padding: 10, margin: 4 }, pressed && { opacity: 0.8 }]}>
         <T size={12} color="#dbe4ff">Total earnings</T><T b size={16} color="#fff">{rs(earningsTotal(st, user.id, thisMonthKey()).total)}</T><T size={11} color="#dbe4ff">this month · View ›</T>
       </Pressable>
@@ -47,9 +51,9 @@ export default function MyDay() {
       <View style={S.wrap}>{OUTCOMES.map(o => <Chip key={o} text={o} on={outcome === o} onPress={() => setOutcome(o)} />)}</View>
       <Row style={{ marginTop: 4 }}>
         <Btn title="Take order" style={{ flex: 1, marginRight: 8 }} onPress={() => nav.push('newOrder', { partnerId: live.partnerId })} />
-        <Btn title="Collect" style={{ flex: 1, marginRight: 8 }} onPress={() => nav.push('money', { partnerId: live.partnerId })} />
-        <Btn kind="primary" title="Check out" style={{ flex: 1 }} onPress={() => actions.checkOut(live.id, outcome)} />
+        <Btn title="Collect" style={{ flex: 1 }} onPress={() => nav.push('money', { partnerId: live.partnerId })} />
       </Row>
+      <Btn kind="primary" title="Check out" style={{ marginTop: 8 }} onPress={() => actions.checkOut(live.id, outcome)} />
     </Card>}
 
     <T style={S.h2}>Today's route</T>
@@ -64,11 +68,13 @@ export default function MyDay() {
             <T b>{p.name}</T>
             <T mute size={13}>{stationName(st, p)}{v ? ` · in ${v.in}${v.out ? ' · out ' + v.out + ' · ' + v.outcome : ''}` : p.weeklyOff === WEEKDAYS[new Date().getDay()] ? ' · closed today' : ''}</T>
           </Pressable>
-          {v && !v.out ? <Badge tone="info" text="Here now" /> : !v && !live ? <Btn small kind="primary" title="Check in" onPress={() => actions.checkIn(user.id, pid)} /> : null}
+          {v && !v.out ? <Badge tone="info" text="Here now" /> : !v && !live ? <Btn small kind="primary" title="Check in" busy={busy === pid} onPress={() => checkIn(pid)} /> : null}
         </Row>
       </Card>
     })}
     {!route && <T mute>No route yet.</T>}
+    {!live && <Btn title="Check in at another shop" onPress={() => setPicking(true)} style={{ marginTop: 4 }} />}
+    <T mute size={12} style={{ marginTop: 6 }}>Visit the shops in any order. Your location is saved at check-in so the office can see your visits on the map.</T>
 
     <TargetsCard />
     <CollectCard />
@@ -76,6 +82,7 @@ export default function MyDay() {
     <StationPie />
     <TopFive />
     <VisitedSheet open={showVisited} onClose={() => setShowVisited(false)} vis={vis} />
+    <AnyShop open={picking} onClose={() => setPicking(false)} onPick={pid => { setPicking(false); checkIn(pid) }} />
   </ScrollView>
 }
 
@@ -186,4 +193,27 @@ function TopFive() {
     </Pressable>)}
     {!top.length && <T mute>No sales on your routes yet.</T>}
   </Card>
+}
+
+function Tap({ label, value, onPress }) {
+  const { c } = useTheme()
+  return <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={`${label} ${value}. Show list`} style={({ pressed }) => [{ flex: 1, minWidth: '30%', backgroundColor: c.chip, borderRadius: 10, padding: 10, margin: 4 }, pressed && { opacity: 0.7 }]}>
+    <T mute size={12}>{label}</T><T b size={16}>{value}</T><T size={11} color={c.info}>View ›</T>
+  </Pressable>
+}
+
+// any of his shops, not only today's route
+function AnyShop({ open, onClose, onPick }) {
+  const { state: st, user } = useStore(), { c } = useTheme()
+  const [q, setQ] = useState('')
+  const list = visibleCustomers(st, user).filter(p => !q || (p.name + ' ' + p.town).toLowerCase().includes(q.toLowerCase()))
+  return <Modal visible={open} animationType="slide" onRequestClose={onClose}>
+    <View style={{ flex: 1, backgroundColor: c.bg, padding: 16, paddingTop: 40 }}>
+      <View style={S.between}><T style={S.h1}>Check in at…</T><Btn small title="Close" onPress={onClose} /></View>
+      <Input style={{ marginVertical: 12 }} placeholder="Search shop or town" value={q} onChangeText={setQ} accessibilityLabel="Search shops" />
+      <ScrollView keyboardShouldPersistTaps="handled">{list.map(p => <Card key={p.id} onPress={() => onPick(p.id)} accessibilityLabel={'Check in at ' + p.name}>
+        <T b>{p.name}</T><T mute size={13}>{stationName(st, p)} station</T></Card>)}
+        {!list.length && <T mute>No shop matches.</T>}</ScrollView>
+    </View>
+  </Modal>
 }

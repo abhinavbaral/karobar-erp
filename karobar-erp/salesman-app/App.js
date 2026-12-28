@@ -17,12 +17,13 @@ import Customers, { CustomerView } from './src/screens/Customers.js'
 import Stock from './src/screens/Stock.js'
 import Money from './src/screens/Money.js'
 import Reports, { Report, Earnings } from './src/screens/Reports.js'
-import { Bills, Receipts, InactiveItems, ProductSales } from './src/screens/Insight.js'
+import { Bills, Receipts, InactiveItems, ProductSales, PayDays } from './src/screens/Insight.js'
+import { TodayOrders, TodayCollections } from './src/screens/Today.js'
 
 const ME_KEY = 'karobar-salesman:me', THEME_KEY = 'karobar-salesman:theme'
 const TABS = [['day', 'My day', '◎'], ['orders', 'Orders', '▤'], ['money', 'Money', '₨'], ['customers', 'Shops', '◉'], ['reports', 'Reports', '▥'], ['stock', 'Stock', '▣']]
 const ROOTS = { day: MyDay, orders: Orders, money: Money, customers: Customers, reports: Reports, stock: Stock }
-const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money, bills: Bills, receipts: Receipts, inactiveItems: InactiveItems, report: Report, earnings: Earnings, productSales: ProductSales }
+const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money, bills: Bills, receipts: Receipts, inactiveItems: InactiveItems, report: Report, earnings: Earnings, productSales: ProductSales, payDays: PayDays, todayOrders: TodayOrders, todayCollections: TodayCollections }
 
 // saving: the whole state as JSON, written a moment after the last change so typing stays smooth
 let saveTimer = null

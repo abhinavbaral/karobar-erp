@@ -1,5 +1,6 @@
 // Stock in (owner / supervisor: typed or from Excel) and Stock approvals (store keeper's stock out and stock back,
 // which the supervisor approves, rejects or sends to the owner).
+import GodownSelect from '../components/GodownSelect.jsx'
 import { useMemo, useState } from 'react'
 import { useStore, STOCK_DECIDERS, STOCK_IN_TYPES } from '../store/store.jsx'
 import { godownList, godownName, mainGodown, unitList, unitOf } from '../store/stock.js'
@@ -33,7 +34,7 @@ export function StockIn() {
           <label className="btn ghost">Import Excel…<input type="file" accept=".xlsx,.xls,.csv" hidden onChange={e => { const file = e.target.files[0]; e.target.value = ''; file && readSheet(s, file).then(setImp).catch(err => alert('Could not read that file: ' + err.message)) }} /></label></div>
       </div>
       <div className="form3" style={{ marginTop: 12 }}>
-        <Field label="Into godown"><select value={f.godown} onChange={e => set({ godown: e.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+        <Field label="Into godown"><GodownSelect value={f.godown} onChange={v => set({ godown: v })} /></Field>
         <Field label="Type" hint={f.type === 'opening' ? 'Stock you already had when you started on Karobar — counts as opening balance' : 'Goods taken in without a purchase order — posted to Stock Adjustment'}>
           <div className="seg" role="group" aria-label="Stock in type">{STOCK_IN_TYPES.map(([k, l]) => <button key={k} type="button" className={f.type === k ? 'on' : ''} onClick={() => set({ type: k })}>{l}</button>)}</div></Field>
         <Field label="Note"><input value={f.note} onChange={e => set({ note: e.target.value })} placeholder="e.g. found in Birtamode count, local purchase from …" /></Field>
@@ -132,7 +133,7 @@ function ImportPreview({ data, godown: g0, type: t0, onClose }) {
     foot={<><span className="tot">{ok.length} ready{fresh.length ? ` (${fresh.length} new items)` : ''} · value <b>{rs(sum(ok, r => r.qty * r.rate))}</b></span>
       <Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" disabled={!ok.length || bad.length > 0} onClick={go}>Take {ok.length} in</Btn></>}>
     <div className="form3">
-      <Field label="Into godown"><select value={godown} onChange={e => setGodown(e.target.value)}>{godownList(s).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
+      <Field label="Into godown"><GodownSelect value={godown} onChange={v => setGodown(v)} /></Field>
       <Field label="Type"><div className="seg" role="group" aria-label="Stock in type">{STOCK_IN_TYPES.map(([k, l]) => <button key={k} type="button" className={type === k ? 'on' : ''} onClick={() => setType(k)}>{l}</button>)}</div></Field>
     </div>
     {bad.length > 0 && <div className="warn">{bad.length} row{bad.length > 1 ? 's have' : ' has'} problems — fix them in the sheet and import again. Nothing is taken in until every row is right.</div>}

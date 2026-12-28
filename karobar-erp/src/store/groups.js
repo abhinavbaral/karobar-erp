@@ -46,13 +46,17 @@ const BY_NAME = {
   'Bank — LC Margin / TR Loan': 'Secured Loans', 'Trust Receipt Loan': 'Secured Loans',
   'Opening Balance Equity': 'Capital Account', Capital: 'Capital Account', Drawings: 'Capital Account',
   'Sales — Spare Parts': 'Sales Accounts', 'Sales Returns': 'Sales Accounts', 'Cost of Goods Sold': 'Purchase Accounts',
-  'Stock Adjustment': 'Indirect Incomes', 'Loss on purchase returns': 'Indirect Expenses', 'Bank Charges': 'Indirect Expenses', 'Interest on Import Loan': 'Indirect Expenses',
+  'Stock Adjustment': 'Indirect Incomes', 'Loss on purchase returns': 'Indirect Expenses', 'Bank Charges': 'Indirect Expenses', 'Interest on Import Loan': 'Indirect Expenses', 'IC/NC Exchange': 'Indirect Expenses', 'NRB Custom Margin': 'Indirect Expenses',
 }
 function defaultGroupName(s, name) {
   if (BY_NAME[name]) return BY_NAME[name]
   if (name.startsWith('Expense — ')) return 'Indirect Expenses'
-  if (/^L\/C .+ Margin Held$/.test(name)) return 'Deposits (Asset)'
-  if (/^L\/C .+ Bank Commission$/.test(name)) return 'Loans & Advances (Asset)' // paid ahead, goes into stock cost at the purchase entry
+  // L/C and TT references ("L/C 1002", "TT 88231", "TT/NIC/88231")
+  if (/^(L\/C|LC|TT)\b.* Margin Held$/i.test(name)) return 'Deposits (Asset)'
+  if (/^(L\/C|LC|TT)\b.* Bank Commission$/i.test(name)) return 'Loans & Advances (Asset)' // paid ahead, goes into stock cost at the purchase entry
+  if (/^(L\/C|LC|TT)\b.* Insurance$/i.test(name)) return 'Loans & Advances (Asset)' // marine insurance, into stock cost at the purchase entry
+  if (/ \(Insurance\)$/.test(name)) return 'Sundry Creditors' // insurance company (older entries), when the premium is on credit
+  if ((s.partners || []).some(p => p.type === 'S' && p.name === name)) return 'Sundry Creditors' // a vendor's own account (e.g. the insurance company)
   if (name.startsWith('STDL — ')) return 'Secured Loans'
   if (name.startsWith('Bank — ')) {
     const b = (s.bankAccounts || []).find(x => 'Bank — ' + x.name === name)

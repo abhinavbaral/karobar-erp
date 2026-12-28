@@ -7,6 +7,7 @@ import { fieldCollections, fieldExpenses, cashWith, byStation, stationName, prog
 import { rs, fmtDate, sum, todayISO, addDays } from '../lib/format.js'
 import { bsMonthKey, bsMonthLabel } from '../lib/bs.js'
 import { Btn, Badge, Drawer, Field, Empty, Stat } from '../components/ui.jsx'
+import { latLngOf, gmapsRoute, gmapsPlace } from '../lib/geo.js'
 
 const OFFICE = ['Owner', 'Supervisor', 'Billing', 'Accountant']
 const CHQ_TONE = { 'In hand': 'warn', Deposited: 'info', Cleared: 'ok', Bounced: 'alert' }
@@ -206,4 +207,31 @@ export function Earnings() {
       <Field label="Note"><input value={edit.note} onChange={e => setEdit({ ...edit, note: e.target.value })} placeholder="e.g. 1% of Poush collection" /></Field>
     </Drawer>}
   </>
+}
+
+// where the salesman checked in, in order, on Google Maps (his phone's GPS at check-in; the shop's pin if no GPS)
+const distM = (a, b) => { const R = 6371000, r = x => x * Math.PI / 180, dLat = r(b[0] - a[0]), dLng = r(b[1] - a[1]); const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLng / 2) ** 2; return Math.round(2 * R * Math.asin(Math.sqrt(h))) }
+export function VisitMap() {
+  const { state: s } = useStore()
+  const [sm, setSm] = useState(salesmen(s)[0]?.id || ''), [day, setDay] = useState(todayISO()), [sel, setSel] = useState(0)
+  const vis = (s.visits || []).filter(v => v.salesmanId === sm && v.date === day).sort((a, b) => a.in.localeCompare(b.in))
+  const rows = vis.map(v => { const p = s.partners.find(x => x.id === v.partnerId), shop = latLngOf(s, p), gps = v.gps ? [v.gps.lat, v.gps.lng] : null
+    return { v, p, at: gps || shop, gps, shop, away: gps && shop ? distM(gps, shop) : null } })
+  const cur = rows[Math.min(sel, rows.length - 1)]
+  const days = [...new Set((s.visits || []).filter(v => v.salesmanId === sm).map(v => v.date))].sort().reverse().slice(0, 14)
+  return <div className="card">
+    <div className="row between wrap"><h3 style={{ margin: 0 }}>Visits on the map</h3>
+      <div className="row gap wrap">
+        <select style={{ width: 'auto' }} value={sm} onChange={e => { setSm(e.target.value); setSel(0) }} aria-label="Salesman">{salesmen(s).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+        <select style={{ width: 'auto' }} value={day} onChange={e => { setDay(e.target.value); setSel(0) }} aria-label="Day">{[...new Set([todayISO(), ...days])].map(d => <option key={d} value={d}>{d === todayISO() ? 'Today' : fmtDate(d)}</option>)}</select>
+        {rows.length > 0 && <a className="btn" href={gmapsRoute(rows.map(r => r.at))} target="_blank" rel="noreferrer">Open the day's route in Google Maps ↗</a>}
+      </div></div>
+    {!rows.length ? <Empty>No check-ins {day === todayISO() ? 'yet today' : 'that day'}.</Empty> : <div className="vmap">
+      <ol className="vlist">{rows.map((r, i) => <li key={r.v.id} className={i === sel ? 'on' : ''} onClick={() => setSel(i)} tabIndex={0} onKeyDown={e => e.key === 'Enter' && setSel(i)}>
+        <b>{i + 1}. {r.p?.name}</b><br /><small className="muted">in {r.v.in}{r.v.out ? ' · out ' + r.v.out : ' · still there'}{r.v.outcome ? ' · ' + r.v.outcome : ''}</small><br />
+        <small>{r.gps ? (r.away > 300 ? <span className="bad">GPS {r.away >= 1000 ? (r.away / 1000).toFixed(1) + ' km' : r.away + ' m'} from the shop</span> : <span className="good">GPS at the shop{r.away != null ? ` (${r.away} m)` : ''}</span>) : <span className="muted">no GPS — shown at the shop's pin</span>}</small></li>)}</ol>
+      {cur?.at && <div className="vframe"><iframe title={'Map: ' + cur.p?.name} src={`https://maps.google.com/maps?q=${cur.at[0]},${cur.at[1]}&z=16&output=embed`} loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
+        <a href={gmapsPlace(cur.at, cur.p?.name)} target="_blank" rel="noreferrer" className="small">Open {cur.p?.name} in Google Maps ↗</a></div>}
+    </div>}
+  </div>
 }

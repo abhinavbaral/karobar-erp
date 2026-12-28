@@ -89,7 +89,7 @@ function Statement({ id, onClose, onEdit }) {
 const Row = ({ label, req, children }) => <div className="frow"><label className={req ? 'req' : ''}>{label}{req && '*'}</label><div className="fctl">{children}</div></div>
 
 // New / edit customer: contact block, then Other details · Address · Remarks
-function CustomerForm({ cust, onDone }) {
+export function CustomerForm({ cust, onDone, backLabel = 'Customers' }) {
   const { state: s, actions } = useStore()
   const ob = cust && s.docs.find(d => d.partnerId === cust.id && d.opening != null)
   const [f, setF] = useState(() => ({
@@ -101,7 +101,8 @@ function CustomerForm({ cust, onDone }) {
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
   const setAddr = (which, k, v) => setF(x => ({ ...x, [which]: { ...x[which], [k]: v } }))
   const names = [...new Set([f.company, [f.salutation, f.first, f.last].filter(Boolean).join(' '), [f.first, f.last].filter(Boolean).join(' ')].filter(x => x && x.trim()))]
-  const save = e => { e.preventDefault(); const { pin, ...rest } = f; if (actions.saveCustomer({ ...rest, opening: +f.opening || 0, creditLimit: +f.creditLimit || 0, terms: +f.terms || 0 })) onDone() }
+  const save = e => { e.preventDefault(); const { pin, ...rest } = f; const newId = cust?.id ? undefined : 'c' + Date.now().toString(36)
+    if (actions.saveCustomer({ ...rest, ...(newId ? { newId } : {}), opening: +f.opening || 0, creditLimit: +f.creditLimit || 0, terms: +f.terms || 0 })) onDone(cust?.id || newId) }
   const addr = (which, title, extra) => <div className="addr"><h3>{title}{extra}</h3>
     {[['attention', 'Attention'], ['country', 'Country / region']].map(([k, l]) => <Row key={k} label={l}><input value={f[which][k]} onChange={e => setAddr(which, k, e.target.value)} aria-label={title + ' ' + l} /></Row>)}
     <Row label="Address"><textarea rows="2" placeholder="Street 1" value={f[which].street1} onChange={e => setAddr(which, 'street1', e.target.value)} aria-label={title + ' street 1'} /><textarea rows="2" placeholder="Street 2" value={f[which].street2} onChange={e => setAddr(which, 'street2', e.target.value)} aria-label={title + ' street 2'} /></Row>
@@ -109,7 +110,7 @@ function CustomerForm({ cust, onDone }) {
   </div>
 
   return <form className="page supform" onSubmit={save}>
-    <div className="ph"><div><button type="button" className="back" onClick={onDone}>← Customers</button><h1>{cust ? 'Edit customer' : 'New customer'}</h1></div></div>
+    <div className="ph"><div><button type="button" className="back" onClick={() => onDone()}>← {backLabel}</button><h1>{cust ? 'Edit customer' : 'New customer'}</h1></div></div>
     <section className="fblock">
       <Row label="Primary contact"><div className="three">
         <select value={f.salutation} onChange={e => set('salutation', e.target.value)} aria-label="Salutation"><option value="">Salutation</option>{['Mr.', 'Mrs.', 'Ms.', 'Dr.'].map(x => <option key={x}>{x}</option>)}</select>

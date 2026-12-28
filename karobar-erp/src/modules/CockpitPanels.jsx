@@ -4,8 +4,9 @@ import { useStore } from '../store/store.jsx'
 import { NAV } from '../App.jsx'
 import { docTotals, aging, customerBalance, totalStock, partnerMap, needsOwner } from '../store/calc.js'
 import { short, rs, sum, todayISO, addDays, daysBetween, fmtDate } from '../lib/format.js'
-import { Card } from '../components/ui.jsx'
-import { salesmen, userName } from '../store/calc.js'
+import { Card, Badge, Btn } from '../components/ui.jsx'
+import { salesmen, userName, users } from '../store/calc.js'
+import { routeOf } from '../store/route.js'
 
 const can = (role, page) => NAV.find(n => n.id === page)?.roles.includes(role)
 
@@ -142,4 +143,44 @@ export function ForexCard() {
         <td className={'r ' + (ch > 0 ? 'red' : ch < 0 ? 'green' : 'muted')}>{ch == null ? '—' : ch === 0 ? '0.00' : (ch > 0 ? '▲ ' : '▼ ') + Math.abs(ch).toFixed(2)}</td></tr> })}</tbody></table></div>
     <p className="muted small">Rupees (NPR) per unit shown. {inr && `INR is pegged: ₹100 = Rs ${inr.buy.toFixed(2)} — your landing cost uses ₹1 = Rs ${s.company.inrRate}.`} {d.snapshot && 'Live rates load when Karobar Khata runs on its own server.'}</p>
   </Card>
+}
+
+// Owner: what waits for him, what waits for the supervisor (he can do it too — the supervisor is then told), what the supervisor did.
+// Supervisor: just what waits for him.
+export function ApprovalDesk({ go }) {
+  const { state: s, user } = useStore()
+  const owner = user.role === 'Owner'
+  const P = partnerMap(s)
+  const data = useMemo(() => {
+    const so = s.docs.filter(d => d.kind === 'SO' && d.step != null)
+    const stepOf = d => routeOf(s, d)[d.step]
+    const row = (key, what, title, sub, open, at) => ({ key, what, title, sub, open, at })
+    const openOrder = d => () => go('sales', 'open:' + d.id)
+    const orders = (pred, why) => so.filter(d => pred(stepOf(d), d)).map(d => row(d.id, 'Order', `${d.no} · ${P[d.partnerId]?.name}`, `${why(stepOf(d), d)} · ${rs(docTotals(d, s.company.vat).total)}`, openOrder(d), d.date))
+    const reqs = st => (s.stockReqs || []).filter(q => q.status === st).map(q => row(q.id, q.kind === 'out' ? 'Stock out' : 'Stock back', `${q.no} · ${P[q.partnerId]?.name}`, `entered by ${q.by} · ${q.at}`, () => go('inventory', 'stock-approvals'), q.at))
+    const exps = (s.fieldExpenses || []).filter(e => e.status === 'Pending').map(e => row(e.id, 'Expense', `${e.no} · ${userName(s, e.salesmanId)}`, `${e.category} · ${rs(e.amount)}`, () => go('field', 'field-expenses'), e.date))
+    const forOwner = [...orders((st, d) => st.kind === 'review' && st.role === 'Owner' && (d.askOwner || owner), (st, d) => d.askOwner ? 'supervisor asked you' : 'owner approval'), ...reqs('Pending Owner')]
+    const forSup = [...orders(st => st.kind === 'review' && st.role === 'Supervisor', () => 'supervisor approval'), ...reqs('Pending Supervisor'), ...exps]
+    // what the supervisor did (last 7 days)
+    const from = addDays(todayISO(), -7), did = []
+    s.docs.filter(d => d.kind === 'SO').forEach(d => (d.approvals || []).filter(a => a.role === 'Supervisor' && a.at >= from).forEach(a => did.push({ at: a.at, text: `${a.action} ${d.no} · ${P[d.partnerId]?.name}${a.note ? ' — ' + a.note : ''}`, open: openOrder(d) })))
+    ;(s.stockReqs || []).forEach(q => q.log.filter(x => x.role === 'Supervisor' && x.at >= from).forEach(x => did.push({ at: x.at, text: `${x.action} ${q.no} (${q.kind === 'out' ? 'stock out' : 'stock back'})${x.note ? ' — ' + x.note : ''}`, open: () => go('inventory', 'stock-approvals') })))
+    ;(s.fieldExpenses || []).filter(e => e.decidedBy && users(s).find(u => u.name === e.decidedBy)?.role === 'Supervisor' && (e.decidedAt || e.date) >= from).forEach(e => did.push({ at: e.decidedAt || e.date, text: `${e.status} ${e.no} · ${userName(s, e.salesmanId)} ${e.category.toLowerCase()} ${rs(e.amount)}`, open: () => go('field', 'field-expenses') }))
+    did.sort((a, b) => b.at.localeCompare(a.at))
+    return { forOwner, forSup, did }
+  }, [s, user])
+  const List = ({ rows, empty, act }) => !rows.length ? <p className="muted small">{empty}</p> : <ul className="desk">{rows.slice(0, 8).map(r => <li key={r.key}>
+    <div><Badge tone="warn">{r.what}</Badge> <b>{r.title}</b><br /><small className="muted">{r.sub}</small></div><Btn className="sm" kind={act ? 'primary' : undefined} onClick={r.open}>{act ? 'Open' : 'View'}</Btn></li>)}
+    {rows.length > 8 && <li className="muted small">+{rows.length - 8} more</li>}</ul>
+  if (!owner) return <Card title={<>Waiting for you {data.forSup.length > 0 && <span className="count">{data.forSup.length}</span>}</>} className="desk-card">
+    <List rows={[...data.forSup, ...data.forOwner.filter(r => r.what === 'Order' && !s.docs.find(d => d.id === r.key)?.askOwner)]} empty="Nothing waiting for you." act />
+  </Card>
+  return <div className="desk-grid">
+    <Card title={<>Waiting for you {data.forOwner.length > 0 && <span className="count">{data.forOwner.length}</span>}</>} className="desk-card"><List rows={data.forOwner} empty="Nothing waiting for you." act /></Card>
+    <Card title={<>Waiting for the supervisor {data.forSup.length > 0 && <span className="count">{data.forSup.length}</span>}</>} className="desk-card">
+      <p className="muted small" style={{ marginTop: 0 }}>You can do any of these — it leaves the supervisor's list and he is told.</p><List rows={data.forSup} empty="The supervisor has nothing pending." act /></Card>
+    <Card title="What the supervisor did" className="desk-card">
+      {!data.did.length ? <p className="muted small">Nothing in the last 7 days.</p> : <ul className="desk did">{data.did.slice(0, 10).map((x, i) => <li key={i} onClick={x.open} className="click"><small className="muted">{x.at}</small> {x.text}</li>)}</ul>}
+    </Card>
+  </div>
 }

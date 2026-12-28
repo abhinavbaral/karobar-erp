@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
+import { takeIntent } from '../lib/intent.js'
 import { useStore } from '../store/store.jsx'
 import { docTotals } from '../store/calc.js'
 import { rs, todayISO, sum } from '../lib/format.js'
 import { Btn, Badge, Card, Tabs } from '../components/ui.jsx'
-import { Collections, CashWithSalesmen, Cheques, FieldExpenses, Targets, Stations, Earnings } from './FieldMoney.jsx'
+import { Collections, CashWithSalesmen, Cheques, FieldExpenses, Targets, Stations, Earnings, VisitMap } from './FieldMoney.jsx'
 import { TOWNS } from '../store/seed.js'
 import GoogleMap, { hasGoogleKey } from '../components/GoogleMap.jsx'
 import { latLngOf, gmapsPlace, gmapsRoute } from '../lib/geo.js'
@@ -26,7 +27,7 @@ export default function FieldSales() {
 
 function Control() {
   const { state: s, user } = useStore()
-  const [tab, setTab] = useState('today')
+  const [tab, setTab] = useState(() => takeIntent('field-expenses') ? 'expenses' : 'today')
   const waitExp = (s.fieldExpenses || []).filter(e => e.status === 'Pending').length, openChq = (s.payments || []).filter(p => p.cheque && p.cheque.status === 'In hand').length
   const today = todayISO(), sms = salesmen(s, true)
   const vis = s.visits.filter(v => v.date === today)
@@ -37,11 +38,12 @@ function Control() {
   const lines = useMemo(() => sms.map(u => ({ id: u.id, color: smColor(s, u.id), path: vis.filter(v => v.salesmanId === u.id).sort((a, b) => a.in.localeCompare(b.in)).map(v => latLngOf(s, P(v.partnerId))).filter(Boolean) })).filter(l => l.path.length > 1), [s])
 
   return <div className="page">
-    <div className="ph"><div><h1>Field sales</h1><p className="muted">Trips, check-ins and the salesmen's money — collections by station, cash they hold, cheques, expenses and targets.</p></div></div>
+    <div className="ph"><div><h1>Field sales</h1><p className="muted">Check-ins on the map and the salesmen's money — collections by station, cash they hold, cheques, expenses, targets and earnings.</p></div></div>
     <Tabs value={tab} onChange={setTab} tabs={[['today', 'Today'], ['collections', 'Collections'], ['cash', 'Cash with salesmen'], ['cheques', 'Cheques' + (openChq ? ` (${openChq})` : '')], ['expenses', 'Field expenses' + (waitExp ? ` (${waitExp})` : '')], ['targets', 'Targets'], ['earnings', 'Earnings'], ['stations', 'Stations']]} />
     {tab === 'collections' && <Collections />}{tab === 'cash' && <CashWithSalesmen />}{tab === 'cheques' && <Cheques />}{tab === 'expenses' && <FieldExpenses />}{tab === 'targets' && <Targets />}{tab === 'stations' && <Stations />}{tab === 'earnings' && <Earnings />}
     {tab === 'today' && <>
     <CommandCentre />
+    <VisitMap />
     <div className="grid g-main">
       <Card title="Jhapa & Ilam — visits today" className="mapcard">
         {!gFail ? <GoogleMap pins={pins} lines={lines} onFail={() => setGFail(true)} /> : <svg viewBox={`0 0 ${W} ${H}`} className="map" role="img" aria-label="Map of customer shops and today's visits">

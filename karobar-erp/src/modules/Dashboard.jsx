@@ -5,7 +5,7 @@ import { short, rs, sum, addDays, todayISO, daysBetween, fmtDate } from '../lib/
 import { orderStatuses } from '../store/route.js'
 import { Card, Stat, Columns, Badge, Steps, Bars, Btn } from '../components/ui.jsx'
 import { salesmen } from '../store/calc.js'
-import { Attention, QuickLinks, RecentActivity, ForexCard } from './CockpitPanels.jsx'
+import { Attention, QuickLinks, RecentActivity, ForexCard, ApprovalDesk } from './CockpitPanels.jsx'
 
 export default function Dashboard({ go }) {
   const { state: s, user } = useStore()
@@ -24,7 +24,7 @@ export default function Dashboard({ go }) {
     const recv = sum(ag, x => sum(Object.values(x.a)))
     const overdue = sum(ag, x => x.a['61-90'] + x.a['90+'])
     const worst = ag.map(x => ({ label: x.c.name, value: x.a['61-90'] + x.a['90+'] })).filter(x => x.value > 0).sort((a, b) => b.value - a.value).slice(0, 5)
-    const openLC = s.imports.filter(i => i.stage !== 'Received' && ['Opened', 'Docs received', 'Applied'].includes(i.lc.status))
+    const openLC = s.imports.filter(i => i.stage !== 'Received' && ['Opened', 'Amended', 'Applied'].includes(i.lc.status))
     const lcExposure = sum(openLC, i => i.lc.amountInr * s.company.inrRate)
     const loans = sum(s.imports.filter(i => i.lc.loanAmt && i.lc.status !== 'Retired'), i => i.lc.loanAmt)
     const pending = s.docs.filter(x => x.kind === 'SO' && x.step != null)
@@ -39,7 +39,11 @@ export default function Dashboard({ go }) {
 
   const change = d.lastSame ? (d.mtd - d.lastSame) / d.lastSame * 100 : 0
   const ownerQ = d.pending.filter(x => x.status === 'Pending Owner')
-  const headline = ownerQ.length
+  const empty = !s.items.length && !s.docs.length && !s.partners.length
+  const setup = [['Company details', !!s.company.name, 'settings'], ['Bank accounts', s.bankAccounts.length > 0, 'settings'], ['Items (stock)', s.items.length > 0, 'inventory'],
+    ['Customers', s.partners.some(p => p.type === 'C'), 'partners'], ['Vendors', s.partners.some(p => p.type === 'S'), 'imports'], ['Salesmen', (s.salesmen || []).length > 0, 'salesmen']]
+  const todo = setup.filter(x => !x[1]).length
+  const headline = empty ? 'Blank books — set up your company to start.' : ownerQ.length
     ? `${ownerQ.length} order${ownerQ.length > 1 ? 's' : ''} waiting for your approval, and ${short(d.overdue)} is more than 60 days overdue.`
     : `Sales are ${change >= 0 ? 'up' : 'down'} ${Math.abs(change).toFixed(0)}% on last month; ${short(d.overdue)} is more than 60 days overdue.`
 
@@ -48,7 +52,7 @@ export default function Dashboard({ go }) {
       <div className="hero">
         <p className="eyebrow">Good {new Date().getHours() < 12 ? 'morning' : 'afternoon'}, {user.role === 'Owner' ? 'owner' : user.name.split(' ')[0]} · {fmtDate(today)}</p>
         <h1>{headline}</h1>
-        <p className="sample">Sample data for the demo — reset it any time from Settings.</p>
+        {!s.blank && <p className="sample">Sample data for the demo — clear it or load it again from Settings.</p>}
       </div>
 
       <div className="stats">
@@ -58,7 +62,14 @@ export default function Dashboard({ go }) {
         <Stat label="Open LC exposure" value={short(d.lcExposure)} sub={`${d.openLC.length} LCs · TR loans ${short(d.loans)}`} onClick={() => go('imports')} />
       </div>
 
+      {s.blank && todo > 0 && ['Owner', 'Supervisor', 'Accountant'].includes(user.role) && <Card title={`Getting started · ${setup.length - todo} of ${setup.length} done`}>
+        <ol className="setup">{setup.map(([l, done, to]) => <li key={l} className={done ? 'done' : ''}><span className="tick" aria-hidden="true">{done ? '✓' : ''}</span>
+          <span>{l}</span>{!done && <Btn className="sm" onClick={() => go(to)}>Add</Btn>}</li>)}</ol>
+        <p className="muted small">Opening balances go in with each ledger, item or party. Nothing here is sample data.</p>
+      </Card>}
+
       <div className="grid g-main">
+        {['Owner', 'Supervisor'].includes(user.role) && <ApprovalDesk go={go} />}
         <Attention go={go} />
         <ForexCard />
       </div>

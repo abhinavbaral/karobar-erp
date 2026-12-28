@@ -7,12 +7,13 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "start": "node server/index.js",
-    "build:salesman": "vite build --mode salesman --outDir dist-salesman"
+    "start": "node server/index.js"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.2",
     "@fontsource/inter-tight": "^5.3.1",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "nepali-date-converter": "^3.4.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import GodownSelect from '../components/GodownSelect.jsx'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '../store/store.jsx'
 import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, withCustomsDuty, CUSTOMS_VAT, CUSTOMS_DUTY, isInputVat, isFixedCost, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '../store/calc.js'
@@ -8,13 +10,38 @@ import { godownList, godownName, mainGodown } from '../store/stock.js'
 import BankSelect from '../components/BankSelect.jsx'
 import { exportLandingExcel, landingPrintHtml } from '../store/landingExport.js'
 import { lcRef, commissionCost } from '../store/calc.js'
-import { takeKept } from '../lib/intent.js'
+import { takeKept, setIntent } from '../lib/intent.js'
+import { SupplierForm } from './Suppliers.jsx'
+import ItemPicker from '../components/ItemPicker.jsx'
+import ListSelect, { beneficiaries, fillBank } from '../components/ListSelect.jsx'
+import { ItemMaster, ImportLines, itemTemplate, readItemSheet } from './PurchaseExtras.jsx'
+import { costSheetPdf, costSheetExcel, proformaPdf } from '../store/pdf.js'
+import { COST_HEADS, DELIVERY_TERMS, PAYMENT_TERMS } from '../store/store.jsx'
+import { insuranceLedger, INSURANCE_COST } from '../store/calc.js'
 
-const LC_STATES = ['Not applied', 'Applied', 'Opened', 'Amended', 'Docs received', 'Accepted', 'Retired']
+const LC_STATES = ['Not applied', 'Applied', 'Opened', 'Amended', 'Retired'] // Retired is set by closing the L/C
 const BORDERS = ['Kakarbhitta', 'Jogbani', 'Birgunj', 'Bhairahawa']
+// The PO and its proforma are one order. Once the L/C has its number, the order goes by the L/C no.;
+// the PO no. moves to the side.
+// On TT/RTGS the TT number takes that place.
+// what is left to pay a vendor: received goods not yet paid + anything owed to its own account (e.g. insurance on credit)
+export function vendorDue(s, v) {
+  if (!v) return null
+  const own = (s.journals || []).reduce((a, j) => a + j.lines.filter(l => l[0] === v.name).reduce((b, l) => b + (l[2] || 0) - (l[1] || 0), 0), 0)
+  return Math.round((v.id ? supplierBalance(s, v.id) : 0) + own)
+}
+export function DueLine({ s, v }) {
+  const d = vendorDue(s, v)
+  if (d == null) return null
+  return <span className={'due ' + (d > 0 ? 'owe' : d < 0 ? 'adv' : 'clear')}>{d > 0 ? rs(d) + ' to pay' : d < 0 ? rs(-d) + ' paid in advance' : 'Cleared — nothing to pay'}</span>
+}
+const withPrefix = (p, v) => (new RegExp('^' + p.replace('/', '\\/?') + '\\b', 'i').test(v) ? v : p + ' ' + v)
+export const impTitle = imp => imp.lc?.mode === 'TT' ? ((imp.lc?.ttRef || '').trim() ? withPrefix('TT', imp.lc.ttRef.trim()) : imp.no)
+  : ['Opened', 'Amended', 'Retired'].includes(imp.lc?.status) && (imp.lc?.no || '').trim() ? withPrefix('L/C', imp.lc.no.trim()) : imp.no
+const byLC = imp => impTitle(imp) !== imp.no
 const DOCS = ['Commercial invoice', 'Packing list', 'LR / bilty', 'Certificate of origin', 'Insurance', 'Bank documents released']
 const USUAL = { transit: 2, border: 6, customs: 2, cleared: 4 } // usual days from the previous milestone
-const RETURN_REASONS = ['Damaged in transit', 'Wrong part supplied', 'Quality defect', 'Short received']
+const RETURN_REASONS = ['None', 'Damaged in transit', 'Wrong part supplied', 'Quality defect', 'Short received'] // None: nothing to return or claim on that part
 const editRoles = { po: ['Owner', 'Accountant'], track: ['Owner', 'Accountant', 'Store'], entry: ['Owner', 'Supervisor'], ret: ['Owner', 'Store', 'Accountant'] }
 
 export default function Purchasing() {
@@ -28,7 +55,7 @@ export default function Purchasing() {
   const active = s.imports.filter(i => i.stage !== 'Received')
   const list = s.imports.filter(i => tab === 'all' || (tab === 'active' ? i.stage !== 'Received' : i.stage === 'Received'))
     .filter(i => !q || (i.no + ' ' + P[i.supplierId]?.name + ' ' + i.pi?.no + ' ' + i.lc?.no).toLowerCase().includes(q.toLowerCase()))
-  const exposure = sum(active.filter(i => ['Opened', 'Amended', 'Docs received', 'Accepted'].includes(i.lc.status)), i => i.lc.amountInr * (i.inrRate || s.company.inrRate))
+  const exposure = sum(active.filter(i => ['Opened', 'Amended'].includes(i.lc.status)), i => i.lc.amountInr * (i.inrRate || s.company.inrRate))
   const loans = s.imports.filter(i => i.lc.loanAmt && i.lc.status !== 'Retired')
   const soon = active.filter(i => i.lc.expiry && i.lc.mode !== 'TT' && daysBetween(today, i.lc.expiry) < 30)
   const openClaims = s.imports.flatMap(i => (i.returns || []).filter(r => r.status === 'Claimed').map(r => returnValue(s, i, r)))
@@ -49,16 +76,16 @@ export default function Purchasing() {
     <div className="implist">{list.map(i => {
       const step = poStep(i), L = landed(s, i), left = i.lc.expiry && i.lc.mode !== 'TT' ? daysBetween(today, i.lc.expiry) : null
       return <button className="imp" key={i.id} onClick={() => setOpen(i.id)}>
-        <div className="imp-h"><b>{i.no}</b><span>{P[i.supplierId]?.name}</span>
+        <div className="imp-h"><b>{impTitle(i)}</b>{byLC(i) && <small className="muted">{i.no}</small>}<span>{P[i.supplierId]?.name}</span>
           {i.po.status === 'Draft' ? <Badge tone="mute">Draft PO</Badge> : <Badge>{i.lc.mode === 'TT' ? (i.lc.ttPaidOn ? 'Retired' : 'Applied') : i.lc.status}</Badge>}
           <span className="muted">{fmtDate(i.date)} · {i.border}</span><b className="r">{inr(sum(i.lines, l => l.qty * l.inrRate))} <small className="muted">≈ {short(L.goods)}</small></b></div>
         <Steps steps={IMPORT_STAGES} current={i.po.status === 'Draft' ? '' : i.stage} compact />
-        <small className="muted">{step < STEP_DONE && <span className="nextstep">Next: {PO_STEPS[step]}</span>}{i.lc.no ? i.lc.no + ' · ' + i.lc.bank : i.lc.mode === 'TT' ? 'TT/RTGS' : 'No L/C yet'}{left != null && step < 5 ? ` · expires in ${left} days` : ''}{i.lc.loanNo ? ` · loan ${i.lc.loanNo} ${short(i.lc.loanAmt)}` : ''}{step < 5 && i.eta ? ' · ETA ' + fmtDate(i.eta) : ''}{i.returns?.length ? ` · ${i.returns.length} return${i.returns.length > 1 ? 's' : ''}` : ''}</small>
+        <small className="muted">{step < STEP_DONE && <span className="nextstep">Next: {PO_STEPS[step]}</span>}{i.lc.mode === 'TT' ? (i.lc.ttRef ? 'TT ' + i.lc.ttRef + (i.lc.bank ? ' · ' + i.lc.bank : '') : 'TT/RTGS') : i.lc.no ? i.lc.no + ' · ' + i.lc.bank : 'No L/C yet'}{left != null && step < 5 ? ` · expires in ${left} days` : ''}{i.lc.loanNo ? ` · loan ${i.lc.loanNo} ${short(i.lc.loanAmt)}` : ''}{step < 5 && i.eta ? ' · ETA ' + fmtDate(i.eta) : ''}{i.returns?.length ? ` · ${i.returns.length} return${i.returns.length > 1 ? 's' : ''}` : ''}</small>
       </button>
     })}</div>
     {!list.length && <Empty>No purchase orders here.</Empty>}
     {detail === 'po' && <OpenPOs list={active} onClose={() => setDetail(null)} onOpen={id => { setDetail(null); setOpen(id) }} />}
-    {detail === 'lc' && <LcExposure list={active.filter(i => ['Opened', 'Amended', 'Docs received', 'Accepted'].includes(i.lc.status))} onClose={() => setDetail(null)} onOpen={id => { setDetail(null); setOpen(id) }} />}
+    {detail === 'lc' && <LcExposure list={active.filter(i => ['Opened', 'Amended'].includes(i.lc.status))} onClose={() => setDetail(null)} onOpen={id => { setDetail(null); setOpen(id) }} />}
     {detail === 'loan' && <ImportLoans list={loans} onClose={() => setDetail(null)} onOpen={id => { setDetail(null); setOpen(id) }} />}
     {claims && <SupplierClaims onClose={() => setClaims(false)} onOpen={id => { setClaims(false); setOpen(id) }} />}
     {create && <NewPO onClose={() => setCreate(false)} onCreated={() => { setCreate(false); setWantNew(true) }} />}
@@ -67,13 +94,18 @@ export default function Purchasing() {
 
 function NewPO({ onClose, onCreated }) {
   const { state: s, actions } = useStore()
-  const sups = s.partners.filter(p => p.type === 'S')
+  const sups = s.partners.filter(p => p.type === 'S' && p.active !== false)
   const [f, setF] = useState({ supplierId: sups[0]?.id || '', border: 'Kakarbhitta', godown: mainGodown(s).id, expected: addDays(todayISO(), 45) })
+  const [newVendor, setNewVendor] = useState(false), [before, setBefore] = useState(null)
+  // after the vendor master saves, pick the vendor that was just added
+  useEffect(() => { if (before == null) return; const added = s.partners.filter(p => p.type === 'S' && !before.includes(p.id)); if (added.length) { setF(x => ({ ...x, supplierId: added[added.length - 1].id })); setBefore(null) } }, [s.partners, before])
+  if (newVendor) return <div className="overlay-page" role="dialog" aria-label="New vendor"><SupplierForm backLabel="New purchase order" onDone={() => setNewVendor(false)} /></div>
   return <Drawer title="New purchase order" sub="Starts as a draft — add parts on the next screen" onClose={onClose}
     foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.newImport(f) && onCreated()}>Create draft</Btn></>}>
-    <Field label="Vendor"><select value={f.supplierId} onChange={e => setF({ ...f, supplierId: e.target.value })}>{sups.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
+    <Field label="Vendor"><div className="row gap"><select value={f.supplierId} onChange={e => setF({ ...f, supplierId: e.target.value })} aria-label="Vendor">{sups.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+      <Btn onClick={() => { setBefore(s.partners.map(p => p.id)); setNewVendor(true) }} title="Vendor master">+ New vendor</Btn></div></Field>
     <Field label="Border point"><select value={f.border} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>
-    <Field label="Receive into"><select value={f.godown} onChange={e => setF({ ...f, godown: e.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+    <Field label="Receive into"><GodownSelect value={f.godown} onChange={v => setF({ ...f, godown: v })} /></Field>
     <Field label="Expected arrival"><DateInput value={f.expected} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
   </Drawer>
 }
@@ -82,7 +114,7 @@ function NewPO({ onClose, onCreated }) {
 function PODetail({ id, onBack }) {
   const { state: s } = useStore()
   const imp = s.imports.find(i => i.id === id), cur = poStep(imp)
-  const [step, setStep] = useState(Math.min(cur, 6))
+  const [step, setStep] = useState(Math.min(cur, 6)), [lcDraft, setLcDraft] = useState(null)
   const P = partnerMap(s), L = landed(s, imp)
   const sub = k => k === 0 ? (imp.po.status === 'Sent' ? 'Sent ' + fmtDate(imp.po.sentOn) : 'Draft')
     : k === 1 ? (imp.pi.accepted ? imp.pi.no : imp.pi.no ? 'Not accepted' : '—')
@@ -93,12 +125,16 @@ function PODetail({ id, onBack }) {
     : k === 6 ? (imp.lc.mode === 'TT' ? 'Paid by TT/RTGS' : imp.lc.status === 'Retired' ? (imp.lc.closedOn ? 'Closed ' + fmtDate(imp.lc.closedOn) : 'Closed') : imp.lc.loanAmt && !imp.lc.repaidOn ? 'Loan open' : 'Open')
     : (imp.returns.length ? imp.returns.length + ' posted' : 'Optional')
   const C = [StepPO, StepPI, StepLC, StepTrack, StepCost, StepEntry, StepClose, StepReturn][step]
+  // what is typed on the L/C step shows in the title straight away, before Save
+  const shown = lcDraft && step === 2 ? { ...imp, lc: { ...imp.lc, ...lcDraft } } : imp
 
   return <div className="page">
     <div className="ph">
       <div><button className="back" onClick={onBack}>← Purchase orders</button>
-        <h1>{imp.no} · {P[imp.supplierId]?.name}</h1>
+        <h1>{impTitle(shown)} · {P[imp.supplierId]?.name}</h1>
+        <p className="vendue">{P[imp.supplierId]?.name}: <DueLine s={s} v={P[imp.supplierId]} /></p>
         <p className="muted">Ordered {fmtDate(imp.date)} · via {imp.border} · into {godownName(s, imp.godown)} · {inr(sum(imp.lines, l => l.qty * l.inrRate))} ≈ {rs(L.goods)} at ₹1 = Rs {L.rate}</p></div>
+      {byLC(shown) && <div className="refside" aria-label="Order references">PO {imp.no}{imp.pi?.no && <><br />PI {imp.pi.no}</>}</div>}
     </div>
     <ol className="postep" role="tablist">{PO_STEPS.map((n, k) => {
       const st = k < cur || (k === 7 && imp.returns.length) ? 'done' : k === cur ? 'now' : 'todo'
@@ -107,28 +143,27 @@ function PODetail({ id, onBack }) {
     })}</ol>
     {step > cur && step < 7 && !(step === 6 && imp.stage === 'Received') && !(step === 4 && cur >= 3) ? <div className="na-box"><h3>Step {step + 1} isn't open yet</h3><p>Finish <b>step {cur + 1}: {PO_STEPS[cur]}</b> first.</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
       : step === 7 && imp.stage !== 'Received' ? <div className="na-box"><h3>Returns open after the purchase entry</h3><p>Damaged, wrong or short-received parts are returned or claimed once the goods are entered (step 6).</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
-      : <C key={step} imp={imp} next={() => setStep(k => Math.min(7, k + 1))} />}
+      : <C key={step} imp={imp} next={() => setStep(k => Math.min(7, k + 1))} onDraft={setLcDraft} />}
   </div>
 }
 
 const useCan = key => { const { user } = useStore(); return editRoles[key].includes(user.role) }
 
 // lines table used by PO (editable while draft) and PI (editable until accepted)
-function LinesEditor({ imp, lines, onChange, editable, compare, rate }) {
+function LinesEditor({ imp, lines, onChange, editable, compare, rate, onNewItem }) {
   const { state: s } = useStore()
-  const [q, setQ] = useState('')
-  const I = itemMap(s), sup = s.partners.find(p => p.id === imp.supplierId)?.name.toLowerCase() || ''
-  const pool = (q ? s.items.filter(i => (i.code + ' ' + i.name + ' ' + i.brand + ' ' + i.fits).toLowerCase().includes(q.toLowerCase())) : s.items.filter(i => sup.includes(i.brand.toLowerCase().split(' ')[0]))).filter(i => !lines.some(l => l.itemId === i.id)).slice(0, 10)
+  const I = itemMap(s)
   const set = (k, p) => onChange(lines.map((l, j) => j === k ? { ...l, ...p } : l))
   const po = id => compare?.find(l => l.itemId === id)
   const tot = sum(lines, l => l.qty * l.inrRate)
   return <>
-    {editable && <><Search value={q} onChange={setQ} placeholder="Add part: search any part (shows this vendor's brand by default)" />
-      {pool.length > 0 && <div className="chips">{pool.map(i => <button key={i.id} onClick={() => { onChange([...lines, { itemId: i.id, qty: Math.max(1, i.reorder * 3), inrRate: i.inr || 0 }]); setQ('') }}>+ {i.code} <small>{i.name}</small></button>)}</div>}</>}
+    {editable && <div className="addline"><ItemPicker label="Add part" placeholder="Add part: type part no. or description…" exclude={lines.map(l => l.itemId)} onNew={onNewItem}
+      onPick={i => onChange([...lines, { itemId: i.id, qty: Math.max(1, (+i.reorder || 1) * 3), inrRate: i.inr || 0 }])} /></div>}
     <div className="scroll"><table className="tbl lines">
-      <thead><tr><th>Part</th>{compare && <th className="r">PO qty</th>}<th className="r">Qty</th>{compare && <th className="r">PO ₹ rate</th>}<th className="r">₹ rate</th><th className="r">₹ amount</th><th className="r">≈ NPR</th>{editable && <th></th>}</tr></thead>
+      <thead><tr><th>Part no · description</th><th>HSN code</th>{compare && <th className="r">PO qty</th>}<th className="r">Qty</th>{compare && <th className="r">PO ₹ rate</th>}<th className="r">₹ rate</th><th className="r">₹ amount</th><th className="r">≈ NPR</th>{editable && <th></th>}</tr></thead>
       <tbody>{lines.map((l, k) => { const it = I[l.itemId], p = po(l.itemId); return <tr key={l.itemId}>
-        <td><b>{it?.code}</b><br /><small className="muted">{it?.name}{compare && !p ? ' · added by vendor' : ''}</small></td>
+        <td><b>{it?.code}</b> <span>{it?.name}</span><br /><small className="muted">{[it?.brand, it?.company].filter(Boolean).join(' · ')}{compare && !p ? ' · added by vendor' : ''}</small></td>
+        <td>{l.hsn || it?.hsn || <span className="muted">—</span>}</td>
         {compare && <td className="r">{p?.qty ?? '—'}</td>}
         <td className={'r ' + (p && p.qty !== l.qty ? 'diff' : '')}>{editable ? <input type="number" min="1" value={l.qty} onChange={e => set(k, { qty: Math.max(0, +e.target.value) })} aria-label={it?.code + ' quantity'} /> : l.qty}</td>
         {compare && <td className="r">{p ? inr(p.inrRate) : '—'}</td>}
@@ -136,29 +171,43 @@ function LinesEditor({ imp, lines, onChange, editable, compare, rate }) {
         <td className="r">{inr(l.qty * l.inrRate)}</td><td className="r">{rs(l.qty * l.inrRate * rate)}</td>
         {editable && <td><button className="x" aria-label={'Remove ' + it?.code} onClick={() => onChange(lines.filter((_, j) => j !== k))}>×</button></td>}
       </tr> })}</tbody>
-      {lines.length > 0 && <tfoot><tr className="big"><td>Total</td>{compare && <td />}<td className="r">{sum(lines, l => l.qty)}</td>{compare && <td />}<td /><td className="r">{inr(tot)}</td><td className="r">{rs(tot * rate)}</td>{editable && <td />}</tr></tfoot>}
+      {lines.length > 0 && <tfoot><tr className="big"><td>Total</td><td />{compare && <td />}<td className="r">{sum(lines, l => l.qty)}</td>{compare && <td />}<td /><td className="r">{inr(tot)}</td><td className="r">{rs(tot * rate)}</td>{editable && <td />}</tr></tfoot>}
     </table></div>
     {!lines.length && <Empty>No parts yet.</Empty>}
   </>
 }
 
 function StepPO({ imp, next }) {
-  const { state: s, actions } = useStore(), can = useCan('po')
+  const { state: s, actions, setToast } = useStore(), can = useCan('po')
   const [f, setF] = useState({ ...imp.po, border: imp.border, godown: imp.godown, lines: imp.lines })
   const draft = imp.po.status !== 'Sent' && can, rate = imp.inrRate || s.company.inrRate
-  const save = () => actions.updateImport(imp.id, { po: { terms: f.terms, payment: f.payment, expected: f.expected, notes: f.notes }, border: f.border, godown: f.godown, eta: f.expected, lines: f.lines }, 'Draft saved')
+  const [master, setMaster] = useState(false), [sheet, setSheet] = useState(null), [alterV, setAlterV] = useState(false)
+  useEffect(() => { if (imp.linesRev) setF(x => ({ ...x, lines: imp.lines })) }, [imp.linesRev])
+  const addRows = rows => actions.poAddItems(imp.id, rows, f.lines) && (setMaster(false), setSheet(null))
+  const pick = async e => { const file = e.target.files[0]; e.target.value = ''; if (!file) return
+    try { setSheet(await readItemSheet(s, file)) } catch (err) { setToast({ ok: false, text: "Couldn't read " + file.name + ': ' + err.message }) } }
+  const save = () => actions.updateImport(imp.id, { po: { terms: f.terms, payment: f.payment, expected: f.expected, notes: f.notes }, border: f.border, godown: f.godown, eta: f.expected, lines: f.lines, ...(draft && f.supplierId && f.supplierId !== imp.supplierId ? { supplierId: f.supplierId } : {}) }, 'Draft saved')
   return <Card title="1 · Purchase order" action={imp.po.status === 'Sent' ? <Badge tone="ok">Sent {fmtDate(imp.po.sentOn)}</Badge> : <Badge tone="mute">Draft</Badge>}>
     <div className="form2">
-      <Field label="Vendor"><input value={s.partners.find(p => p.id === imp.supplierId)?.name || ''} disabled /></Field>
+      <Field label="Vendor" hint={<DueLine s={s} v={s.partners.find(p => p.id === (f.supplierId || imp.supplierId))} />}><div className="sel-add">
+        {draft ? <select value={f.supplierId || imp.supplierId} onChange={e => { const v = e.target.value; setF(x => ({ ...x, supplierId: v })); actions.updateImport(imp.id, { supplierId: v }, 'Vendor changed to ' + (s.partners.find(p => p.id === v)?.name || '')) }} aria-label="Vendor">{s.partners.filter(p => p.type === 'S' && (p.active !== false || p.id === imp.supplierId)).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+          : <input value={s.partners.find(p => p.id === imp.supplierId)?.name || ''} disabled aria-label="Vendor" />}
+        {can && <button type="button" className="btn" onClick={() => setAlterV(true)} title="Edit this vendor's details">Alter</button>}</div></Field>
+      {alterV && createPortal(<div className="overlay-page" role="dialog" aria-label="Alter vendor"><SupplierForm sup={s.partners.find(p => p.id === (f.supplierId || imp.supplierId))} backLabel="Purchase order" onDone={() => setAlterV(false)} /></div>, document.body)}
       <Field label="Expected arrival"><DateInput value={f.expected} disabled={!draft} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
       <Field label="Border point"><select value={f.border} disabled={!draft} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>
-      <Field label="Receive into"><select value={f.godown} disabled={!draft} onChange={e => setF({ ...f, godown: e.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+      <Field label="Receive into"><GodownSelect value={f.godown} disabled={!draft} onChange={v => setF({ ...f, godown: v })} /></Field>
       <Field label="Delivery terms"><input value={f.terms} disabled={!draft} onChange={e => setF({ ...f, terms: e.target.value })} /></Field>
       <Field label="Payment terms"><input value={f.payment} disabled={!draft} onChange={e => setF({ ...f, payment: e.target.value })} /></Field>
       <Field label="Notes to vendor"><input value={f.notes || ''} disabled={!draft} onChange={e => setF({ ...f, notes: e.target.value })} placeholder="Packing, marking, documents needed…" /></Field>
     </div>
-    <h4>Parts ordered</h4>
-    <LinesEditor imp={imp} lines={draft ? f.lines : imp.poLines.length ? imp.poLines : imp.lines} onChange={lines => setF({ ...f, lines })} editable={draft} rate={rate} />
+    <div className="row between wrap"><h4>Parts ordered</h4>
+      {draft && <div className="row gap wrap"><Btn kind="primary" onClick={() => setMaster(true)}>+ New item</Btn>
+        <label className="btn">Import Excel<input type="file" accept=".xlsx,.xls,.csv" hidden onChange={pick} aria-label="Import order lines from Excel" /></label>
+        <Btn kind="ghost" onClick={() => itemTemplate(s)}>Template</Btn></div>}</div>
+    {master && <ItemMaster initialCode={typeof master === 'string' ? master : ''} vendor={s.partners.find(p => p.id === imp.supplierId)} onClose={() => setMaster(false)} onSave={addRows} />}
+    {sheet && <ImportLines data={sheet} onClose={() => setSheet(null)} onSave={addRows} />}
+    <LinesEditor onNewItem={draft ? code => setMaster(code || true) : undefined} imp={imp} lines={draft ? f.lines : imp.poLines.length ? imp.poLines : imp.lines} onChange={lines => setF({ ...f, lines })} editable={draft} rate={rate} />
     <div className="endbar">
       {draft ? <><Btn onClick={save}>Save draft</Btn><Btn kind="primary" onClick={() => { if (save()) actions.sendPO(imp.id) && next() }}>Send purchase order</Btn></>
         : <><span className="muted small">Sent POs are fixed. Changes the vendor makes go on the proforma invoice (step 2).</span><Btn kind="primary" onClick={next}>Next: proforma invoice →</Btn></>}
@@ -166,14 +215,117 @@ function StepPO({ imp, next }) {
   </Card>
 }
 
+// Marine insurance on the L/C. The insurance company is a vendor (create it here if it's new).
+// Insurance charge = taxable amount + VAT + stamp duty (what the policy costs in all).
+// Journal: Dr "L/C … Insurance" (taxable + stamp duty, later cleared into stock cost), Dr VAT Receivable (Input),
+// Cr the bank (by cheque) and/or the insurance company's account (by credit).
+function InsuranceCard({ imp }) {
+  const { state: s, actions, setToast } = useStore(), can = useCan('po')
+  const ins0 = imp.lc.insurance || {}
+  const [f, setF] = useState({ insurerId: '', policyNo: '', policyDate: todayISO(), sumInsured: '', taxable: '', vatPct: Math.round(s.company.vat * 100), vat: '', stamp: '',
+    chequeNo: '', bankId: bankFor(s, imp.lc.bank)?.id, credit: '', ...ins0 })
+  const [newIns, setNewIns] = useState(false), [tried, setTried] = useState(false)
+  const set = p => setF(x => ({ ...x, ...p }))
+  const jv = ins0.postedOn && (s.journals || []).find(j => j.no === imp.lc.posts?.insurance)
+  const lock = !can || !!jv
+  const vendors = s.partners.filter(p => p.type === 'S' && p.active !== false)
+  // older entries kept the company as typed text
+  const insurer = vendors.find(v => v.id === f.insurerId) || (f.insurer ? { id: '', name: f.insurer } : null)
+  const vat = f.vat === '' ? Math.round((+f.taxable || 0) * (+f.vatPct || 0)) / 100 : +f.vat
+  const cap = (+f.taxable || 0) + (+f.stamp || 0), charge = Math.round((cap + vat) * 100) / 100
+  // what isn't on credit is paid by cheque
+  const credit = +f.credit || 0, cheque = Math.round((charge - credit) * 100) / 100
+  const rec = () => ({ ...f, insurer: insurer?.name || '', policyNo: f.policyNo.trim(), vat, grand: charge, cheque, ...(ins0.postedOn ? { postedOn: ins0.postedOn } : {}) })
+  const save = () => actions.updateImport(imp.id, { lc: { insurance: rec() } }, 'Insurance saved')
+  // what is still missing — listed in the red box, and those boxes get a red line
+  const miss = {
+    insurer: !insurer && 'Choose the insurance company',
+    policyNo: !f.policyNo.trim() && 'Enter the policy no.',
+    taxable: !(+f.taxable > 0) && 'Enter the taxable amount (premium before VAT)',
+    credit: cheque < -0.005 && 'By credit is more than the insurance charge',
+    bank: cheque > 0.005 && !bankAccounts(s).some(b => b.id === f.bankId) && 'Choose the bank the cheque is from (or create it with +)',
+    locked: imp.costLocked && 'The custom sheet is locked — post this as an ordinary journal',
+  }
+  const pending = Object.values(miss).filter(Boolean)
+  const lines = [[insuranceLedger(imp), cap, 0], ['VAT Receivable (Input)', vat, 0], [bankLedger(s, f.bankId), 0, Math.max(0, cheque)], [insurer?.name || '', 0, credit]].filter(l => l[0] && (l[1] || l[2]))
+  const post = () => {
+    setTried(true)
+    if (pending.length) return setToast({ ok: false, text: pending[0] })
+    if (!save()) return
+    actions.postJournal({ date: f.policyDate || todayISO(), importId: imp.id, kind: 'insurance', lines,
+      text: `Being marine insurance policy ${f.policyNo.trim()} from ${insurer.name} on ${lcRef(imp)}: premium ${rs(+f.taxable)}, VAT ${rs(vat)}${+f.stamp ? ', stamp duty ' + rs(+f.stamp) : ''}${f.chequeNo && cheque > 0 ? ', cheque no. ' + f.chequeNo : ''}.` })
+  }
+  const red = k => !jv && (tried || f.taxable || f.policyNo) && miss[k] ? 'need' : ''
+  const num = (k, label, hint, mk) => <Field label={label} hint={hint}><input className={red(mk || k)} type="number" min="0" step="0.01" value={f[k]} disabled={lock} onChange={e => set({ [k]: e.target.value })} aria-label={label} aria-invalid={!!red(mk || k) || undefined} /></Field>
+  return <section className="inscard">
+    <div className="row between"><h4>Insurance</h4>{jv ? <span className="posted"><Badge tone="ok">Posted</Badge> <b>{jv.no}</b> · {fmtDate(jv.date)} · {rs(charge)}
+      {' · '}<button type="button" className="linkbtn" onClick={() => { setIntent('ledger:' + jv.lines[0][0]); window.location.hash = 'accounts' }}>Ledger</button>
+      {can && !imp.costLocked && <button type="button" className="linkbtn" onClick={() => actions.reverseJournal(jv.no)}> Reverse</button>}</span> : <Badge tone="warn">Not posted</Badge>}</div>
+    {!jv && can && pending.length > 0 && (tried || f.taxable || f.policyNo || f.insurerId) && <div className="alertbox" role="alert"><b>To complete before posting</b><ul>{pending.map(x => <li key={x}>{x}</li>)}</ul></div>}
+    <div className="form3">
+      <Field label="Insurance company" hint={insurer?.id ? <DueLine s={s} v={insurer} /> : 'Insurance companies are vendors'}>
+        <div className="sel-add"><select className={red('insurer')} value={insurer?.id || ''} disabled={lock} aria-invalid={!!red('insurer') || undefined} onChange={e => e.target.value === '__new' ? setNewIns(true) : set({ insurerId: e.target.value, insurer: '' })} aria-label="Insurance company"
+          onKeyDown={e => { if (!lock && e.altKey && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); setNewIns(true) } }}>
+          <option value="">{insurer && !insurer.id ? insurer.name + ' (not a vendor yet)' : 'Choose…'}</option>
+          {vendors.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
+          {!lock && <option value="__new">+ New insurance company…  (Alt+C)</option>}
+        </select>{!lock && <button type="button" className="btn add-btn" onClick={() => setNewIns(true)} aria-label="Create an insurance company" title="Create it as a vendor (Alt+C)">+</button>}</div></Field>
+      <Field label="Policy no."><input className={red('policyNo')} aria-invalid={!!red('policyNo') || undefined} value={f.policyNo} disabled={lock} onChange={e => set({ policyNo: e.target.value })} aria-label="Policy no" /></Field>
+      <Field label="Policy date"><DateInput value={f.policyDate} disabled={lock} onChange={e => set({ policyDate: e.target.value })} aria-label="Policy date" /></Field>
+      {num('sumInsured', 'Sum insured', 'Usually invoice value + 10%')}
+      {num('taxable', 'Total taxable amount', 'Premium before VAT')}
+      <Field label={`VAT amount (${+f.vatPct || 0}%)`} hint={f.vat === '' ? 'Worked out — type to change' : 'Typed in'}><input type="number" min="0" step="0.01" value={f.vat === '' ? vat || '' : f.vat} disabled={lock} onChange={e => set({ vat: e.target.value })} aria-label="VAT amount" /></Field>
+      {num('stamp', 'Stamp duty')}
+      <Field label="Insurance charge" hint="Taxable + VAT + stamp duty — the total to pay"><input className="total" value={rs2(charge)} disabled aria-label="Insurance charge" /></Field>
+    </div>
+    <h4 className="sub">Paid</h4>
+    <div className="form3">
+      <Field label="By cheque" hint="Whatever isn't on credit"><input value={rs2(Math.max(0, cheque))} disabled aria-label="By cheque" /></Field>
+      <BankSelect label="Cheque from" value={f.bankId} disabled={lock || !(cheque > 0)} invalid={!!red('bank')} suggestBank={imp.lc.bank || ''} onChange={v => set({ bankId: v })} />
+      <Field label="Cheque no."><input value={f.chequeNo} disabled={lock || !(cheque > 0)} onChange={e => set({ chequeNo: e.target.value })} aria-label="Cheque no" /></Field>
+      {num('credit', 'By credit', insurer ? 'Owed to ' + insurer.name : 'Owed to the insurance company', 'credit')}
+    </div>
+    {+f.taxable > 0 && <table className="tbl jvprev"><thead><tr><th>Ledger</th><th className="r">Dr</th><th className="r">Cr</th></tr></thead>
+      <tbody>{lines.map(l => <tr key={l[0]}><td>{l[2] ? 'To ' : ''}{l[0]}</td><td className="r">{l[1] ? rs2(l[1]) : ''}</td><td className="r">{l[2] ? rs2(l[2]) : ''}</td></tr>)}</tbody></table>}
+    <p className="muted small">Premium and stamp duty sit in "{insuranceLedger(imp)}" and go into the landing cost as "{INSURANCE_COST}"; the VAT is input VAT you claim.</p>
+    {can && !jv && <div className="endbar"><Btn onClick={save}>Save insurance</Btn><Btn kind="primary" onClick={post}>Post</Btn></div>}
+    {newIns && createPortal(<NewInsurer onClose={() => setNewIns(false)} onSaved={id => { setNewIns(false); set({ insurerId: id, insurer: '' }) }} />, document.body)}
+  </section>
+}
+
+// a new insurance company is saved as a vendor
+function NewInsurer({ onClose, onSaved }) {
+  const { actions } = useStore()
+  const [name, setName] = useState(''), [pan, setPan] = useState('')
+  const save = () => { const id = 's' + Date.now().toString(36); if (actions.saveSupplier({ name, pan, company: name, kind: 'Insurance', newId: id })) onSaved(id) }
+  return <Drawer title="New insurance company" sub="Saved as a vendor — the premium on credit is owed to it" onClose={onClose}
+    foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={save}>Create</Btn></>}>
+    <Field label="Company name"><input autoFocus value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') save() }} placeholder="e.g. Shikhar Insurance" aria-label="New insurance company name" /></Field>
+    <Field label="PAN / VAT no." hint="Optional"><input value={pan} onChange={e => setPan(e.target.value)} aria-label="New insurance company PAN" /></Field>
+  </Drawer>
+}
+
 // 2 · Proforma invoice
 function StepPI({ imp, next }) {
-  const { state: s, actions } = useStore(), can = useCan('po')
-  const [f, setF] = useState({ no: imp.pi.no, date: imp.pi.date || todayISO(), validTill: imp.pi.validTill || addDays(todayISO(), 30), lines: imp.lines })
+  const { state: s, actions, setToast } = useStore(), can = useCan('po')
+  const vend = s.partners.find(p => p.id === imp.supplierId)
+  // a new proforma starts with this vendor's terms from its last one — change them when this order differs
+  const lastPI = !imp.pi.termsSaved && !imp.pi.acceptedOn ? s.imports.filter(i => i.id !== imp.id && i.supplierId === imp.supplierId && i.pi?.termsSaved).sort((a, b) => (b.pi.date || '').localeCompare(a.pi.date || ''))[0]?.pi : null
+  const pi0 = lastPI ? { ...imp.pi, delivery: lastPI.delivery, place: lastPI.place, payment: lastPI.payment, usanceDays: lastPI.usanceDays, tolerance: lastPI.tolerance, otherTerms: lastPI.otherTerms } : imp.pi
+  const [f, setF] = useState({ no: imp.pi.no, date: imp.pi.date || todayISO(), validTill: imp.pi.validTill || addDays(todayISO(), 30), lines: imp.lines,
+    delivery: pi0.delivery || 'FOB', place: pi0.place || '', payment: pi0.payment || 'L/C at sight', usanceDays: pi0.usanceDays || '', tolerance: pi0.tolerance ?? 10, otherTerms: pi0.otherTerms || '',
+    bank: { beneficiary: '', bank: '', branch: '', account: '', ifsc: '', swift: '', micr: '', ...(vend?.bank || {}), ...Object.fromEntries(Object.entries(imp.pi.bank || {}).filter(([, v]) => v)) } })
+  const setBank = (k, v) => setF(x => ({ ...x, bank: { ...x.bank, [k]: v } }))
+  const terms = () => ({ termsSaved: true, delivery: f.delivery, place: f.place.trim(), payment: f.payment, usanceDays: f.payment === 'Usance L/C' ? +f.usanceDays || '' : '', tolerance: +f.tolerance || 0, otherTerms: f.otherTerms.trim(), bank: f.bank })
   const edit = !imp.pi.accepted && can, rate = imp.inrRate || s.company.inrRate
   const poTot = sum(imp.poLines, l => l.qty * l.inrRate), piTot = sum(f.lines, l => l.qty * l.inrRate)
   const changed = f.lines.filter(l => { const p = imp.poLines.find(x => x.itemId === l.itemId); return !p || p.qty !== l.qty || p.inrRate !== l.inrRate }).length + imp.poLines.filter(p => !f.lines.some(l => l.itemId === p.itemId)).length
-  const save = () => actions.updateImport(imp.id, { pi: { no: f.no.trim(), date: f.date, validTill: f.validTill }, lines: f.lines }, 'Proforma saved')
+  const save = () => {
+    if (f.payment === 'Usance L/C' && !(+f.usanceDays > 0)) return setToast({ ok: false, text: 'Usance L/C needs the number of days' }), false
+    if (!(+f.tolerance >= 0 && +f.tolerance <= 50)) return setToast({ ok: false, text: 'Tolerance should be between 0 and 50%' }), false
+    return actions.updateImport(imp.id, { pi: { no: f.no.trim(), date: f.date, validTill: f.validTill, ...terms() }, lines: f.lines }, 'Proforma saved')
+  }
+  const pdf = () => proformaPdf({ ...s, imports: s.imports }, { ...imp, lines: f.lines, pi: { ...imp.pi, no: f.no, date: f.date, validTill: f.validTill, ...terms() } })
   return <Card title="2 · Proforma invoice" action={imp.pi.accepted ? <Badge tone="ok">Accepted</Badge> : <Badge tone="warn">Waiting</Badge>}>
     <div className="form2">
       <Field label="Proforma invoice no."><input value={f.no} disabled={!edit} onChange={e => setF({ ...f, no: e.target.value })} placeholder="e.g. UM/PI/2026/0418" /></Field>
@@ -181,8 +333,23 @@ function StepPI({ imp, next }) {
       <Field label="Valid till" hint={f.validTill ? (daysBetween(todayISO(), f.validTill) >= 0 ? daysBetween(todayISO(), f.validTill) + ' days left' : 'expired') : ''}><DateInput value={f.validTill} disabled={!edit} onChange={e => setF({ ...f, validTill: e.target.value })} /></Field>
     </div>
     <LinesEditor imp={imp} lines={f.lines} onChange={lines => setF({ ...f, lines })} editable={edit} compare={imp.poLines} rate={rate} />
+    <h4>Terms and conditions {lastPI && <small className="muted">— from {vend?.name}'s last proforma ({lastPI.no}); change them if this order differs</small>}</h4>
+    <div className="form3">
+      <Field label="Delivery"><select value={f.delivery} disabled={!edit} onChange={e => setF({ ...f, delivery: e.target.value })} aria-label="Delivery term">{DELIVERY_TERMS.map(x => <option key={x}>{x}</option>)}</select></Field>
+      <Field label="Delivery place" hint="Port, border or city the term names"><ListSelect listKey="deliveryPlace" value={f.place} disabled={!edit} onChange={v => setF(x => ({ ...x, place: v }))} aria-label="Delivery place" /></Field>
+      <Field label="Tolerance ±%" hint={`Qty and value may vary by ±${+f.tolerance || 0}%`}><input type="number" min="0" max="50" value={f.tolerance} disabled={!edit} onChange={e => setF({ ...f, tolerance: e.target.value })} aria-label="Tolerance percent" /></Field>
+      <Field label="Payment"><select value={f.payment} disabled={!edit} onChange={e => setF({ ...f, payment: e.target.value })} aria-label="Payment term">{PAYMENT_TERMS.map(x => <option key={x}>{x}</option>)}</select></Field>
+      {f.payment === 'Usance L/C' && <Field label="Usance days" hint="Days after sight / B/L"><input type="number" min="1" value={f.usanceDays} disabled={!edit} onChange={e => setF({ ...f, usanceDays: e.target.value })} aria-label="Usance days" /></Field>}
+      <Field wide label="Other terms" hint="Pick as many as apply — each one prints on the proforma"><ListSelect listKey="otherTerms" multi value={f.otherTerms} disabled={!edit} onChange={v => setF(x => ({ ...x, otherTerms: v }))} aria-label="Other terms" /></Field>
+    </div>
+    <h4>Vendor bank details <small className="muted">{vend?.bank?.account ? 'from the vendor master' : 'not in the vendor master yet — type them here or add them under Vendors → Bank details'}</small></h4>
+    <div className="form3">{[['beneficiary', 'Beneficiary name'], ['bank', 'Bank name'], ['branch', 'Branch / address'], ['account', 'Account no.'], ['ifsc', 'IFSC code'], ['swift', 'SWIFT code'], ['micr', 'MICR code']].map(([k, l]) =>
+      <Field key={k} label={l}>{k === 'beneficiary' ? <ListSelect listKey="beneficiary" value={f.bank.beneficiary || ''} extra={beneficiaries(s)} disabled={!edit} onChange={v => setF(x => ({ ...x, bank: { ...fillBank(s, v, x.bank), beneficiary: v } }))} aria-label="Vendor Beneficiary name" />
+        : k === 'bank' ? <ListSelect listKey="bankName" value={f.bank.bank || ''} disabled={!edit} onChange={v => setBank('bank', v)} aria-label="Vendor Bank name" />
+        : <input value={f.bank[k] || ''} disabled={!edit} onChange={e => setBank(k, e.target.value)} aria-label={'Vendor ' + l} />}</Field>)}</div>
     <div className="totals"><span>PO {inr(poTot)}</span><span>Proforma <b>{inr(piTot)}</b></span><span className={piTot !== poTot ? 'red' : ''}>Difference {inr(piTot - poTot)}</span><span>{changed ? changed + ' line' + (changed > 1 ? 's' : '') + ' changed' : 'Matches PO'}</span></div>
     <div className="endbar">
+      <Btn onClick={pdf}>Proforma PDF</Btn>
       {edit ? <><Btn onClick={save}>Save</Btn><Btn kind="primary" onClick={() => { if (save()) actions.acceptPI(imp.id) && next() }}>Accept proforma</Btn></>
         : <Btn kind="primary" onClick={next}>Next: L/C →</Btn>}
     </div>
@@ -208,6 +375,22 @@ const POSTS = {
     lines: ({ bank, amt, imp, lc }) => [[marginLedger(imp, lc), amt, 0], [bank, 0, amt]] },
   commission: { title: 'Post bank commission', text: (imp, lc, x) => `Being ${pct(lc.commPct)}bank commission on ${lcRef(imp, lc)} charged by ${lc.bank || 'the bank'}, ${from(x)}.`,
     lines: ({ bank, amt, imp, lc }) => [[imp.costLocked ? 'Bank Charges' : commissionLedger(imp, lc), amt, 0], [bank, 0, amt]] },
+  // L/C amendment charge: waits in the L/C's commission ledger and goes into stock cost at the purchase entry (like the commission)
+  amend: { title: 'Post amendment charge', text: (imp, lc, x) => { const n = +String(x.kind || '').slice(5) || 0, a = (lc.amendments || [])[n] || {}
+      return `Being amendment ${n + 1} charge on ${lcRef(imp, lc)} charged by ${lc.bank || 'the bank'}${a.remarks ? ' (' + a.remarks + ')' : ''}, ${from(x)}.` },
+    lines: ({ bank, amt, imp, lc }) => [[imp.costLocked ? 'Bank Charges' : commissionLedger(imp, lc), amt, 0], [bank, 0, amt]] },
+  // freight on a "To pay" LR: pays part of what the purchase entry books as clearing costs, and is the custom sheet's freight
+  freight: { title: 'Post freight', text: (imp, lc, x) => { const n = +String(x.kind || '').slice(7) || 0, v = (lc._inv || imp.tracking?.invoices || [])[n] || {}
+      return `Being freight on invoice ${v.no || n + 1}${v.lrNo ? ', LR ' + v.lrNo : ''}${v.transporter ? ' (' + v.transporter + ')' : ''} for ${imp.no}, ${from(x)}.` },
+    lines: ({ bank, amt }) => [['Clearing & Duty Payable', amt, 0], [bank, 0, amt]] },
+  // at closing: the bank's IC/NC (Indian / Nepali currency) exchange amount and the NRB custom margin, each posted to its own ledger
+  icnc: { title: 'Post IC/NC exchange amount', text: (imp, lc, x) => `Being IC/NC exchange amount on ${lcRef(imp, lc)} charged by ${lc.bank || 'the bank'}, ${from(x)}.`,
+    lines: ({ bank, amt }) => [['IC/NC Exchange', amt, 0], [bank, 0, amt]] },
+  nrbMargin: { title: 'Post NRB custom margin', text: (imp, lc, x) => `Being NRB custom margin on ${lcRef(imp, lc)} with ${lc.bank || 'the bank'}, ${from(x)}.`,
+    lines: ({ bank, amt }) => [['NRB Custom Margin', amt, 0], [bank, 0, amt]] },
+  // TT/RTGS: interest the bank charges on the TT (finance cost, not part of the stock cost)
+  ttInterest: { title: 'Post TT interest', text: (imp, lc, x) => `Being ${pct(lc.ttIntPct)}interest on ${lcRef(imp, lc)} charged by ${lc.bank || 'the bank'}, ${from(x)}.`,
+    lines: ({ bank, amt }) => [['Interest on Import Loan', amt, 0], [bank, 0, amt]] },
   release: {
     title: 'Post margin release', text: (imp, lc, x) => x.to === 'supplier' ? `Being margin of ${lcRef(imp, lc)} applied by ${lc.bank || 'the bank'} towards payment to the vendor.` : `Being margin of ${lcRef(imp, lc)} released by ${lc.bank || 'the bank'} into ${x.bankName}${lc.mode === 'TT' ? '' : ' on closing the L/C'}.`,
     choice: { key: 'to', label: 'Margin goes to', options: [['bank', 'Back to a bank account'], ['supplier', 'Used to pay the vendor']] },
@@ -232,6 +415,7 @@ function PostButton({ imp, lc, kind, amount, can, onBefore, disabledWhy }) {
   const [open, setOpen] = useState(false)
   const no = imp.lc.posts?.[kind], jv = no && (s.journals || []).find(j => j.no === no)
   if (jv) return <div className="posted"><Badge tone="ok">Posted</Badge> <b>{jv.no}</b> · {fmtDate(jv.date)} · {rs(jv.lines.reduce((a, l) => a + l[1], 0))} · {(jv.lines.map(l => l[0]).find(a => /^(Bank|STDL) — |^Cash in Hand$/.test(a)) || jv.lines.find(l => l[1])[0]).replace('Bank — ', '')}
+    {' · '}<button type="button" className="linkbtn" title={'Open "' + jv.lines[0][0] + '" in Accounts → Ledgers'} onClick={() => { setIntent('ledger:' + jv.lines[0][0]); window.location.hash = 'accounts' }}>Ledger</button>
     {can && imp.lc.status !== 'Retired' && <button type="button" className="linkbtn" onClick={() => actions.reverseJournal(jv.no)}> Reverse</button>}</div>
   return <>
     {can && <Btn className="sm" disabled={!(amount > 0) || !!disabledWhy} title={disabledWhy || ''} onClick={() => setOpen(true)}>Post</Btn>}
@@ -239,17 +423,19 @@ function PostButton({ imp, lc, kind, amount, can, onBefore, disabledWhy }) {
   </>
 }
 
+const postDef = kind => POSTS[kind] || (String(kind).startsWith('amend') ? POSTS.amend : String(kind).startsWith('freight') ? POSTS.freight : null)
 function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
   const { state: s, actions } = useStore()
-  const P = POSTS[kind]
+  const P = postDef(kind)
   const marginJv = (s.journals || []).find(j => j.no === imp.lc.posts?.margin)
   const startBank = kind === 'release' && marginJv ? bankAccounts(s).find(b => marginJv.lines.some(l => l[0] === 'Bank — ' + b.name))?.id : bankFor(s, lc.bank)?.id
   const startDate = kind === 'loan' && lc.loanOn ? lc.loanOn : todayISO()
   const interestFor = d => lc.loanOn ? Math.round((+lc.loanAmt || 0) * (+lc.interest || 0) * Math.max(0, daysBetween(lc.loanOn, d)) / 36500) : 0
   const [o, setO] = useState({ to: 'bank' })
   // where the money can come from: margin and commission from a bank account or cash; paying the L/C or the loan also from an STDL
-  const SOURCES = { margin: ['bank', 'cash'], commission: ['bank', 'cash'], repay: ['bank', 'cash', 'stdl'], settle: ['bank', 'cash', 'stdl'] }
-  const canSource = !!SOURCES[kind]
+  const SOURCES = { margin: ['bank', 'cash'], commission: ['bank', 'cash'], ttInterest: ['bank', 'cash'], icnc: ['bank', 'cash'], nrbMargin: ['bank', 'cash'], repay: ['bank', 'cash', 'stdl'], settle: ['bank', 'cash', 'stdl'] }
+  const srcKey = String(kind).startsWith('amend') || String(kind).startsWith('freight') ? 'commission' : kind
+  const canSource = !!SOURCES[srcKey]
   const [src, setSrc] = useState('bank'), [stdlNo, setStdlNo] = useState('')
   const [f, setF] = useState({ date: startDate, bankId: startBank, text: '', textEdited: false, int: interestFor(startDate), intEdited: false })
   const noBank = (P.noBank && P.noBank(o)) || (canSource && src === 'cash')
@@ -261,15 +447,15 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
   const lines = P.lines({ bank: payAcc, amt, int, imp, o, lc, held }).filter(l => l[1] || l[2])
   const setDate = d => setF(x => ({ ...x, date: d, int: x.intEdited ? x.int : interestFor(d) }))
   const pickChoice = v => setO({ to: v })
-  const auto = P.text(imp, lc, { to: o.to, src: canSource ? src : 'bank', stdlNo: stdlNo.trim(), bankName: canSource && src === 'stdl' ? stdlBank : (bankAccounts(s).find(b => b.id === f.bankId)?.name || 'the bank'), int, days: lc.loanOn ? daysBetween(lc.loanOn, f.date) : 0 })
+  const auto = P.text(imp, lc, { kind, to: o.to, src: canSource ? src : 'bank', stdlNo: stdlNo.trim(), bankName: canSource && src === 'stdl' ? stdlBank : (bankAccounts(s).find(b => b.id === f.bankId)?.name || 'the bank'), int, days: lc.loanOn ? daysBetween(lc.loanOn, f.date) : 0 })
   const text = f.textEdited ? f.text : auto
   const post = () => { if (onBefore && !onBefore()) return; if (actions.postJournal({ date: f.date, text, lines, importId: imp.id, kind })) onClose() }
   return <Drawer title={P.title} sub={(lc.no || imp.no) + ' · ' + (lc.bank || '')} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={post}>Post journal</Btn></>}>
     {P.choice && <Field label={P.choice.label}><div className="seg" role="group" aria-label={P.choice.label}>{P.choice.options.map(([k, l]) => <button key={k} type="button" className={o.to === k ? 'on' : ''} onClick={() => pickChoice(k)}>{l}</button>)}</div></Field>}
-    {canSource && <Field label="Paid from"><div className="seg" role="group" aria-label="Paid from">{[['bank', 'Bank account'], ['cash', 'Cash'], ['stdl', 'STDL (short term loan)']].filter(([k]) => SOURCES[kind].includes(k)).map(([k, l]) => <button key={k} type="button" className={src === k ? 'on' : ''} onClick={() => setSrc(k)}>{l}</button>)}</div></Field>}
+    {canSource && <Field label="Paid from"><div className="seg" role="group" aria-label="Paid from">{[['bank', 'Bank account'], ['cash', 'Cash'], ['stdl', 'STDL (short term loan)']].filter(([k]) => SOURCES[srcKey].includes(k)).map(([k, l]) => <button key={k} type="button" className={src === k ? 'on' : ''} onClick={() => setSrc(k)}>{l}</button>)}</div></Field>}
     <div className="form2">
       <Field label="Date"><DateInput value={f.date} onChange={e => setDate(e.target.value)} aria-label="Date" /></Field>
-      {!noBank && <BankSelect label={kind === 'release' ? 'Released into' : canSource && src === 'stdl' ? 'STDL from bank' : 'Paid from'} value={f.bankId} onChange={v => setF({ ...f, bankId: v })} />}
+      {!noBank && <BankSelect label={kind === 'release' ? 'Released into' : canSource && src === 'stdl' ? 'STDL from bank' : 'Paid from'} value={f.bankId} suggestBank={lc.bank || ''} onChange={v => setF(x => ({ ...x, bankId: v }))} />}
       {canSource && src === 'stdl' && <Field label="STDL no." hint={'Posts to "STDL — ' + stdlBank + '", a loan you owe the bank'}><input value={stdlNo} onChange={e => setStdlNo(e.target.value)} placeholder="Optional" aria-label="STDL number" /></Field>}
       {P.editAmount && <Field label="Amount (Rs)" hint="What the bank paid the vendor — change it if it differs"><input type="number" min="0" value={amtIn} onChange={e => setAmtIn(e.target.value)} aria-label="Payment amount" /></Field>}
       {P.interest && <Field label="Interest (Rs)" hint={`Worked out: ${rs(interestFor(f.date))} for ${lc.loanOn ? daysBetween(lc.loanOn, f.date) : 0} days at ${lc.interest || 0}% — change it to what the bank actually charged`}>
@@ -284,15 +470,19 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
 }
 
 // 3 · L/C Open (or TT/RTGS)
-function StepLC({ imp, next }) {
+function StepLC({ imp, next, onDraft }) {
   const { state: s, actions } = useStore(), can = useCan('po')
   const [lc, setLc] = useState({ commPct: '', commAmt: '', ...imp.lc, lcType: imp.lc.lcType || (+imp.lc.usance > 0 ? 'Usance' : 'Sight'), amountInr: imp.lc.amountInr || sum(imp.lines, l => l.qty * l.inrRate) })
   const rate = imp.inrRate || s.company.inrRate, left = lc.expiry ? daysBetween(todayISO(), lc.expiry) : null
   const base = Math.round((+lc.amountInr || 0) * rate)
   const marginAmt = lc.marginAmt ?? Math.round(base * (+lc.margin || 0) / 100)
   const set = p => setLc(x => ({ ...x, ...p }))
+  const setAmend = (n, p) => setLc(x => ({ ...x, amendments: (x.amendments || []).map((a, k) => k === n ? { ...a, ...p } : a) }))
+  const applied = lc.status !== 'Not applied', opened = ['Opened', 'Amended', 'Retired'].includes(lc.status)
+  useEffect(() => { onDraft?.({ mode: lc.mode, no: lc.no, ttRef: lc.ttRef, status: lc.status }) }, [lc.mode, lc.no, lc.ttRef, lc.status])
+  useEffect(() => () => onDraft?.(null), [])
   const F = (k, label, type = 'text', hint) => <Field label={label} hint={hint}>{type === 'date' ? <DateInput value={lc[k] ?? ''} disabled={!can} onChange={e => set({ [k]: e.target.value })} aria-label={label} /> : <input type={type} value={lc[k] ?? ''} disabled={!can} onChange={e => set({ [k]: type === 'number' ? +e.target.value : e.target.value })} aria-label={label} />}</Field>
-  const done = lc.mode === 'TT' ? !!imp.lc.ttPaidOn : ['Opened', 'Amended', 'Docs received', 'Accepted', 'Retired'].includes(imp.lc.status)
+  const done = lc.mode === 'TT' ? !!imp.lc.ttPaidOn : ['Opened', 'Amended', 'Retired'].includes(imp.lc.status)
   const save = () => actions.updateImport(imp.id, { lc: { ...lc, marginAmt, lcType: lc.mode === 'LC' ? lc.lcType || 'Sight' : undefined, maturity: lc.maturity || (lc.lcType === 'Usance' && lc.tenorBase && +lc.usance > 0 ? addDays(lc.tenorBase, +lc.usance) : lc.maturity) } }, lc.mode === 'TT' ? 'TT/RTGS details saved' : 'L/C saved')
   const posted = k => !!imp.lc.posts?.[k]
   const maturityAuto = lc.lcType === 'Usance' && lc.tenorBase && +lc.usance > 0 ? addDays(lc.tenorBase, +lc.usance) : ''
@@ -300,28 +490,45 @@ function StepLC({ imp, next }) {
     <div className="seg" role="group" aria-label="Payment method">{[['LC', 'Letter of Credit'], ['TT', 'TT/RTGS']].map(([k, l]) => <button key={k} className={lc.mode === k ? 'on' : ''} disabled={!can || posted('margin') || posted('commission')} onClick={() => set({ mode: k })}>{l}</button>)}</div>
     {lc.mode === 'LC' ? <>
       <div className="form2">
-        <Field label="Status"><select value={lc.status} disabled={!can} onChange={e => set({ status: e.target.value })}>{LC_STATES.filter(x => x !== 'Retired' || lc.status === 'Retired').map(x => <option key={x}>{x}</option>)}</select></Field>
-        {F('bank', 'Opening bank')}{F('no', 'L/C number')}
-        {F('amountInr', 'L/C amount (₹)', 'number', '≈ ' + rs(base) + ' · proforma ' + inr(sum(imp.lines, l => l.qty * l.inrRate)))}
-        {F('applied', 'Applied on', 'date')}{F('opened', 'Opened on', 'date')}
-        {F('lastShipment', 'Last shipment date', 'date')}
-        {F('expiry', 'Expiry', 'date', left != null ? (left >= 0 ? left + ' days left' : 'expired ' + -left + ' days ago') : '')}
-        <Field label="L/C type" hint={lc.lcType === 'Usance' ? 'Bank pays the vendor after the tenor' : 'Bank pays the vendor when the documents are presented'}>
-          <div className="seg" role="group" aria-label="L/C type">{['Sight', 'Usance'].map(k => <button key={k} type="button" disabled={!can} className={(lc.lcType || 'Sight') === k ? 'on' : ''} onClick={() => set({ lcType: k, ...(k === 'Sight' ? { usance: 0 } : {}) })}>{k}</button>)}</div></Field>
-        {lc.lcType === 'Usance' && <>
-          {F('usance', 'Tenor (days)', 'number')}
-          <Field label="Tenor counted from"><select value={lc.tenorFrom || 'bl'} disabled={!can} onChange={e => set({ tenorFrom: e.target.value })} aria-label="Tenor counted from">{[['bl', 'B/L or lorry receipt date'], ['accept', 'Acceptance date'], ['invoice', 'Invoice date']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
-          {F('tenorBase', 'That date', 'date')}
-          <Field label="Maturity (payment due)" hint={maturityAuto && lc.maturity && lc.maturity !== maturityAuto ? `Tenor gives ${fmtDate(maturityAuto)}` : maturityAuto ? 'From the date + tenor — change it if the bank says otherwise' : 'Enter the date and tenor'}>
-            <DateInput value={lc.maturity || maturityAuto || ''} disabled={!can} onChange={e => set({ maturity: e.target.value })} aria-label="Maturity" /></Field>
-        </>}
+        <Field label="Status"><select value={lc.status} disabled={!can} onChange={e => set({ status: e.target.value })} aria-label="L/C status">{LC_STATES.filter(x => x !== 'Retired' || lc.status === 'Retired').map(x => <option key={x}>{x}</option>)}</select></Field>
+        {applied && <>{F('bank', 'Opening bank')}
+          {F('amountInr', 'L/C amount (₹)', 'number', '≈ ' + rs(base) + ' · proforma ' + inr(sum(imp.lines, l => l.qty * l.inrRate)))}
+          {!opened && F('applied', 'Applied on', 'date')}</>}
+        {opened && <>{F('no', 'L/C number')}{F('opened', 'Opened on', 'date')}
+          {F('lastShipment', 'Last shipment date', 'date')}
+          {F('expiry', 'Expiry', 'date', left != null ? (left >= 0 ? left + ' days left' : 'expired ' + -left + ' days ago') : '')}
+          <Field label="L/C type" hint={lc.lcType === 'Usance' ? 'Bank pays the vendor after the tenor' : 'Bank pays the vendor when the documents are presented'}>
+            <div className="seg" role="group" aria-label="L/C type">{['Sight', 'Usance'].map(k => <button key={k} type="button" disabled={!can} className={(lc.lcType || 'Sight') === k ? 'on' : ''} onClick={() => set({ lcType: k, ...(k === 'Sight' ? { usance: 0 } : {}) })}>{k}</button>)}</div></Field>
+          {lc.lcType === 'Usance' && <>
+            {F('usance', 'Tenor (days)', 'number')}
+            <Field label="Tenor counted from"><select value={lc.tenorFrom || 'bl'} disabled={!can} onChange={e => set({ tenorFrom: e.target.value })} aria-label="Tenor counted from">{[['bl', 'B/L or lorry receipt date'], ['accept', 'Acceptance date'], ['invoice', 'Invoice date']].map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+            {F('tenorBase', 'That date', 'date')}
+            <Field label="Maturity (payment due)" hint={maturityAuto && lc.maturity && lc.maturity !== maturityAuto ? `Tenor gives ${fmtDate(maturityAuto)}` : maturityAuto ? 'From the date + tenor — change it if the bank says otherwise' : 'Enter the date and tenor'}>
+              <DateInput value={lc.maturity || maturityAuto || ''} disabled={!can} onChange={e => set({ maturity: e.target.value })} aria-label="Maturity" /></Field>
+          </>}</>}
       </div>
+      {!applied && <p className="muted small">Set the status to "Applied" when you apply to the bank — then the opening bank, L/C amount and date. The L/C number comes once it is opened.</p>}
+      {applied && !opened && <p className="muted small">Applied — the L/C number, dates and type come when the bank opens it (status "Opened"). Until then the order stays {imp.no}.</p>}
+      {(lc.status === 'Amended' || (lc.amendments || []).length > 0) && <>
+        <h4>Amendments</h4>
+        <div className="amends">{(lc.amendments || []).map((a, n) => <div key={n} className="amend-row">
+          <b className="amend-n">{n + 1}</b>
+          <Field label="Amended on"><DateInput value={a.date || ''} disabled={!can} onChange={e => setAmend(n, { date: e.target.value })} aria-label={`Amendment ${n + 1} date`} /></Field>
+          <Field label="Amendment charge (Rs)"><input type="number" min="0" value={a.charge ?? ''} disabled={!can || posted('amend' + n)} onChange={e => setAmend(n, { charge: e.target.value })} aria-label={`Amendment ${n + 1} charge`} /></Field>
+          <Field label="Remarks"><input value={a.remarks || ''} disabled={!can} onChange={e => setAmend(n, { remarks: e.target.value })} placeholder="What changed — expiry extended, amount, shipment date…" aria-label={`Amendment ${n + 1} remarks`} /></Field>
+          <div className="amend-post"><PostButton imp={imp} lc={lc} kind={'amend' + n} amount={+a.charge || 0} can={can} onBefore={save} disabledWhy={!lc.bank ? 'Enter the opening bank first' : ''} />
+            {can && !posted('amend' + n) && <button type="button" className="linkbtn danger" onClick={() => set({ amendments: lc.amendments.filter((_, k) => k !== n) })}>Remove</button>}</div>
+        </div>)}</div>
+        {can && <Btn className="sm" onClick={() => set({ amendments: [...(lc.amendments || []), { date: todayISO(), charge: '', remarks: '' }] })}>+ Add amendment</Btn>}
+      </>}
     </> : <div className="form2">
+      <Field label="TT number" hint={posted('margin') || posted('commission') ? 'Locked: its margin and commission ledgers use this number' : 'TT / RTGS / SWIFT reference'}><input value={lc.ttRef ?? ''} disabled={!can || posted('margin') || posted('commission')} onChange={e => set({ ttRef: e.target.value })} aria-label="TT reference" /></Field>
+      {F('ttName', 'Name', 'text', 'Name on the TT (remitter / beneficiary)')}
       {F('amountInr', 'TT/RTGS amount (₹)', 'number', '≈ ' + rs(base))}{F('bank', 'Remitting bank')}
-      <Field label="TT / RTGS / SWIFT reference" hint={posted('margin') || posted('commission') ? 'Locked: its margin and commission ledgers use this reference' : ''}><input value={lc.ttRef ?? ''} disabled={!can || posted('margin') || posted('commission')} onChange={e => set({ ttRef: e.target.value })} aria-label="TT reference" /></Field>
+      {F('ttExpiry', 'Expiry date', 'date', lc.ttExpiry ? (daysBetween(todayISO(), lc.ttExpiry) >= 0 ? daysBetween(todayISO(), lc.ttExpiry) + ' days left' : 'expired ' + -daysBetween(todayISO(), lc.ttExpiry) + ' days ago') : '')}
       {F('ttPaidOn', 'Paid on', 'date')}
     </div>}
-      <h4>Margin and bank commission</h4>
+      {(lc.mode === 'TT' || applied) && <><h4>{lc.mode === 'TT' ? 'Margin, bank commission and interest' : 'Margin and bank commission'}</h4>
       <div className="postrows">
         <div className="postrow">
           <PctAmt label="Margin held" base={base} pct={lc.margin} amt={marginAmt} disabled={!can || posted('margin')} onChange={({ pct, amt }) => set({ margin: pct, marginAmt: amt })} />
@@ -331,8 +538,13 @@ function StepLC({ imp, next }) {
           <PctAmt label="Bank commission" base={base} pct={lc.commPct} amt={lc.commAmt} disabled={!can || posted('commission')} onChange={({ pct, amt }) => set({ commPct: pct, commAmt: amt })} />
           <PostButton imp={imp} lc={lc} kind="commission" amount={+lc.commAmt} can={can} onBefore={save} disabledWhy={!lc.bank ? (lc.mode === 'TT' ? 'Enter the remitting bank first' : 'Enter the opening bank first') : ''} />
         </div>
-      </div>
+        {lc.mode === 'TT' && <div className="postrow">
+          <PctAmt label="Interest" base={base} pct={lc.ttIntPct} amt={lc.ttIntAmt} disabled={!can || posted('ttInterest')} onChange={({ pct, amt }) => set({ ttIntPct: pct, ttIntAmt: amt })} />
+          <PostButton imp={imp} lc={lc} kind="ttInterest" amount={+lc.ttIntAmt} can={can} onBefore={save} disabledWhy={!lc.bank ? 'Enter the remitting bank first' : ''} />
+        </div>}
+      </div></>}
 
+    {(lc.mode === 'TT' || applied) && <InsuranceCard imp={imp} />}
     <div className="endbar">
       {can && <Btn kind={done ? undefined : 'primary'} onClick={save}>Save</Btn>}
       {done ? <Btn kind="primary" onClick={next}>Next: tracking →</Btn> : <span className="muted small">{lc.mode === 'TT' ? 'Enter the date the TT/RTGS was paid' : 'Set status to "Opened" once the bank opens the L/C'} to move on.</span>}
@@ -341,25 +553,60 @@ function StepLC({ imp, next }) {
 }
 
 // 4 · Tracking (Transport)
+// 4 · Tracking: one L/C can bring several invoices (consignments). Each has its own LR: "To pay" means we pay the
+// freight (enter it and Post — it becomes the custom sheet's freight); "Paid" means the vendor paid it, so it is 0.
+// More documents can be added to the checklist. Moving on to the custom sheet needs only the L/C opened, not "Cleared".
+const LR_TYPES = ['To pay', 'Paid']
+const blankInvoice = () => ({ no: '', date: '', value: '', transporter: '', lrNo: '', lrType: 'To pay', freight: '', vehicle: '', cartons: '', weight: '' })
+export const invoicesOf = imp => imp.tracking?.invoices?.length ? imp.tracking.invoices
+  : imp.tracking?.invoiceNo || imp.tracking?.lrNo ? [{ ...blankInvoice(), no: imp.tracking.invoiceNo || '', transporter: imp.tracking.transporter || '', lrNo: imp.tracking.lrNo || '', vehicle: imp.tracking.vehicle || '', cartons: imp.tracking.cartons || '', weight: imp.tracking.weight || '', lrType: 'Paid' }] : []
 function StepTrack({ imp, next }) {
-  const { actions } = useStore(), can = useCan('track')
-  const [t, setT] = useState({ ...imp.tracking }), [eta, setEta] = useState(imp.eta || '')
+  const { state: s, actions, setToast } = useStore(), can = useCan('track')
+  const [t, setT] = useState(() => ({ ...imp.tracking, invoices: invoicesOf(imp).length ? invoicesOf(imp) : [blankInvoice()] })), [eta, setEta] = useState(imp.eta || '')
+  const [addingDoc, setAddingDoc] = useState(false), [docName, setDocName] = useState('')
+  // the usual documents, any added before (kept for the next orders) and any on this order
+  const docNames = [...new Set([...DOCS, ...(s.lists?.docTypes || []), ...Object.keys(t.docs || {})])]
+  const addDoc = () => { const v = docName.trim(); if (!v) return
+    if (docNames.some(d => d.toLowerCase() === v.toLowerCase())) { setToast({ ok: false, text: v + ' is already in the list' }); return }
+    actions.addListValue('docTypes', v); set({ docs: { ...t.docs, [v]: false } }); setDocName(''); setAddingDoc(false) }
   const ev = t.events
-  // entering the transport details means the goods have left: date "Dispatched" today if it has no date yet
-  const TRANSPORT = ['transporter', 'lrNo', 'vehicle']
-  const set = p => setT(x => { const y = { ...x, ...p }
-    if (!y.events.dispatched && TRANSPORT.some(k => k in p) && TRANSPORT.some(k => String(y[k] || '').trim())) y.events = { ...y.events, dispatched: todayISO() }
-    return y })
-  const F = (k, label, type = 'text') => <Field label={label}>{type === 'date' ? <DateInput value={t[k] ?? ''} disabled={!can} onChange={e => set({ [k]: e.target.value })} aria-label={label} /> : <input type={type} value={t[k] ?? ''} disabled={!can} onChange={e => set({ [k]: e.target.value })} />}</Field>
+  const set = p => setT(x => ({ ...x, ...p }))
+  // entering an invoice's transport details means the goods have left: "Dispatched" today if it has no date yet
+  const setInv = (n, p) => setT(x => { const invoices = x.invoices.map((v, k) => k === n ? { ...v, ...p, ...(p.lrType === 'Paid' ? { freight: '' } : {}) } : v)
+    const moved = ['transporter', 'lrNo', 'vehicle'].some(k => k in p && String(p[k] || '').trim())
+    return { ...x, invoices, events: !x.events.dispatched && moved ? { ...x.events, dispatched: todayISO() } : x.events } })
   const at = TRACK.filter(([k]) => ev[k]).length, last = TRACK.slice().reverse().find(([k]) => ev[k])
   const nextKey = TRACK[at]?.[0], waiting = last && nextKey ? daysBetween(ev[last[0]], todayISO()) : 0, stuck = nextKey && last && waiting > (USUAL[nextKey] || 5)
-  const save = () => actions.updateImport(imp.id, { tracking: t, eta }, ev.cleared && !imp.tracking.events.cleared ? `${imp.no} cleared from customs` : 'Tracking saved')
+  const clean = () => ({ ...t, invoiceNo: t.invoices.map(v => v.no).filter(Boolean).join(', '), ppNo: undefined })
+  const save = () => actions.updateImport(imp.id, { tracking: clean(), eta }, ev.cleared && !imp.tracking.events.cleared ? `${imp.no} cleared from customs` : 'Tracking saved')
+  const total = sum(t.invoices, v => +v.value || 0), lcAmt = +imp.lc.amountInr || sum(imp.lines, l => l.qty * l.inrRate), tol = +(imp.pi?.tolerance ?? 10)
+  const over = lcAmt && total > lcAmt * (1 + tol / 100) + 0.5
+  const lcForPost = { ...imp.lc, _inv: t.invoices }
   return <Card title="4 · Tracking (Transport)" action={stuck ? <Badge tone="alert">Stuck {waiting} days at "{last[1]}"</Badge> : <Badge tone={ev.cleared ? 'ok' : 'info'}>{last?.[1] || 'Not dispatched'}</Badge>}>
-    <div className="form2">
-      {F('invoiceNo', 'Commercial invoice no.')}{F('transporter', 'Transporter')}{F('lrNo', 'LR / bilty no.')}{F('vehicle', 'Vehicle no.')}{F('cartons', 'Cartons')}{F('weight', 'Gross weight (kg)')}
-      <Field label="ETA"><DateInput value={eta} disabled={!can} onChange={e => setEta(e.target.value)} /></Field>
-      {F('ppNo', 'Customs PP / BOE no.')}
-    </div>
+    <div className="row between wrap"><h4>Invoices <small className="muted">{t.invoices.length} in this {imp.lc.mode === 'TT' ? 'TT' : 'L/C'} · {inr(total)} of {inr(lcAmt)}</small></h4>
+      {can && <Btn className="sm" onClick={() => set({ invoices: [...t.invoices, blankInvoice()] })}>+ Add invoice</Btn>}</div>
+    {over && <div className="alertbox" role="alert"><b>Invoices are more than the L/C allows</b><ul><li>{inr(total)} against {inr(lcAmt)} + {tol}% tolerance — check the invoice values or amend the L/C.</li></ul></div>}
+    <div className="invoices">{t.invoices.map((v, n) => { const lock = !can || !!imp.lc.posts?.['freight' + n]
+      return <div key={n} className="inv-card">
+        <div className="inv-head"><b>Invoice {n + 1}</b>{v.no && <span className="muted"> · {v.no}</span>}{can && t.invoices.length > 1 && !imp.lc.posts?.['freight' + n] && <button type="button" className="linkbtn danger" onClick={() => set({ invoices: t.invoices.filter((_, k) => k !== n) })}>Remove</button>}</div>
+        <div className="form3">
+          <Field label="Invoice no."><input value={v.no} disabled={!can} onChange={e => setInv(n, { no: e.target.value })} aria-label={`Invoice ${n + 1} no`} /></Field>
+          <Field label="Invoice date"><DateInput value={v.date} disabled={!can} onChange={e => setInv(n, { date: e.target.value })} aria-label={`Invoice ${n + 1} date`} /></Field>
+          <Field label="Invoice value (₹)" hint={+v.value ? '≈ ' + rs(+v.value * (imp.inrRate || s.company.inrRate)) : ''}><input type="number" min="0" step="0.01" value={v.value} disabled={!can} onChange={e => setInv(n, { value: e.target.value })} aria-label={`Invoice ${n + 1} value`} /></Field>
+          <Field label="Transporter"><input value={v.transporter} disabled={!can} onChange={e => setInv(n, { transporter: e.target.value })} aria-label={`Invoice ${n + 1} transporter`} /></Field>
+          <Field label="LR / bilty no."><input value={v.lrNo} disabled={!can} onChange={e => setInv(n, { lrNo: e.target.value })} aria-label={`Invoice ${n + 1} LR no`} /></Field>
+          <Field label="LR type" hint={v.lrType === 'Paid' ? 'Vendor paid the freight — nothing to post' : 'We pay the freight — enter it and Post'}>
+            <div className="seg" role="group" aria-label={`Invoice ${n + 1} LR type`}>{LR_TYPES.map(k => <button key={k} type="button" disabled={lock} className={v.lrType === k ? 'on' : ''} onClick={() => setInv(n, { lrType: k })}>{k}</button>)}</div></Field>
+          <Field label="Vehicle no."><input value={v.vehicle} disabled={!can} onChange={e => setInv(n, { vehicle: e.target.value })} aria-label={`Invoice ${n + 1} vehicle`} /></Field>
+          <Field label="Cartons"><input value={v.cartons} disabled={!can} onChange={e => setInv(n, { cartons: e.target.value })} aria-label={`Invoice ${n + 1} cartons`} /></Field>
+          <Field label="Gross weight (kg)"><input value={v.weight} disabled={!can} onChange={e => setInv(n, { weight: e.target.value })} aria-label={`Invoice ${n + 1} weight`} /></Field>
+        </div>
+        {v.lrType === 'To pay' && <div className="postrow inv-freight">
+          <Field label="Freight (Rs)" hint="Goes into the custom sheet as freight"><input type="number" min="0" value={v.freight} disabled={lock} onChange={e => setInv(n, { freight: e.target.value })} aria-label={`Invoice ${n + 1} freight`} /></Field>
+          <PostButton imp={imp} lc={lcForPost} kind={'freight' + n} amount={+v.freight || 0} can={can} onBefore={save} disabledWhy={!v.lrNo ? 'Enter the LR no. first' : ''} />
+        </div>}
+      </div> })}</div>
+    <div className="form3"><Field label="ETA"><DateInput value={eta} disabled={!can} onChange={e => setEta(e.target.value)} aria-label="ETA" /></Field></div>
     <h4>Milestones</h4>
     <ol className="track">{TRACK.map(([k, label], n) => {
       const prev = n ? ev[TRACK[n - 1][0]] : imp.lc.opened || imp.pi.date, days = ev[k] && prev ? daysBetween(prev, ev[k]) : null
@@ -371,10 +618,14 @@ function StepTrack({ imp, next }) {
       </li>
     })}</ol>
     <h4>Documents</h4>
-    <div className="doclist">{DOCS.map(d => <label key={d} className="tog"><input type="checkbox" checked={!!t.docs[d]} disabled={!can} onChange={e => set({ docs: { ...t.docs, [d]: e.target.checked } })} />{d}</label>)}</div>
+    <div className="doclist">{docNames.map(d => <label key={d} className="tog"><input type="checkbox" checked={!!t.docs[d]} disabled={!can} onChange={e => set({ docs: { ...t.docs, [d]: e.target.checked } })} />{d}</label>)}</div>
+    {can && (addingDoc
+      ? <div className="add-doc"><input autoFocus value={docName} onChange={e => setDocName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') addDoc(); if (e.key === 'Escape') setAddingDoc(false) }} placeholder="e.g. Test certificate, Phytosanitary certificate" aria-label="New document name" />
+          <Btn kind="primary" className="sm" onClick={addDoc}>Add</Btn><Btn className="sm" onClick={() => { setAddingDoc(false); setDocName('') }}>Cancel</Btn></div>
+      : <Btn className="sm" onClick={() => setAddingDoc(true)}>+ Add document</Btn>)}
     <div className="endbar">
-      {can && <Btn kind={imp.tracking.events.cleared ? undefined : 'primary'} onClick={save}>Save tracking</Btn>}
-      {imp.tracking.events.cleared ? <Btn kind="primary" onClick={next}>Next: custom sheet →</Btn> : <span className="muted small">{ev.dispatched && !imp.tracking.events.dispatched ? 'Dispatched — press Save tracking to keep it. ' : ''}Moves on once "Cleared" has a date and is saved.</span>}
+      {can && <Btn onClick={save}>Save tracking</Btn>}
+      <Btn kind="primary" onClick={() => { if (!can || save()) next() }}>Next: custom sheet →</Btn>
     </div>
   </Card>
 }
@@ -406,7 +657,9 @@ function StepCost({ imp, next }) {
     const tot = sum(ls, l => l.qty * l.inrRate) || 1
     return ls.map(l => ({ ...l, ...(+dutyE?.amt ? { duty: r0(dutyE.amt * l.qty * l.inrRate / tot), dutyBy: 'amt' } : {}), ...(+vatE?.amt ? { vat: r0(vatE.amt * l.qty * l.inrRate / tot), vatBy: 'amt' } : {}) }))
   })
-  const [exp, setExp] = useState(() => imp.expenses.filter(e => ![CUSTOMS_DUTY, CUSTOMS_VAT, EXCISE].includes(e.name) && !(DROP.test(e.name) && !(+e.amt))).map(({ only, basis, ...e }) => e))
+  // the standard cost heads always show (older orders get the missing ones, at 0); "+ Add cost" for anything else
+  const [exp, setExp] = useState(() => { const kept = imp.expenses.filter(e => ![CUSTOMS_DUTY, CUSTOMS_VAT, EXCISE].includes(e.name) && !(DROP.test(e.name) && !(+e.amt) && !COST_HEADS.includes(e.name))).map(({ only, basis, ...e }) => e)
+    return imp.costLocked ? kept : [...kept, ...COST_HEADS.filter(h => !kept.some(e => e.name === h)).map(name => ({ name, amt: 0, vat: false }))] })
   const [add, setAdd] = useState({ itemId: '', qty: '', rate: '', amt: '' }), [msg, setMsg] = useState(''), [menu, setMenu] = useState(false)
   const R = +rate || 0
   const rows = lines.map(l => { const npr = r0(l.qty * l.inrRate * R); return { l, it: I[l.itemId], npr, c: ppRow(l, npr, VR) } })
@@ -422,7 +675,7 @@ function StepCost({ imp, next }) {
   const cleanLines = lines.map(({ key, ...l }) => l)
   const cur = { ...imp, expenses: effExp, inrRate: R, costBasis: basis, lines: cleanLines, pp }
   const L = landed(s, cur), Lr = Object.fromEntries(L.rows.map(r => [r.itemId, r]))
-  const lcComm = name => ['L/C commission', 'TT commission'].includes(name) && imp.lc.posts?.commission
+  const lcComm = name => (['L/C commission', 'TT commission'].includes(name) && imp.lc.posts?.commission) || (name === INSURANCE_COST && imp.lc.posts?.insurance) || (name === 'Freight charge' && Object.keys(imp.lc.posts || {}).some(k => k.startsWith('freight'))) || (name === 'L/C amendment charges' && Object.keys(imp.lc.posts || {}).some(k => k.startsWith('amend')))
   const setLine = (key, p) => setLines(x => x.map(l => l.key === key ? { ...l, ...p } : l))
   const setAddF = p => setAdd(a => { const x = { ...a, ...p }
     if ('qty' in p || 'rate' in p) x.amt = x.qty !== '' && x.rate !== '' ? String(+(+x.qty * +x.rate).toFixed(2)) : x.amt
@@ -434,6 +687,21 @@ function StepCost({ imp, next }) {
     if (add.rate === '' || +add.rate < 0) return setMsg('Enter the rate or the amount')
     setLines(x => [...x, { key: 'n' + Date.now(), itemId: add.itemId, qty: +add.qty, inrRate: +add.rate, hsn: '' }]); setAdd({ itemId: '', qty: '', rate: '', amt: '' }); setMsg('')
   }
+  // + New item from the custom sheet: stored in the item master for good, and added to these invoice rows
+  const [newItem, setNewItem] = useState(false)
+  const saveNewItem = ([r]) => {
+    if (!actions.storeItem(r)) return
+    setNewItem(false)
+    const code = String(r.code).trim().toLowerCase()
+    setTimeout(() => setPendingCode(code), 0)
+  }
+  const [pendingCode, setPendingCode] = useState('')
+  useEffect(() => { if (!pendingCode) return; const it = s.items.find(i => i.code.toLowerCase() === pendingCode); if (!it) return
+    const row = newItemRow.current || {}
+    if (+row.qty > 0 && !lines.some(l => l.itemId === it.id)) setLines(x => [...x, { key: 'n' + Date.now(), itemId: it.id, qty: +row.qty, inrRate: +row.inr || it.inr || 0, hsn: row.hsn || it.hsn || '' }])
+    else setAddF({ itemId: it.id, ...(it.inr ? { rate: String(it.inr) } : {}) })
+    setPendingCode(''); newItemRow.current = null }, [pendingCode, s.items]) // eslint-disable-line react-hooks/exhaustive-deps
+  const newItemRow = useRef(null)
   const delRow = key => { if (lines.length === 1) return setMsg('An order needs at least one part'); setLines(x => x.filter(l => l.key !== key)); setMsg('') }
   const printOut = costOnly => { const w = window.open('', '_blank'); if (!w) return setMsg('Printing opens a new window, which this preview blocks. Allow pop-ups, or print from the hosted app.'); w.document.write(landingPrintHtml(s, cur, costOnly)); w.document.close() }
   const save = lock => {
@@ -449,6 +717,8 @@ function StepCost({ imp, next }) {
   return <Card title="5 · Custom sheet" action={<div className="row">
       <div className="dd-wrap"><Btn className="sm" onClick={() => setMenu(m => !m)}>Export ▾</Btn>
         {menu && <ul className="ddmenu" onMouseLeave={() => setMenu(false)}>
+          <li><button type="button" onClick={() => { setMenu(false); costSheetPdf(s, cur) }}>Cost sheet — PDF</button></li>
+          <li><button type="button" onClick={() => { setMenu(false); costSheetExcel(s, cur) }}>Cost sheet — Excel</button></li>
           <li><button type="button" onClick={() => { setMenu(false); exportLandingExcel(s, cur, false) }}>Full sheet — Excel</button></li>
           <li><button type="button" onClick={() => { setMenu(false); exportLandingExcel(s, cur, true) }}>Costs only — Excel</button></li>
           <li><button type="button" onClick={() => { setMenu(false); printOut(false) }}>Full sheet — print / PDF</button></li>
@@ -471,14 +741,16 @@ function StepCost({ imp, next }) {
       <tfoot><tr className="big"><td /><td>Total</td><td /><td /><td className="r">{sum(lines, l => +l.qty)}</td><td /><td className="r">{inr(sum(lines, l => l.qty * l.inrRate))}</td><td className="r">{rs(T.npr)}</td>{!locked && <td />}</tr></tfoot>
     </table></div>
     {!locked && <div className="addpart">
-      <Field label="Part no"><select value={add.itemId} onChange={e => { const it = I[e.target.value]; setAddF({ itemId: e.target.value, ...(add.rate === '' && it?.inr ? { rate: String(it.inr) } : {}) }) }} aria-label="Part name">
-        <option value="">Choose part…</option>{s.items.filter(i => !lines.some(l => l.itemId === i.id)).map(i => <option key={i.id} value={i.id}>{i.code} — {i.name}</option>)}</select></Field>
+      <Field label="Part no">{add.itemId ? <div className="picked"><b>{I[add.itemId]?.code}</b> {I[add.itemId]?.name}<button type="button" className="linkbtn" onClick={() => setAddF({ itemId: '' })}>change</button></div>
+        : <ItemPicker label="Part name" exclude={lines.map(l => l.itemId)} onNew={code => setNewItem(code || true)} onPick={it => setAddF({ itemId: it.id, ...(add.rate === '' && it?.inr ? { rate: String(it.inr) } : {}) })} />}</Field>
       <Field label="Qty"><input type="number" min="1" value={add.qty} onChange={e => setAddF({ qty: e.target.value })} aria-label="Part qty" /></Field>
       <Field label="Rate (INR)"><input type="number" min="0" step="0.01" value={add.rate} onChange={e => setAddF({ rate: e.target.value })} aria-label="Part rate" /></Field>
       <Field label="Amount (INR)"><input type="number" min="0" step="0.01" value={add.amt} onChange={e => setAddF({ amt: e.target.value })} aria-label="Part amount" /></Field>
       <Btn className="sm" onClick={addRow}>+ Add row</Btn>
     </div>}
 
+    {newItem && <ItemMaster initialCode={typeof newItem === 'string' ? newItem : ''} vendor={s.partners.find(p => p.id === imp.supplierId)} onClose={() => setNewItem(false)}
+      onSave={rows => { newItemRow.current = rows[0]; saveNewItem(rows) }} />}
     <h4>2 · Pragyapan entry</h4>
     <div className="form3">
       <Field label="Pragyapan no."><input value={pp.no} disabled={locked} onChange={e => setPp({ ...pp, no: e.target.value })} placeholder="e.g. 3456" aria-label="Pragyapan number" /></Field>
@@ -501,13 +773,17 @@ function StepCost({ imp, next }) {
 
     <h4>3 · Landing cost calculation</h4>
     <div className="form3"><Field label="Spread other costs by"><select value={basis} disabled={locked} onChange={e => setBasis(e.target.value)} aria-label="Spread costs by"><option value="value">Value</option><option value="qty">Quantity</option></select></Field></div>
-    <div className="exp">{exp.map((e, k) => <div key={k} className="exp-row3">
+    <div className="exp">
+      <div className="exp-row3 fixed"><input value="Import duty (customs)" disabled aria-label="Import duty" /><input value={T.duty} disabled aria-label="Import duty amount" /><span className="muted small">from the pragyapan</span><span /></div>
+      <div className="exp-row3 fixed"><input value="Excise duty" disabled aria-label="Excise duty" /><input value={T.excise} disabled aria-label="Excise duty amount" /><span className="muted small">from the pragyapan</span><span /></div>
+      {exp.map((e, k) => <div key={k} className="exp-row3">
         <input value={e.name} disabled={locked || lcComm(e.name)} aria-label="Cost name" placeholder="e.g. Bank charges" onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, name: ev.target.value } : x))} />
         <input type="number" min="0" value={e.amt} disabled={locked || lcComm(e.name)} aria-label={(e.name || 'Cost') + ' amount'} onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, amt: +ev.target.value } : x))} />
         <label className="tog"><input type="checkbox" checked={!!e.vat} disabled={locked} onChange={ev => setExp(exp.map((x, j) => j === k ? { ...x, vat: ev.target.checked } : x))} />Input VAT</label>
-        {lcComm(e.name) ? <span className="muted small nowrap">from step 3</span> : !locked ? <button type="button" className="x" aria-label={'Remove ' + (e.name || 'cost')} onClick={() => setExp(exp.filter((_, j) => j !== k))}>×</button> : <span />}
+        {lcComm(e.name) ? <span className="muted small nowrap">{e.name === 'Freight charge' ? 'from tracking' : 'from step 3 (L/C)'}</span> : !locked ? <button type="button" className="x" aria-label={'Remove ' + (e.name || 'cost')} onClick={() => setExp(exp.filter((_, j) => j !== k))}>×</button> : <span />}
       </div>)}
       {!locked && <Btn className="sm" onClick={() => setExp([...exp, { name: '', amt: 0, vat: false }])}>+ Add cost</Btn>}
+      <span className="muted small">Costs at 0 are left off the books.</span>
     </div>
     <div className="scroll"><table className="tbl">
       <thead><tr><th>Part no</th><th className="r">Qty</th><th className="r">Amount (NPR)</th><th className="r">Duty + excise</th><th className="r">Other costs</th><th className="r">Landed total</th><th className="r">Landed / pc</th><th className="r">Selling</th><th className="r">Margin</th></tr></thead>
@@ -530,7 +806,7 @@ function StepCost({ imp, next }) {
 function StepEntry({ imp, next }) {
   const { state: s, actions } = useStore(), can = useCan('entry')
   const L = landed(s, imp), I = itemMap(s), posted = imp.stage === 'Received'
-  const [e, setE] = useState(imp.entry || { billNo: imp.tracking.invoiceNo || '', date: todayISO(), godown: imp.godown, received: {} })
+  const [e, setE] = useState(imp.entry || { billNo: invoicesOf(imp).map(v => v.no).filter(Boolean).join(', ') || imp.tracking.invoiceNo || '', date: todayISO(), godown: imp.godown, received: {} })
   const got = id => +(e.received[id] || 0), typed = id => e.received[id] != null && e.received[id] !== ''
   const left = posted ? [] : L.rows.filter(r => !typed(r.itemId))
   const shortQty = sum(L.rows, r => posted || (e.received[r.itemId] != null && e.received[r.itemId] !== '') ? Math.max(0, r.qty - +(e.received[r.itemId] || 0)) : 0)
@@ -538,7 +814,7 @@ function StepEntry({ imp, next }) {
     <div className="form2">
       <Field label="Vendor bill / invoice no."><input value={e.billNo} disabled={posted || !can} onChange={x => setE({ ...e, billNo: x.target.value })} /></Field>
       <Field label="Received on"><DateInput value={e.date} disabled={posted || !can} onChange={x => setE({ ...e, date: x.target.value })} /></Field>
-      <Field label="Into godown"><select value={e.godown} disabled={posted || !can} onChange={x => setE({ ...e, godown: x.target.value })}>{godownList(s).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></Field>
+      <Field label="Into godown"><GodownSelect value={e.godown} disabled={posted || !can} onChange={v => setE({ ...e, godown: v })} /></Field>
     </div>
     <div className="scroll"><table className="tbl lines">
       <thead><tr><th>Part</th><th className="r">Proforma qty</th><th className="r">Received</th><th className="r">Short</th><th className="r">Landed / pc</th><th className="r">Stock value</th></tr></thead>
@@ -590,6 +866,14 @@ function StepClose({ imp, next }) {
     <h4>L/C payment</h4>
     <div className="postrow"><p>{lc.lcType === 'Usance' ? <>Usance L/C · {lc.usance || 0} days{lc.maturity ? <> · payment due <b>{fmtDate(lc.maturity)}</b>{lc.maturity < todayISO() && !posts.settle ? <span className="bad"> — past due</span> : ''}</> : ''}.</> : <>Sight L/C · paid when the documents were presented.</>} The bank paid the vendor {rs(settleDefault)}{lc.loanAmt > 0 ? ` (L/C ${rs(lcNpr)} less the ${rs(lc.loanAmt)} trust receipt loan below)` : ''}; post where that money came from: bank account, cash or an STDL.</p>
       {settleDefault > 0 ? <PostButton imp={imp} lc={lc} kind="settle" amount={settleDefault} can={can} onBefore={save} /> : <span className="muted small">The loan covers the whole L/C.</span>}</div>
+    <h4>IC/NC exchange and NRB custom margin</h4>
+    <div className="postrows">
+      {[['icnc', 'IC/NC exchange amount', 'Indian / Nepali currency exchange amount the bank charged on settling the L/C'], ['nrbMargin', 'NRB custom margin', 'NRB custom margin taken on the L/C']].map(([k, label, hint]) =>
+        <div key={k} className="postrow">
+          <Field label={label + ' (Rs)'} hint={hint}><input type="number" min="0" step="0.01" value={lc[k + 'Amt'] ?? ''} disabled={!can || !!posts[k]} onChange={e => setLc(x => ({ ...x, [k + 'Amt']: e.target.value }))} aria-label={label} /></Field>
+          <PostButton imp={imp} lc={lc} kind={k} amount={+lc[k + 'Amt'] || 0} can={can} onBefore={save} disabledWhy={!lc.bank ? 'Enter the opening bank first (step 3)' : ''} />
+        </div>)}
+    </div>
     <h4>Trust receipt / import loan</h4>
     <div className="form2">
       {L('loanNo', 'Loan no.')}{L('loanAmt', 'Loan amount (Rs)', 'number')}
@@ -624,10 +908,10 @@ function StepClose({ imp, next }) {
 function StepReturn({ imp }) {
   const { state: s, actions } = useStore(), can = useCan('ret')
   const L = landed(s, imp), I = itemMap(s), rate = L.rate
-  const blank = () => ({ lines: imp.lines.map(l => ({ itemId: l.itemId, qty: 0, reason: 'Damaged in transit' })), note: '' })
+  const blank = () => ({ lines: imp.lines.map(l => ({ itemId: l.itemId, qty: 0, reason: 'None' })), note: '' })
   const [r, setR] = useState(blank)
   const done = (id, short) => sum(imp.returns.flatMap(x => x.lines).filter(x => x.itemId === id && (short ? x.reason === 'Short received' : x.reason !== 'Short received')), x => x.qty)
-  const avail = l => { const ord = imp.lines.find(x => x.itemId === l.itemId).qty, got = imp.entry.received[l.itemId] ?? ord; return l.reason === 'Short received' ? ord - got - done(l.itemId, true) : got - done(l.itemId, false) }
+  const avail = l => { if (l.reason === 'None') return 0; const ord = imp.lines.find(x => x.itemId === l.itemId).qty, got = imp.entry.received[l.itemId] ?? ord; return l.reason === 'Short received' ? ord - got - done(l.itemId, true) : got - done(l.itemId, false) }
   const value = sum(r.lines, l => l.qty * imp.lines.find(x => x.itemId === l.itemId).inrRate * rate)
   return <Card title="8 · Purchase return" action={<Badge tone={imp.returns.length ? 'info' : 'mute'}>{imp.returns.length ? imp.returns.length + ' posted' : 'None'}</Badge>}>
     {imp.returns.length > 0 && <div className="scroll"><table className="tbl">
@@ -690,7 +974,7 @@ function SupplierClaims({ onClose, onOpen }) {
         <tr className="strong"><td colSpan="6">{P[g.id]?.name || 'Vendor'} <span className="muted">· {g.rs.length}</span></td><td className="r">{rs2(sum(g.rs, x => x.value))}</td><td /></tr>
         {g.rs.map(({ imp, r, value, days }) => <tr key={imp.id + r.no}>
           <td><b>{r.no}</b></td>
-          <td className="nowrap"><button className="link" onClick={() => onOpen(imp.id)}>{imp.no}</button></td>
+          <td className="nowrap"><button className="link" onClick={() => onOpen(imp.id)}>{impTitle(imp)}</button>{byLC(imp) && <small className="muted"> {imp.no}</small>}</td>
           <td className="nowrap">{fmtDate(r.date)}</td>
           <td>{r.lines.map(l => <div key={l.itemId + l.reason}>{l.qty} × <b>{I[l.itemId]?.code}</b> {I[l.itemId]?.name} <small className="muted">· {l.reason.toLowerCase()}</small></div>)}{r.note && <small className="muted">{r.note}</small>}</td>
           <td className={'r' + (r.status === 'Claimed' && days > 30 ? ' bad' : '')}>{days}</td>
@@ -727,8 +1011,8 @@ function OpenPOs({ list, onClose, onOpen }) {
       {groups.map(g => <tbody key={g.name}>
         <tr className="strong"><td colSpan="6">Step {PO_STEPS.indexOf(g.name) + 1} · {g.name} <span className="muted">· {g.rs.length}</span></td><td className="r">{rs2(sum(g.rs, r => r.L.goods))}</td><td className="r">{rs2(sum(g.rs, r => r.L.total))}</td></tr>
         {g.rs.map(({ i, L, age }) => <tr key={i.id} className="click" onClick={() => onOpen(i.id)}>
-          <td><b>{i.no}</b>{i.po?.status === 'Draft' && <> <Badge tone="mute">Draft</Badge></>}</td><td>{fmtDate(i.date)}</td><td>{P[i.supplierId]?.name}</td>
-          <td>{i.lc.mode === 'TT' ? 'TT/RTGS' : i.lc.no ? <>L/C {i.lc.no}<br /><small className="muted">{i.lc.bank}</small></> : <span className="muted">L/C not opened</span>}</td>
+          <td><b>{impTitle(i)}</b>{byLC(i) && <small className="muted"> {i.no}</small>}{i.po?.status === 'Draft' && <> <Badge tone="mute">Draft</Badge></>}</td><td>{fmtDate(i.date)}</td><td>{P[i.supplierId]?.name}</td>
+          <td>{i.lc.mode === 'TT' ? (i.lc.ttRef ? 'TT ' + i.lc.ttRef : 'TT/RTGS') : i.lc.no ? <>L/C {i.lc.no}<br /><small className="muted">{i.lc.bank}</small></> : <span className="muted">L/C not opened</span>}</td>
           <td>{i.stage}</td><td className="r">{age}</td><td className="r">{rs2(L.goods)}</td><td className="r">{rs2(L.total)}</td>
         </tr>)}
       </tbody>)}

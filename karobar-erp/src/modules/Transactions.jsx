@@ -1,3 +1,4 @@
+import CustomerSelect from '../components/CustomerSelect.jsx'
 import { useState } from 'react'
 import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '../store/store.jsx'
@@ -46,7 +47,7 @@ export function Receipt({ onClose }) {
   const customers = visibleCustomers(s, user)
   const bal = p.partnerId ? customerBalance(s, p.partnerId) : null
   return <Drawer title="Record receipt" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.receipt({ ...p, amount: +p.amount }) && onClose()}>Save receipt</Btn></>}>
-    <Field label="From customer"><select value={p.partnerId} onChange={e => setP({ ...p, partnerId: e.target.value })}><option value="">Choose…</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+    <Field label="From customer"><CustomerSelect value={p.partnerId} label="From customer" onChange={id => setP(x => ({ ...x, partnerId: id }))} /></Field>
     {bal != null && <p className="muted">Outstanding: <b>{rs(bal)}</b></p>}
     <Field label="Amount (Rs)"><input type="number" value={p.amount} onChange={e => setP({ ...p, amount: e.target.value })} /></Field>
     <Field label="Mode"><select value={p.mode} onChange={e => setP({ ...p, mode: e.target.value })}>{['Bank', 'Cash', 'Cheque', 'Fonepay'].map(m => <option key={m}>{m}</option>)}</select></Field>

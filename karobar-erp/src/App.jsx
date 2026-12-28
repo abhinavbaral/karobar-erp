@@ -4,7 +4,6 @@ import { users } from './store/calc.js'
 import { docTotals } from './store/calc.js'
 import { rs, fmtDate } from './lib/format.js'
 import { setIntent } from './lib/intent.js'
-import { SALESMAN_APP } from './lib/app.js'
 import Dashboard from './modules/Dashboard.jsx'
 import Sales from './modules/Sales.jsx'
 import Transactions from './modules/Transactions.jsx'
@@ -20,9 +19,6 @@ import Salesmen, { SalesmanForm } from './modules/Salesmen.jsx'
 
 const ALL = ['Owner']
 // the salesman phone app is the same code built with VITE_APP=salesman: only his screens, bottom tabs, no role switcher
-const SM_TABS = [['field', 'My day'], ['sales', 'Orders'], ['partners', 'Customers'], ['inventory', 'Stock']]
-const SM_KEY = 'karobar-salesman'
-const savedSalesman = () => { try { return localStorage.getItem(SM_KEY) || '' } catch { return '' } }
 export const NAV = [
   { id: 'cockpit', label: 'Cockpit', icon: 'M3 13h8V3H3zm10 8h8V11h-8zM3 21h8v-6H3zm10-18v6h8V3z', C: Dashboard, roles: [...ALL, 'Supervisor', 'Accountant'] },
   { id: 'transactions', label: 'Transactions', icon: 'M3 7h18v10H3zM7 12h.01M17 12h.01M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: Transactions, roles: [...ALL, 'Salesman', 'Billing', 'Accountant'] },
@@ -32,7 +28,7 @@ export const NAV = [
   { id: 'partners', label: 'Customers', parent: 'sales', hidden: true, C: p => <Sales {...p} start="customers" />, roles: [...ALL, 'Supervisor', 'Salesman', 'Billing', 'Accountant'] },
   { id: 'salesmen', label: 'Salesmen', icon: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1M16 14l2 2 4-4', C: Salesmen, roles: [...ALL, 'Supervisor'] },
   { id: 'salesman-new', label: 'New salesman', parent: 'salesmen', hidden: true, C: SalesmanForm, roles: [...ALL, 'Supervisor'] },
-  { id: 'field', label: 'Field sales', icon: 'M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: FieldSales, roles: [...ALL, 'Supervisor', 'Salesman'] },
+  { id: 'field', label: 'Field sales', icon: 'M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z', C: FieldSales, roles: [...ALL, 'Supervisor', 'Billing', 'Accountant'] },
   { id: 'accounts', label: 'Accounts', icon: 'M4 4h16v16H4zM4 9h16M9 9v11', C: Finance, roles: [...ALL, 'Billing', 'Accountant'] },
   { id: 'reports', label: 'Reports', icon: 'M4 20V10m6 10V4m6 16v-7m4 7H2', C: Reports, roles: [...ALL, 'Supervisor', 'Accountant'] },
   { id: 'settings', label: 'Settings', icon: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm7.4-3a7.4 7.4 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14.5 3h-5l-.4 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7.4 7.4 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2l.4 2.6h5l.4-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z', C: Settings, roles: ALL },
@@ -42,28 +38,17 @@ const Icon = ({ d }) => <svg viewBox="0 0 24 24" width="20" height="20" fill="no
 
 export default function App() {
   const { state, user, setUserId } = useStore()
-  if (SALESMAN_APP && (user.role !== 'Salesman' || savedSalesman() !== user.id)) return <PickSalesman onPick={id => { try { localStorage.setItem(SM_KEY, id) } catch { /* ignore */ } location.hash = 'field'; setUserId(id) }} />
   return <Shell />
 }
 
 // first launch of the salesman app: choose who you are (the backend will replace this with a sign-in)
-function PickSalesman({ onPick }) {
-  const { state } = useStore()
-  const list = users(state).filter(u => u.role === 'Salesman' && u.active !== false)
-  return <div className="smpick">
-    <div className="smpick-card">
-      <div className="brand"><span className="mark">KK</span><div><b>Karobar Khata</b><small>Salesman app</small></div></div>
-      <h1>Who are you?</h1>
-      <p className="muted">Pick your name to see your route for today.</p>
-      <div className="smpick-list">{list.map(u => <button key={u.id} type="button" onClick={() => onPick(u.id)}><b>{u.name}</b><small>{(state.routes || []).filter(r => r.salesmanId === u.id).map(r => r.name).join(' · ') || 'No route yet'}</small></button>)}</div>
-    </div>
-  </div>
-}
 
 function Shell() {
   const { state, user, setUserId, toast } = useStore()
-  const allowed = NAV.filter(n => n.roles.includes(user.role) && (!SALESMAN_APP || SM_TABS.some(([id]) => id === n.id)))
-  const home = SALESMAN_APP ? 'field' : (allowed.find(n => n.id === 'cockpit') || allowed.find(n => n.id === 'sales') || allowed[0]).id
+  // salesmen work only in the phone app; an old saved salesman login on the web opens as the owner
+  useEffect(() => { if (user.role === 'Salesman') setUserId('u1') }, [user.role])
+  const allowed = NAV.filter(n => n.roles.includes(user.role))
+  const home = (allowed.find(n => n.id === 'cockpit') || allowed.find(n => n.id === 'sales') || allowed[0]).id
   const read = () => { const h = location.hash.slice(1); return allowed.find(n => n.id === h) ? h : home }
   const [page, setPage] = useState(read), [visit, setVisit] = useState(0)
   const [menu, setMenu] = useState(false)
@@ -86,36 +71,17 @@ function Shell() {
     ].filter(h => allowed.some(n => n.id === h.to))
   }, [q, state, allowed])
 
-  if (SALESMAN_APP) return (
-    <div className="shell smapp">
-      <div className="main">
-        <div className="top">
-          <div className="gsearch">
-            <input type="search" placeholder="Search part, customer, order…" value={q} onChange={e => setQ(e.target.value)} aria-label="Global search" />
-            {hits.length > 0 && <ul className="hits">{hits.map(h => <li key={h.k}><button onClick={() => go(h.to)}><i>{h.type}</i><b>{h.title}</b><small>{h.sub}</small></button></li>)}</ul>}
-          </div>
-          <Bell go={go} />
-          <ThemeToggle />
-          <button type="button" className="themebtn me-btn" aria-label={`${user.name} — switch salesman`} title="Not you? Switch" onClick={() => { try { localStorage.removeItem(SM_KEY) } catch { /* ignore */ } setUserId('u1') }}>{user.name.split(' ').map(w => w[0]).join('').slice(0, 2)}</button>
-        </div>
-        <main><Cur go={go} key={user.id + ':' + visit} /></main>
-      </div>
-      <nav className="tabbar" aria-label="Main">{SM_TABS.map(([id, label]) => { const n = NAV.find(x => x.id === id); const on = page === id || (id === 'sales' && page === 'sales')
-        return <a key={id} href={'#' + id} className={on ? 'on' : ''} onClick={e => { e.preventDefault(); go(id) }}><Icon d={id === 'partners' ? 'M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M17 3.5a4 4 0 0 1 0 7.5M22 21v-1a6 6 0 0 0-4-5.6' : n.icon} /><span>{label}</span></a> })}</nav>
-      {toast && <div className={`toast ${toast.ok ? '' : 'bad'}`} role="status">{toast.text}</div>}
-    </div>
-  )
   return (
     <div className={`shell ${menu ? 'menu-open' : ''}`}>
       <nav className="side">
-        <div className="brand"><span className="mark">EAD</span><div><b>Karobar Khata</b><small>Eastern Auto Distributors</small></div></div>
+        <div className="brand"><span className="mark">{state.company.short || (state.company.name ? state.company.name.split(/\s+/).filter(w => /^[A-Za-z]/.test(w) && !/^(pvt|ltd|private|limited)\.?$/i.test(w)).slice(0, 3).map(w => w[0]).join('').toUpperCase() : 'KK')}</span><div><b>Karobar Khata</b><small>{state.company.name || 'Set up your company'}</small></div></div>
         <ul>{allowed.filter(n => !n.hidden).map(n => <li key={n.id}><a href={'#' + n.id} className={page === n.id || NAV.find(x => x.id === page)?.parent === n.id ? 'on' : ''} onClick={e => { e.preventDefault(); go(n.id) }}><Icon d={n.icon} />{n.label}</a></li>)}</ul>
         <div className="who">
           <label htmlFor="role">Viewing as</label>
           <select id="role" value={user.id} onChange={e => setUserId(e.target.value)}>
-            {users(state).map(u => <option key={u.id} value={u.id}>{u.role === u.name ? u.role : `${u.name} — ${u.role}`}{u.active === false ? ' (inactive)' : ''}</option>)}
+            {users(state).filter(u => u.role !== 'Salesman').map(u => <option key={u.id} value={u.id}>{u.role === u.name ? u.role : `${u.name} — ${u.role}`}{u.active === false ? ' (inactive)' : ''}</option>)}
           </select>
-          <small>Switch roles to see each person's screens and approval buttons.</small>
+          <small>Switch roles to see each person's screens and approval buttons. Salesmen use the phone app.</small>
         </div>
       </nav>
       <div className="main">

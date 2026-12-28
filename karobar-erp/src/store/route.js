@@ -23,7 +23,15 @@ export const stepTitle = st => (st.userId ? personName(st.userId) : st.role) + (
 export const actLabel = st => st.kind === 'review' ? (st.role === 'Owner' ? 'Approve as owner' : 'Approve') : STEP_KINDS[st.kind]
 
 // the owner can act on any step; others only on their role's step (and only theirs if a person is named)
-export const canActStep = (user, st) => !!st && (user.role === 'Owner' || (user.role === st.role && (!st.userId || st.userId === user.id)))
+// the supervisor has the owner's rights on approval steps, except on an order he sent to the owner
+export const canActStep = (user, st, d) => !!st && (user.role === 'Owner' || (user.role === st.role && (!st.userId || st.userId === user.id))
+  || (user.role === 'Supervisor' && st.kind === 'review' && st.role === 'Owner' && !(d && d.askOwner)))
+// where a supervisor's approval sends the order: the next step that isn't an owner approval (store packs / billing invoices)
+export function sendTarget(s, d) {
+  const R = routeOf(s, d); let j = d.step + 1
+  while (j < R.length && R[j].kind === 'review' && R[j].role === 'Owner') j++
+  return j < R.length ? j : null
+}
 
 // statuses to filter orders by: the route's, any older ones still on open orders, then the end states
 export function orderStatuses(s) {

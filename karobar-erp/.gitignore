@@ -3,3 +3,5 @@ dist
 dist-salesman
 .env.*
 *.env
+HOSTING.md
+INSTALL.md
