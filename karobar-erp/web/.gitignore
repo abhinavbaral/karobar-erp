@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-web/
+release/
+*.kkdb
+.DS_Store
+COMMIT.txt
+*.enc

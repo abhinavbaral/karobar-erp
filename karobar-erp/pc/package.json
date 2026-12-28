@@ -1,0 +1,58 @@
+{
+  "name": "karobar-khata-pc",
+  "productName": "Karobar Khata",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Karobar Khata PC app (Windows): the Electron window, installer and company files around the screens in ../web.",
+  "author": "Abhinav Baral",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k -n web,app \"npm --prefix ../web run dev\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
+    "build": "npm --prefix ../web run build && node scripts/copy-web.cjs",
+    "start": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "cross-env": "^10.1.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "np.com.abhinavbaral.karobarkhata",
+    "productName": "Karobar Khata",
+    "files": [
+      "dist/**",
+      "electron/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Karobar Khata"
+    },
+    "fileAssociations": [
+      {
+        "ext": "kkdb",
+        "name": "Karobar Khata company",
+        "description": "Karobar Khata company file"
+      }
+    ]
+  }
+}

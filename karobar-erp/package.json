@@ -1,26 +1,17 @@
 {
   "name": "karobar-khata",
   "private": true,
-  "version": "0.1.0",
-  "type": "module",
+  "description": "Karobar Khata: web (also the PC screens), pc, mobile and server. Each app installs its own packages; these scripts just run them from here.",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "start": "node server/index.js"
-  },
-  "dependencies": {
-    "@fontsource/inter": "^5.3.2",
-    "@fontsource/inter-tight": "^5.3.1",
-    "jspdf": "^4.2.1",
-    "jspdf-autotable": "^5.0.9",
-    "nepali-date-converter": "^3.4.2",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "xlsx": "^0.18.5"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-react": "^4.3.4",
-    "vite": "^5.4.11"
+    "setup": "npm --prefix web install && npm --prefix pc install && npm --prefix mobile install",
+    "dev": "npm --prefix web run dev",
+    "demo": "npm --prefix web run dev:demo",
+    "build": "npm --prefix web run build",
+    "build:web": "npm --prefix web run build:web",
+    "start": "npm --prefix web start",
+    "test": "npm --prefix web test",
+    "pc": "npm --prefix pc run dev",
+    "pc:win": "npm --prefix pc run dist:win",
+    "mobile": "npm --prefix mobile start"
   }
 }
