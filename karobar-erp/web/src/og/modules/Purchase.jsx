@@ -6,6 +6,8 @@ import Suppliers from './Suppliers.jsx'
 import { Expenses, Recurring } from './Expenses.jsx'
 import { PurchaseRequests, Rfqs } from './Procurement.jsx'
 import PurchaseOrders from './Purchasing.jsx'
+import { Payment } from './Transactions.jsx'
+import { takeIntent } from '../lib/intent.js'
 
 const MENU = [
   { id: 'suppliers', label: 'Vendors' },
@@ -26,6 +28,7 @@ export default function Purchase({ go, start }) {
     try { const v = localStorage.getItem(KEY); return VIEWS[v] ? v : 'orders' } catch { return 'orders' }
   })
   const [open, setOpen] = useState(null), bar = useRef()
+  const [pay, setPay] = useState(() => takeIntent('payment'))
   useEffect(() => { try { localStorage.setItem(KEY, view) } catch { /* ignore */ } }, [view])
   useEffect(() => {
     const close = e => { if (!bar.current?.contains(e.target)) setOpen(null) }, esc = e => e.key === 'Escape' && setOpen(null)
@@ -34,6 +37,7 @@ export default function Purchase({ go, start }) {
   }, [])
   const V = VIEWS[view] || PurchaseOrders
   return <>
+    {pay && <Payment onClose={() => setPay(false)} />}
     <nav className="subnav" ref={bar} aria-label="Purchase">
       {MENU.map(m => m.items
         ? <div key={m.label} className="dd">

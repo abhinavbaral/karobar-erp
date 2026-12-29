@@ -30,8 +30,8 @@ const ROUTE = {
 };
 // a quick link with an intent that has its own screen here: Record receipt opens a receipt voucher, and so on
 const BY_INTENT = {
-  'transactions:receipt': ['voucher', { type: 'receipt' }],
-  'transactions:payment': ['voucher', { type: 'payment' }],
+  'transactions:receipt': ['og-sales', { start: 'sales' }],
+  'transactions:payment': ['og-purchase', { start: 'orders' }],
   'imports:new-expense': ['og-purchase', { start: 'expenses' }],
   'inventory:new-item': ['inventory', { tab: 'items' }],
   'inventory:low-stock': ['stocksummary'],

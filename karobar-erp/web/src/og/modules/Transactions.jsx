@@ -41,12 +41,14 @@ export default function Transactions() {
   </div>
 }
 
-export function Receipt({ onClose }) {
+// init: filled in from a bill (customer, what's left on it, its number); shown first so anything can be changed before saving
+export function Receipt({ onClose, init, from }) {
   const { state: s, user, actions } = useStore()
-  const [p, setP] = useState({ kind: 'in', partnerId: '', amount: '', mode: 'Bank', ref: '' })
+  const [p, setP] = useState(() => ({ kind: 'in', partnerId: '', amount: '', mode: 'Bank', ref: '', ...(init || {}) }))
   const customers = visibleCustomers(s, user)
   const bal = p.partnerId ? customerBalance(s, p.partnerId) : null
   return <Drawer title="Record receipt" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.receipt({ ...p, amount: +p.amount }) && onClose()}>Save receipt</Btn></>}>
+    {from && <p className="notice small">Filled in from {from}. Check it and change anything that's different (a part payment, cheque instead of bank), then Save receipt.</p>}
     <Field label="From customer"><CustomerSelect value={p.partnerId} label="From customer" onChange={id => setP(x => ({ ...x, partnerId: id }))} /></Field>
     {bal != null && <p className="muted">Outstanding: <b>{rs(bal)}</b></p>}
     <Field label="Amount (Rs)"><input type="number" value={p.amount} onChange={e => setP({ ...p, amount: e.target.value })} /></Field>

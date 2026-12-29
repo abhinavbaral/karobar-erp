@@ -14,6 +14,7 @@ import { routeOf, curStep, canActStep, actLabel, stepTitle, orderStatuses, chang
 import { totalStock, lastSoldTo } from '@shared/store/calc.js'
 import { takeIntent, peekIntent, takeAndKeep, takeOrderFor, takeIntentPrefix } from '../lib/intent.js'
 import Customers from './Customers.jsx'
+import { Receipt } from './Transactions.jsx'
 import { buildSales, SALE_STEPS, saleTitle, saleSub, isActive, salePath } from '@shared/store/sales.js'
 
 const TABS = [['QT', 'Quotation / Estimate'], ['SO', 'Sales order'], ['DC', 'Sales challan'], ['INV', 'Sales invoice'], ['SR', 'Sales return']]
@@ -124,7 +125,8 @@ export function SaleLine({ x }) {
 
 function SalesBoard({ go }) {
   const { state: s, user } = useStore()
-  const [init] = useState(() => ['pending-owner', 'to-bill', 'to-pick', 'new-so', 'new-inv'].find(k => takeIntent(k)) || null)
+  const [init] = useState(() => ['pending-owner', 'to-bill', 'to-pick', 'new-so', 'new-inv', 'receipt'].find(k => takeIntent(k)) || null)
+  const [rcpt, setRcpt] = useState(init === 'receipt')
   const roleDef = { Store: 'pack', Billing: 'bill', Supervisor: 'approve' }[user.role] || ''
   const blank = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: mainGodown(s).id, lines: [], note: '' })
   const [filter, setFilter] = useState({ 'pending-owner': 'approve', 'to-bill': 'bill', 'to-pick': 'pack' }[init] ?? roleDef)
@@ -169,6 +171,7 @@ function SalesBoard({ go }) {
     return { items, customers }
   }, [q, s.items, s.partners])
   return <div className="page">
+    {rcpt && <Receipt onClose={() => setRcpt(false)} />}
     <div className="ph">
       <div><h1>Sales</h1></div>
       <div className="row">
@@ -271,14 +274,16 @@ function SaleView({ id, go, onClose, onEdit, onReturn }) {
   </Drawer>
 }
 
-function PaymentPanel({ x, go }) {
+function PaymentPanel({ x }) {
   const { state: s, user } = useStore()
+  const [rec, setRec] = useState(false)
   const c = s.partners.find(p => p.id === x.partnerId), v = s.company.vat
   const rv = sum(x.returns, d => docTotals(d, v).total)
   const recent = s.payments.filter(p => p.kind === 'in' && p.partnerId === x.partnerId).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6)
   const toGo = x.due ? daysBetween(todayISO(), x.due) : 0
   return <Panel title="4 · Payment" sub={`${c?.terms ?? 45}-day credit · due ${fmtDate(x.due)}`}
-    foot={['Owner', 'Accountant', 'Billing', 'Supervisor', 'Salesman'].includes(user.role) && x.left > 0 ? <Btn kind="primary" onClick={() => go?.('transactions', 'receipt')}>Record a receipt</Btn> : null}>
+    foot={['Owner', 'Accountant', 'Billing', 'Supervisor', 'Salesman'].includes(user.role) && x.left > 0 ? <Btn kind="primary" onClick={() => setRec(true)}>Record a receipt</Btn> : null}>
+    {rec && <Receipt from={x.inv?.no || saleTitle(x)} init={{ partnerId: x.partnerId, amount: Math.round(x.left), ref: x.inv?.no || '' }} onClose={() => setRec(false)} />}
     <div className="stats">
       <div className="stat"><span className="lab">Invoice</span><b>{rs(x.total)}</b><small>{x.inv?.no}</small></div>
       <div className="stat"><span className="lab">Settled</span><b>{rs(x.paid)}</b><small>{rv ? `incl. returns ${rs(rv)}` : 'receipts'}</small></div>
