@@ -8,7 +8,7 @@ begin;
 -- rows: [{ part_no, description, old_part_no?, old_description?, unit, unit_decimals?, grp?, grp_parent?, godown?,
 --          vat_rate?, inr_rate, landing_rate, selling_rate, mrp, reorder_qty, opening_qty, opening_value,
 --          opening_cur, opening_fx, opening_frate }]          (old_* = what the item was called before a rename)
-create function public.upsert_stock_items(c uuid, rows jsonb) returns jsonb
+create or replace function public.upsert_stock_items(c uuid, rows jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare
   r jsonb; uid uuid; gid uuid; pid uuid; gdn uuid; iid uuid; added int := 0; changed int := 0;
@@ -77,7 +77,7 @@ end $$;
 
 -- items deleted in the app: removed here too, or only switched off when sales or purchase have already used them
 -- keys: [{ part_no, description }]
-create function public.remove_stock_items(c uuid, keys jsonb) returns jsonb
+create or replace function public.remove_stock_items(c uuid, keys jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare k jsonb; iid uuid; removed int := 0; kept int := 0;
 begin

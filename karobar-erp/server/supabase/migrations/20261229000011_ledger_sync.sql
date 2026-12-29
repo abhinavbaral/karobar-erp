@@ -12,7 +12,7 @@ alter table public.ledgers add column if not exists og_hash text not null defaul
 create index if not exists ledgers_og_id on public.ledgers (company_id, og_id) where og_id <> '';
 
 -- the group for a chain of names from the top: [[name, nature], ...]  nature: A L I E
-create function public.group_for_chain(c uuid, chain jsonb) returns uuid
+create or replace function public.group_for_chain(c uuid, chain jsonb) returns uuid
 language plpgsql security definer set search_path = '' as $$
 declare g jsonb; pid uuid := null; gid uuid; nat text;
 begin
@@ -30,7 +30,7 @@ end $$;
 revoke execute on function public.group_for_chain(uuid, jsonb) from public, anon, authenticated;
 
 -- rows: [{ name, old_name?, chain, kind, opening, pan, phone, address, country, credit_days, active, h }]
-create function public.upsert_ledgers(c uuid, rows jsonb) returns jsonb
+create or replace function public.upsert_ledgers(c uuid, rows jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare r jsonb; lid uuid; gid uuid; added int := 0; changed int := 0; nm text;
 begin
@@ -62,7 +62,7 @@ begin
 end $$;
 
 -- ledgers deleted in the books: removed here too, or switched off when anything already uses them. Kept: the cloud's own ones.
-create function public.remove_ledgers(c uuid, names jsonb) returns jsonb
+create or replace function public.remove_ledgers(c uuid, names jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare n text; lid uuid; removed int := 0; kept int := 0;
 begin
@@ -82,7 +82,7 @@ begin
 end $$;
 
 -- rows: [{ og_id, name, kind: customer|vendor, phone, pan, town, address, credit_limit, credit_days, currency, active, details, h }]
-create function public.merge_partners(c uuid, rows jsonb) returns jsonb
+create or replace function public.merge_partners(c uuid, rows jsonb) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare r jsonb; lid uuid; added int := 0; changed int := 0; nm text; k text;
 begin
