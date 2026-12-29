@@ -118,6 +118,14 @@ const migrate = st0 => {
   })
   const route = st.orderRoute || DEFAULT_ROUTE
   docs.forEach((d, i) => { docs[i] = placeOnRoute(d, route) })
+  // orders saved before the fix that are stuck at an owner approval although the owner already approved them: move them on
+  docs.forEach(d => {
+    const R = d.route || route
+    if (d.kind !== 'SO' || d.step == null || !d.approvals?.some(a => a.action === 'Approved' && (a.step === 'Owner' || a.role === 'Owner'))) return
+    let i = d.step
+    while (i < R.length - 1 && R[i]?.kind === 'review' && R[i].role === 'Owner') { d.approvals.push({ step: 'Owner', by: 'System', at: todayISO() + ' ' + nowHM(), action: 'Skipped', note: 'Already approved by the owner' }); i++ }
+    if (i !== d.step) { d.step = i; d.status = stepStatus(R[i]) }
+  })
   const pur = st.expenses ? {} : seedPurchase(todayISO())
   // stations: every customer belongs to one; field money (collections, expenses, handovers, targets) seeded once
   const stations = st.stations || seedStations(st.partners)
