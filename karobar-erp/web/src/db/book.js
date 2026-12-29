@@ -215,7 +215,7 @@ export class Book {
       after == null ? null : JSON.stringify(after),
       this.user?.username || null,
     ]);
-    this.onAudit?.(action, entity, id, before, after); // the cloud item sync listens here
+    this.auditHooks?.forEach((f) => f(action, entity, id, before, after)); // the cloud item and ledger syncs listen here
   }
   export() {
     return this.db.export();

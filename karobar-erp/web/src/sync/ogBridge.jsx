@@ -6,6 +6,7 @@ import { useStore, makeDemo, STORE_KEY } from '@shared/store/store.jsx';
 import { USERS } from '@shared/store/seed.js';
 import { useApp } from '../state/app.jsx';
 import * as cloud from './cloud.js';
+import { syncPartners } from './ledgers.js';
 import { itemUsed } from '@shared/store/stock.js';
 
 let current = null; // the company the store's data belongs to right now (null = none, nothing is saved)
@@ -102,10 +103,12 @@ const ROLE_OF = { owner: 'Owner', supervisor: 'Supervisor', accountant: 'Account
 
 export function OgCompanyBridge() {
   const { meta, showToast } = useApp();
-  const { replace, setUserId } = useStore();
+  const { state, replace, setUserId } = useStore();
   const id = meta?.id || null;
   const [ready, setReady] = useState(false);
   useItemSync(ready);
+  // customers and vendors: their details go to the cloud's ledgers (only what changed is sent)
+  useEffect(() => { if (ready && id) syncPartners(id, state); }, [ready, id, state.partners, state.routes, state.salesmen, state.stations]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let gone = false;

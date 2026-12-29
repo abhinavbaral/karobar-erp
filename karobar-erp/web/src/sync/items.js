@@ -46,13 +46,13 @@ const lookups = (b) => ({
 
 /** Start (or stop, with no book) sending a company's items. reconcile: compare with the cloud first. */
 export function attachItems(book, cid, { reconcile = true } = {}) {
-  if (cur.book && cur.book !== book) cur.book.onAudit = null;
+  cur.book?.auditHooks?.delete(onAudit);
   if (!book || !isCloudId(cid)) { cur = { book: null, cid: null }; clearTimeout(timer); dirty = new Set(); gone = new Map(); set({ state: 'idle' }); return; }
   const sameCompany = cur.cid === cid;
   cur = { book, cid };
   if (!sameCompany) { dirty = new Set(); gone = new Map(); }
   sentKey = new Map(book.stockItems().map((it) => [it.id, keyOf(it)]));
-  book.onAudit = onAudit;
+  (book.auditHooks ||= new Set()).add(onAudit);
   if (reconcile) compare().catch((e) => set({ state: 'error', error: e.message }));
 }
 

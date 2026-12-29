@@ -11,6 +11,7 @@ import { money, amountInWords, CURRENCY, toPaisa } from '../lib/money.js';
 import { exportBackup } from '../lib/storage.js';
 import { CountryField } from './Companies.jsx';
 import Security, { RoleRules } from './Security.jsx';
+import { LedgerSyncNote } from '../sync/CloudUI.jsx';
 
 // SQLite stores audit times in UTC ('2026-12-19 14:43:00'); show them in the computer's own time, BS date
 function localStamp(at) {
@@ -55,6 +56,7 @@ export function Ledgers() {
         <input className="grow" data-rownav autoFocus placeholder="Search ledgers or groups…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search ledgers" />
         {offCount > 0 && <label className="check small"><input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} /> Show {offCount} not in use</label>}
         <span className="muted small">{rows.length} ledgers · closing as on {toBS(period.to)}</span>
+        <LedgerSyncNote />
       </div>
       {rows.length === 0 ? <Empty>No ledgers match.</Empty> : (
         <table className="grid">
