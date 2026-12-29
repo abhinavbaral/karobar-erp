@@ -16,6 +16,8 @@ import Purchase from '@og/modules/Purchase.jsx';
 import Salesmen, { SalesmanForm } from '@og/modules/Salesmen.jsx';
 import FieldSales from '@og/modules/FieldSales.jsx';
 import Reports from '@og/modules/Reports.jsx';
+import Transactions from '@og/modules/Transactions.jsx';
+import Hit from '@og/modules/Hit.jsx';
 import { StockCreation } from '@og/modules/Inventory.jsx';
 import { useEffect } from 'react';
 import { useApp, IS_DEMO } from '../state/app.jsx';
@@ -26,12 +28,12 @@ const ROUTE = {
   imports: ['og-purchase'], purchase: ['og-purchase'], salesmen: ['og-salesmen'], 'salesman-new': ['og-salesman-new'],
   field: ['og-field'], reports: ['og-reports'], 'stock-create': ['og-stockcreate'],
   // pages the books already cover here
-  transactions: ['daybook'], accounts: ['daybook'], finance: ['tb'], inventory: ['stocksummary'], settings: ['company'],
+  transactions: ['og-money'], accounts: ['daybook'], finance: ['tb'], inventory: ['stocksummary'], settings: ['company'],
 };
 // a quick link with an intent that has its own screen here: Record receipt opens a receipt voucher, and so on
 const BY_INTENT = {
-  'transactions:receipt': ['og-sales', { start: 'sales' }],
-  'transactions:payment': ['og-purchase', { start: 'orders' }],
+  'transactions:receipt': ['og-money'],
+  'transactions:payment': ['og-money'],
   'imports:new-expense': ['og-purchase', { start: 'expenses' }],
   'inventory:new-item': ['inventory', { tab: 'items' }],
   'inventory:low-stock': ['stocksummary'],
@@ -66,6 +68,8 @@ export function OgSalesmen() { const go = useGo(); return <Frame title="Salesmen
 export function OgSalesmanNew() { const go = useGo(); return <Frame title="New salesman"><SalesmanForm go={go} /></Frame>; }
 export function OgField() { const go = useGo(); return <Frame title="Field sales"><FieldSales go={go} /></Frame>; }
 export function OgStockCreation() { return <Frame title="Stock creation"><StockCreation /></Frame>; }
+export function OgHit() { return <Frame title="Hit"><Hit /></Frame>; }
+export function OgMoney() { return <Frame title="Receipts & Payments"><Transactions /></Frame>; }
 export function OgReports() { const go = useGo(); return <Frame title="Reports"><Reports go={go} /></Frame>; }
 
 /** Web demo: the books open a sample company, so the business screens get Karobar Khata's sample data too (once). */

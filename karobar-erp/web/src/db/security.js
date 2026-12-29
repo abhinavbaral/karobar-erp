@@ -54,7 +54,7 @@ export function can(user, action, rules = null) {
 /** Which screen needs which permission */
 export const SCREEN_NEEDS = {
   home: null, // the Cockpit
-  'og-sales': null, 'og-purchase': null, 'og-salesman-new': 'reports.view', 'og-salesmen': 'reports.view', 'og-field': 'reports.view', 'og-reports': 'reports.view', 'og-stockcreate': null,
+  'og-sales': null, 'og-purchase': null, 'og-salesman-new': 'reports.view', 'og-salesmen': 'reports.view', 'og-field': 'reports.view', 'og-reports': 'reports.view', 'og-stockcreate': null, 'og-money': null, 'og-hit': null,
   voucher: null, // checked per action inside the screen
   daybook: 'daybook.view',
   ledger: 'reports.view',

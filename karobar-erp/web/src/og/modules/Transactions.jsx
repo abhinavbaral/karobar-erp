@@ -21,7 +21,7 @@ export default function Transactions() {
   const tiles = [['RC', 'Receipts this month', rs(sum(money('in').filter(p => p.date.startsWith(month)), p => p.amount))], ...(canPay ? [['PV', 'Payments this month', rs(sum(money('out').filter(p => p.date.startsWith(month)), p => p.amount))]] : [])]
   return <div className="page">
     <div className="ph">
-      <div><h1>Transactions</h1><p className="muted">Money received from customers and paid to vendors.</p></div>
+      <div><p className="muted">Money received from customers and paid to vendors on the Sales and Purchase side. (The books' receipt and payment vouchers are under Accounting Vouchers.)</p></div>
       <div className="row">
         {['Owner', 'Billing', 'Accountant', 'Salesman'].includes(user.role) && <Btn kind="primary" onClick={() => setRcpt(true)}>Record receipt</Btn>}
         {canPay && <Btn onClick={() => setPay(true)}>Record payment</Btn>}

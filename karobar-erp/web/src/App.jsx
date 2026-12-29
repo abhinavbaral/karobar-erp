@@ -5,7 +5,7 @@ import { AppProvider, useApp, IS_DEMO } from './state/app.jsx';
 import { useHotkeys } from './components/keys.js';
 import { Modal, Kbd, DateInput } from './components/ui.jsx';
 import Companies from './screens/Companies.jsx';
-import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgPortal } from './og/OgPages.jsx';
+import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgMoney, OgHit, OgPortal } from './og/OgPages.jsx';
 import { OgCompanyBridge } from './sync/ogBridge.jsx';
 import { CloudChip, PeopleButton } from './sync/CloudUI.jsx';
 import Voucher from './screens/Voucher.jsx';
@@ -23,7 +23,7 @@ import { SCREEN_NEEDS, ROLES } from './db/security.js';
 import { fyOf, fyRange, todayIso, toBS, toBSLong, toBSDay, bsMonthRange, addDays } from './lib/nepdate.js';
 
 const SCREENS = {
-  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation,
+  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation, 'og-money': OgMoney, 'og-hit': OgHit,
   voucher: Voucher, daybook: DayBook, ledger: LedgerStatement,
   tb: TrialBalance, pl: ProfitLoss, bs: BalanceSheet,
   ledgers: Ledgers, 'ledger-edit': LedgerEdit, groups: Groups, stock: Stock, company: Company, import: Import, cashbank: CashBankBook, monthly: MonthlySummary, ratios: RatioAnalysis, registers: Registers, outstandings: Outstandings, multiprint: MultiPrint, vtypes: VoucherTypes, multiledgers: MultiLedgers, multigroups: MultiGroups, inventory: InventoryMasters, stocksummary: StockSummary, godownsummary: GodownSummary, itemvouchers: ItemVouchers, currencies: Currencies, orders: OrdersOutstanding, multiitems: MultiItems, copyalloc: CopyAllocation,
@@ -69,6 +69,7 @@ const NAV = [
     ] },
   ] },
   { key: 'transactions', label: 'Transactions', children: [
+    { key: 'og-money', id: 'og-money', label: 'Receipts & Payments' },
     { key: 'voucher', id: 'voucher', params: { type: 'sales' }, label: 'Accounting Vouchers', hotkey: 'F4–F9', gw: 'V' },
     { key: 'daybook', id: 'daybook', label: 'Day Book', gw: 'K' },
     { key: 'invvoucher', id: 'voucher', params: { type: 'stock_journal' }, label: 'Inventory Vouchers', hotkey: 'Alt+F7' },
@@ -93,6 +94,7 @@ const NAV = [
   ] },
   { key: 'og-salesmen', id: 'og-salesmen', label: 'Salesmen' },
   { key: 'og-field', id: 'og-field', label: 'Field sales' },
+  { key: 'og-hit', id: 'og-hit', label: 'Hit' },
   { key: 'og-reports', id: 'og-reports', label: 'Reports' },
   { key: 'company', id: 'company', label: 'Company', hotkey: 'Alt+K' },
 

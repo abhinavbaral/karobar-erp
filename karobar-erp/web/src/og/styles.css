@@ -588,3 +588,10 @@ input.invalid, select.invalid { border-color: var(--red) !important; box-shadow:
 .sug-row { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; padding: 7px 10px; border-radius: 6px; cursor: pointer; font: inherit; color: inherit; }
 .sug-row:hover, .sug-row:focus { background: var(--hover, #f2f4f8); outline: none; }
 .sug-act { color: var(--accent, #012766); white-space: nowrap; }
+
+/* Hit: what each entry changed */
+.hit-log .hit-sum { color: var(--muted); font-size: 13px; max-width: 520px; }
+.hit-detail > td { background: var(--panel, #f6f7fa); padding: 10px 14px 14px; }
+.hit-detail .mini { margin: 6px 0 10px; background: var(--card, #fff); }
+.hit-detail .up { color: #17643b; }
+.hit-detail .down { color: #a3341f; }
