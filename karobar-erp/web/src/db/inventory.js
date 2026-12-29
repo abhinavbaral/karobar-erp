@@ -251,7 +251,13 @@ export const InventoryMethods = {
     name = clean(name);
     alias = clean(alias);
     if (!name) throw new BookError('Give the item a name.');
-    if (this.get('SELECT 1 FROM stock_items WHERE name = ? COLLATE NOCASE AND id IS NOT ?', [name, id ?? null])) throw new BookError(`There is already an item called ${name}.`);
+    // the description may repeat across part numbers; without a part no. it has to tell the item apart by itself
+    if (!alias && this.get('SELECT 1 FROM stock_items WHERE name = ? COLLATE NOCASE AND id IS NOT ?', [name, id ?? null])) {
+      throw new BookError(`There is already an item called ${name}. Give this one a part no., or a different name.`);
+    }
+    if (alias && this.get("SELECT 1 FROM stock_items WHERE name = ? COLLATE NOCASE AND alias = '' AND id IS NOT ?", [name, id ?? null])) {
+      throw new BookError(`${name} already exists without a part no. Give that item its part no. first.`);
+    }
     if (alias && this.get("SELECT name FROM stock_items WHERE alias = ? COLLATE NOCASE AND alias != '' AND id IS NOT ?", [alias, id ?? null])) {
       throw new BookError(`Part no. ${alias} is already used by another item.`);
     }

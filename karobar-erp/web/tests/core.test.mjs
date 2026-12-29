@@ -1497,7 +1497,7 @@ test('Double Entry payment / receipt / contra, and As Voucher sales / purchase',
   // a normal voucher has no mode
   const n = b.saveVoucher({ type: 'payment', date: d(2082, 6, 9), partyId: id.cash, lines: [{ ledgerId: id.rent, amount: R(10) }] });
   assert.equal(b.voucher(n).entry_mode, null);
-  assert.equal(SCHEMA_VERSION, 21);
+  assert.equal(SCHEMA_VERSION, 22);
 });
 
 test('Godown Summary: items, count and value per godown; a godown with stock cannot be deleted', () => {
@@ -1596,4 +1596,23 @@ test('opening stock rate in INR: value goes in NPR, the typed rate and currency 
   assert.deepEqual([s.opening_cur, s.opening_frate], ['NPR', R(500)]);
   assert.throws(() => b.saveStockItem({ id: it, name: 'Clutch Plate', unit_id: pcs, opening_qty: 1000, opening_value: R(100), opening_cur: 'USD', opening_fx: 0 }), /USD exchange rate/);
   assert.throws(() => b.saveStockItem({ id: it, name: 'Clutch Plate', unit_id: pcs, opening_cur: 'EUR' }), /NPR, INR or USD/);
+});
+
+test('stock items: the description may repeat across part numbers, the part no. may not', () => {
+  const { b } = setup();
+  const pcs = b.units().find((u) => u.symbol === 'pcs').id;
+  const a = b.saveStockItem({ name: 'Adjuster Assembly-R L H', alias: 'AD-1', unit_id: pcs });
+  const c = b.saveStockItem({ name: 'Adjuster Assembly-R L H', alias: 'AD-2', unit_id: pcs });
+  assert.notEqual(a, c);
+  assert.equal(b.stockItems().filter((i) => i.name === 'Adjuster Assembly-R L H').length, 2);
+  assert.throws(() => b.saveStockItem({ name: 'Something else', alias: 'ad-1', unit_id: pcs }), /Part no. ad-1 is already used/);
+  // without a part no. the description has to be unique
+  b.saveStockItem({ name: 'Grease 500g', unit_id: pcs });
+  assert.throws(() => b.saveStockItem({ name: 'grease 500g', unit_id: pcs }), /already an item called/);
+  assert.throws(() => b.saveStockItem({ name: 'Grease 500g', alias: 'GR-1', unit_id: pcs }), /without a part no/);
+  // the database itself refuses a repeated part no.
+  assert.throws(() => b.run("INSERT INTO stock_items (name, alias, unit_id) VALUES ('X', 'AD-2', ?)", [pcs]));
+  // and many at once (Multiple Stock Items, import) follow the same rule
+  b.saveStockItems([{ name: 'Brake Shoe', alias: 'BS-1', unit_id: pcs }, { name: 'Brake Shoe', alias: 'BS-2', unit_id: pcs }]);
+  assert.equal(b.stockItems().filter((i) => i.name === 'Brake Shoe').length, 2);
 });

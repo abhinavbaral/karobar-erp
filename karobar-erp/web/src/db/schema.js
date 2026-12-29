@@ -1,7 +1,7 @@
 // SQLite schema for one company. Every company is its own database file.
 // Money is stored as INTEGER paisa (1 rupee = 100) so totals never drift.
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 // The app is Nepal-only for now; the country is still stored so another can be added later
 export const COUNTRY = 'Nepal';
@@ -93,7 +93,7 @@ CREATE TABLE IF NOT EXISTS godowns (
 );
 CREATE TABLE IF NOT EXISTS stock_items (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  name          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  name          TEXT NOT NULL COLLATE NOCASE,          -- description: may repeat across part numbers
   alias         TEXT NOT NULL DEFAULT '',          -- part number / code
   group_id      INTEGER REFERENCES stock_groups(id),
   unit_id       INTEGER NOT NULL REFERENCES units(id),
@@ -144,6 +144,22 @@ const rebuildVoucherTables = () => [
   'CREATE INDEX IF NOT EXISTS ix_vouchers_import ON vouchers(import_key)',
   'CREATE INDEX IF NOT EXISTS ix_vouchers_vtype ON vouchers(vtype_id)',
 ];
+
+// the stock_items table as written in INVENTORY, for rebuilding it
+const DDL_ITEMS = (() => { const a = INVENTORY.indexOf('CREATE TABLE IF NOT EXISTS stock_items ('); return INVENTORY.slice(a, INVENTORY.indexOf('\n);', a) + 3); })();
+// stock items without the unique name: the description may repeat, the part no. (alias) is what's unique
+const ITEM_COLS = 'id, name, alias, group_id, unit_id, opening_qty, opening_value, opening_godown_id, reorder_qty, sales_ledger_id, purchase_ledger_id, vat_rate, inr_rate, landing_rate, selling_rate, mrp, opening_cur, opening_fx, opening_frate, created_at';
+const rebuildStockItems = () => {
+  const ddl = DDL_ITEMS.replace('CREATE TABLE IF NOT EXISTS stock_items (', 'CREATE TABLE stock_items_new (');
+  return [
+    ddl,
+    `INSERT INTO stock_items_new (${ITEM_COLS}) SELECT ${ITEM_COLS} FROM stock_items`,
+    'DROP TABLE stock_items',
+    'ALTER TABLE stock_items_new RENAME TO stock_items',
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_items_part_no ON stock_items(alias COLLATE NOCASE) WHERE alias <> ''",
+    'CREATE INDEX IF NOT EXISTS ix_items_name ON stock_items(name COLLATE NOCASE)',
+  ];
+};
 
 // lines of memorandum and reversing journals: never read by the books
 const MEMO = `CREATE TABLE IF NOT EXISTS memo_entries (
@@ -275,6 +291,8 @@ export const MIGRATIONS = {
   21: ["ALTER TABLE stock_items ADD COLUMN opening_cur TEXT NOT NULL DEFAULT 'NPR'",
        'ALTER TABLE stock_items ADD COLUMN opening_fx REAL NOT NULL DEFAULT 1',
        'ALTER TABLE stock_items ADD COLUMN opening_frate INTEGER NOT NULL DEFAULT 0'],
+  // the description may repeat across part numbers; the part no. is unique
+  22: { rebuild: true, sql: rebuildStockItems },
   // opening bills by name (from Tally)
   18: { sql: () => OPENING_BILLS.split(';').map((x) => x.trim()).filter(Boolean) },
   // stock group alias and "add up quantities"
@@ -402,6 +420,8 @@ ${BILL_ALLOCS}
 ${OPENING_BILLS};
 
 ${INVENTORY}
+CREATE UNIQUE INDEX IF NOT EXISTS ux_items_part_no ON stock_items(alias COLLATE NOCASE) WHERE alias <> '';
+CREATE INDEX IF NOT EXISTS ix_items_name ON stock_items(name COLLATE NOCASE);
 
 ${RATES_TABLE};
 

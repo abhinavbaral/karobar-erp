@@ -58,17 +58,33 @@ function plan(book, { cols, rows }, opt) {
   const groups = new Map(book.stockGroups().map((g) => [g.name.toLowerCase(), g]));
   const pcs = units.find((u) => u.symbol === 'pcs') || units[0];
   const seen = new Map();
+  // the description may repeat across part numbers; an item without a part no. needs a description nobody else has
+  const noPartNo = new Map(items.filter((i) => !i.alias).map((i) => [i.name.toLowerCase(), 'an item already in the books']));
+  const anyName = new Map(items.map((i) => [i.name.toLowerCase(), 'an item already in the books']));
   const newGroups = new Set();
   const out = rows.map(({ line, cells }) => {
     const get = (f) => (cols[f] == null ? '' : String(cells[cols[f]] ?? '').trim());
     const r = { line, problems: [] };
-    const alias = get('alias'), name = get('name') || alias;
-    const was = (alias && byAlias.get(alias.toLowerCase())) || (name && byName.get(name.toLowerCase())) || null;
-    r.label = name || alias || '(blank)';
+    const alias = get('alias');
+    const name = get('name') || alias;
+    // a part no. decides which item a row is; only a row without one is matched by its name
+    const was = alias ? byAlias.get(alias.toLowerCase()) || null : (name && byName.get(name.toLowerCase())) || null;
     if (!name) r.problems.push('no name or part no.');
     const dup = (alias || name).toLowerCase();
-    if (dup && seen.has(dup)) r.problems.push(`same item as line ${seen.get(dup)}`); else if (dup) seen.set(dup, line);
-    const row = { id: was?.id, name: name || was?.name, alias: alias || was?.alias || '' };
+    if (dup && seen.has(dup)) r.problems.push(`same ${alias ? 'part no.' : 'item'} as line ${seen.get(dup)}`); else if (dup) seen.set(dup, line);
+    if (name && !was) {
+      const key = name.toLowerCase();
+      if (!alias && anyName.has(key)) r.problems.push(`no part no., and the description is already used by ${anyName.get(key)}`);
+      else if (alias && noPartNo.has(key)) r.problems.push(`${noPartNo.get(key)} has this description and no part no.`);
+    }
+    if (name && !r.problems.length) { anyName.set(name.toLowerCase(), `line ${line}`); if (!alias) noPartNo.set(name.toLowerCase(), `line ${line}`); }
+    r.label = name || alias || '(blank)';
+    // an existing part keeps its name unless the sheet gives a new one nobody else has
+    let keepName = was?.name;
+    if (was && get('name') && get('name').toLowerCase() !== was.name.toLowerCase()) {
+      keepName = get('name');
+    }
+    const row = { id: was?.id, name: was ? keepName : name, alias: alias || was?.alias || '' };
     if (!was) Object.assign(row, { unit_id: pcs?.id });
     const u = get('unit');
     if (u) {
@@ -189,7 +205,7 @@ export function ItemImportBody({ onDone, onCancel }) {
                   <tr key={r.line} className={r.action === 'skip' ? 'muted' : ''}>
                     <td className="muted">{r.line}</td>
                     <td>{r.label}{r.row.alias && r.row.alias !== r.label && <span className="muted small"> · {r.row.alias}</span>}</td>
-                    <td>{r.action === 'skip' ? <span className="neg small">{r.problems.join('; ')}</span> : <span className={`badge ${r.action === 'new' ? '' : 'warn'}`}>{r.action === 'new' ? 'new' : 'update'}</span>}</td>
+                    <td>{r.action === 'skip' ? <span className="neg small">{r.problems.join('; ')}</span> : <><span className={`badge ${r.action === 'new' ? '' : 'warn'}`}>{r.action === 'new' ? 'new' : 'update'}</span></>}</td>
                     <td className="num">{m(r.show.inr)}</td><td className="num">{m(r.show.landing)}</td><td className="num">{m(r.show.selling)}</td><td className="num">{m(r.show.mrp)}</td><td className="small muted">{r.opening || ''}</td>
                   </tr>
                 ))}
