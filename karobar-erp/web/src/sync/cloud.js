@@ -40,8 +40,20 @@ const friendly = (e) => {
 const must = ({ data, error }) => { if (error) throw new Error(friendly(error)); return data; };
 
 // ---------- sign in ----------
+// staff logins made by an owner are usernames, stored as <username>@staff.easterngroupholdings.com (no mail goes there)
+export const STAFF_DOMAIN = 'staff.easterngroupholdings.com';
+export const loginEmail = (login) => { const l = String(login || '').trim().toLowerCase(); return l.includes('@') ? l : `${l}@${STAFF_DOMAIN}`; };
+export const loginName = (email) => String(email || '').replace(`@${STAFF_DOMAIN}`, '');
 export async function session() { return (await sb().auth.getSession()).data.session; }
-export async function signIn(email, password) { return must(await sb().auth.signInWithPassword({ email: email.trim(), password })).session; }
+export async function signIn(login, password) {
+  try { return must(await sb().auth.signInWithPassword({ email: loginEmail(login), password })).session; } catch (e) {
+    throw new Error(e.message === 'Wrong email or password.' ? 'Wrong username or password.' : e.message);
+  }
+}
+export async function changeMyPassword(password) {
+  if (String(password).length < 8) throw new Error('Use at least 8 characters for the password.');
+  must(await sb().auth.updateUser({ password }));
+}
 export async function signUp(email, password) {
   const d = must(await sb().auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: location.origin + location.pathname } }));
   return { session: d.session, needsConfirm: !d.session };
@@ -74,6 +86,19 @@ export async function createCompany(name) { return must(await sb().rpc('create_c
 export async function members(cid) { return must(await sb().rpc('list_members', { c: cid })); }
 export async function addMember(cid, email, role) { must(await sb().rpc('add_member', { c: cid, member_email: email, member_role: role })); }
 export async function removeMember(cid, uid) { must(await sb().rpc('remove_member', { c: cid, member: uid })); }
+// owner-made logins go through the "staff" edge function (it holds the service key, the app never does)
+async function staffCall(body) {
+  const { data, error } = await sb().functions.invoke('staff', { body });
+  if (error) {
+    let msg = error.message;
+    try { const j = await error.context?.json?.(); if (j?.error) msg = j.error; } catch { /* keep the generic message */ }
+    throw new Error(friendly({ message: msg }));
+  }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+export const createStaff = (cid, login, password, role) => staffCall({ action: 'create', company: cid, login, password, role });
+export const setStaffPassword = (cid, userId, password) => staffCall({ action: 'password', company: cid, user_id: userId, password });
 
 // ---------- books file ----------
 /** -> Uint8Array, or null when the company has never been saved */

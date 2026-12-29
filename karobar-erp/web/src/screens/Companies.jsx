@@ -69,7 +69,7 @@ export default function Companies() {
             <h2>Select company</h2>
             <div className="actions">
               <button className="ghost" onClick={run(importCompany)} disabled={busy}>Restore backup</button>
-              <button className="primary" onClick={() => setCreating(true)}>Create company <Kbd>Alt+C</Kbd></button>
+              {(!cloud.CLOUD || !list.length || list.some((c) => c.role === 'owner')) && <button className="primary" onClick={() => setCreating(true)}>Create company <Kbd>Alt+C</Kbd></button>}
             </div>
           </div>
           {list.length === 0 ? (
@@ -98,7 +98,7 @@ export default function Companies() {
           )}
           {cloud.CLOUD ? (
             <p className="muted small">
-              Karobar cloud: signed in as <b>{signedIn?.user?.email}</b>. Companies here open on any device you sign in on; a backup is kept for every day you save.
+              Karobar cloud: signed in as <b>{cloud.loginName(signedIn?.user?.email)}</b>. Companies here open on any device you sign in on; a backup is kept for every day you save.
               {' '}<button className="link" onClick={() => cloud.signOut().then(() => setList(null))}>Sign out</button>
             </p>
           ) : (

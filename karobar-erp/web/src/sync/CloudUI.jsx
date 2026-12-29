@@ -17,8 +17,10 @@ export function useCloudSession() {
 }
 
 export function CloudLogin() {
-  const [mode, setMode] = useState('in'); // in | up
-  const [email, setEmail] = useState('');
+  // a new business's first owner signs up at ?signup; everyone else gets a login from their owner
+  const canSignUp = typeof location !== 'undefined' && new URLSearchParams(location.search).has('signup');
+  const [mode, setMode] = useState(canSignUp ? 'up' : 'in'); // in | up
+  const [login, setLogin] = useState('');
   const [pw, setPw] = useState('');
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -26,11 +28,12 @@ export function CloudLogin() {
     e.preventDefault();
     setBusy(true); setMsg(null);
     try {
-      if (mode === 'in') await cloud.signIn(email, pw);
+      if (mode === 'in') await cloud.signIn(login, pw);
       else {
+        if (!login.includes('@')) throw new Error('Sign up with your email address.');
         if (pw.length < 8) throw new Error('Use at least 8 characters for the password.');
-        const r = await cloud.signUp(email, pw);
-        if (r.needsConfirm) setMsg({ ok: true, text: `Check ${email}: open the link in the email, then sign in here.` });
+        const r = await cloud.signUp(login, pw);
+        if (r.needsConfirm) setMsg({ ok: true, text: `Check ${login}: open the link in the email, then sign in here.` });
       }
     } catch (err) { setMsg({ ok: false, text: err.message }); } finally { setBusy(false); }
   };
@@ -41,18 +44,20 @@ export function CloudLogin() {
         <div><h1>Karobar Khata</h1><p className="muted">Sign in to open your companies on any device.</p></div>
       </div>
       <form className="card form cloud-login" onSubmit={submit}>
-        <h2>{mode === 'in' ? 'Sign in' : 'Create an account'}</h2>
-        <label>Email<input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></label>
+        <h2>{mode === 'in' ? 'Sign in' : 'Create the owner’s account'}</h2>
+        <label>{mode === 'in' ? 'Username or email' : 'Email'}<input autoComplete="username" autoCapitalize="none" spellCheck={false} value={login} onChange={(e) => setLogin(e.target.value)} required autoFocus /></label>
         <label>Password<input type="password" autoComplete={mode === 'in' ? 'current-password' : 'new-password'} value={pw} onChange={(e) => setPw(e.target.value)} required /></label>
         {msg && <div className={msg.ok ? 'notice' : 'error'}>{msg.text}</div>}
         <div className="actions">
-          <button type="button" className="link" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setMsg(null); }}>
-            {mode === 'in' ? 'New here? Create an account' : 'Have an account? Sign in'}
-          </button>
+          {canSignUp && (
+            <button type="button" className="link" onClick={() => { setMode(mode === 'in' ? 'up' : 'in'); setMsg(null); }}>
+              {mode === 'in' ? 'New business? Create the owner’s account' : 'Have a login? Sign in'}
+            </button>
+          )}
           <span className="grow" />
           <button className="primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'in' ? 'Sign in' : 'Create account'}</button>
         </div>
-        <p className="muted small">After you sign up, the company owner adds you from People, then the company shows up here.</p>
+        <p className="muted small">No login yet? Your company’s owner makes one for you under People.</p>
       </form>
       <p className="muted small c">
         <button className="link" onClick={() => cloud.useCloudOnThisDevice(false)}>Use Karobar Khata on this device only, without signing in</button>
@@ -90,41 +95,71 @@ export function CloudChip() {
   );
 }
 
-const ROLES = [['owner', 'Owner'], ['supervisor', 'Supervisor'], ['accountant', 'Accountant'], ['billing', 'Billing'], ['store', 'Store keeper'], ['salesman', 'Salesman (phone app only)']];
+const ROLES = [['supervisor', 'Supervisor'], ['accountant', 'Accountant'], ['billing', 'Billing'], ['store', 'Store keeper'], ['salesman', 'Salesman (phone app)'], ['owner', 'Owner']];
+const roleName = (r) => ROLES.find((x) => x[0] === r)?.[1] || r;
 
-/** owners add the people who may open a company */
+/** owners make the logins of the people who may open a company */
 export function PeopleModal({ company, onClose }) {
   const [list, setList] = useState(null);
-  const [f, setF] = useState({ email: '', role: 'billing' });
+  const [f, setF] = useState({ login: '', password: '', role: 'billing' });
+  const [existing, setExisting] = useState(false);
+  const [reset, setReset] = useState(null); // { user_id, name, password }
   const [err, setErr] = useState('');
+  const [ok, setOk] = useState('');
+  const [busy, setBusy] = useState(false);
   const load = () => cloud.members(company.id).then(setList).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const owner = company.role === 'owner';
-  const add = async (e) => {
-    e.preventDefault(); setErr('');
-    try { await cloud.addMember(company.id, f.email, f.role); setF({ ...f, email: '' }); load(); } catch (x) { setErr(x.message); }
+  const act = async (fn, done) => { setErr(''); setOk(''); setBusy(true); try { await fn(); if (done) setOk(done); load(); } catch (x) { setErr(x.message); } finally { setBusy(false); } };
+  const create = (e) => {
+    e.preventDefault();
+    const login = f.login.trim().toLowerCase();
+    act(async () => {
+      if (existing) await cloud.addMember(company.id, f.login, f.role);
+      else await cloud.createStaff(company.id, login, f.password, f.role);
+      setF({ login: '', password: '', role: f.role });
+    }, existing ? `${f.login} added as ${roleName(f.role)}.` : `Login made: ${login}. Give them the username and password; they can sign in now.`);
   };
-  const remove = async (m) => { setErr(''); try { await cloud.removeMember(company.id, m.user_id); load(); } catch (x) { setErr(x.message); } };
   return (
-    <Modal title={`People · ${company.name}`} onClose={onClose} width={620}>
+    <Modal title={`People · ${company.name}`} onClose={onClose} width={680}>
       {!list ? <p className="muted">Loading…</p> : (
         <table className="grid">
-          <thead><tr><th>Email</th><th>Role</th><th /></tr></thead>
+          <thead><tr><th>Login</th><th>Role</th><th /></tr></thead>
           <tbody>{list.map((m) => (
-            <tr key={m.user_id}><td>{m.email}</td><td>{ROLES.find((r) => r[0] === m.role)?.[1] || m.role}</td>
-              <td>{owner && <button className="link small" onClick={() => remove(m)}>Remove</button>}</td></tr>
+            <tr key={m.user_id}>
+              <td><b>{cloud.loginName(m.email)}</b></td><td>{roleName(m.role)}</td>
+              <td className="nowrap">{owner && m.role !== 'owner' && <>
+                <button className="link small" onClick={() => setReset({ user_id: m.user_id, name: cloud.loginName(m.email), password: '' })}>New password</button>
+                {' · '}<button className="link small" onClick={() => act(() => cloud.removeMember(company.id, m.user_id), `${cloud.loginName(m.email)} removed.`)}>Remove</button>
+              </>}</td>
+            </tr>
           ))}</tbody>
         </table>
       )}
-      {owner && (
-        <form className="form people-add" onSubmit={add}>
+      {owner && reset && (
+        <form className="form people-add" onSubmit={(e) => { e.preventDefault(); act(() => cloud.setStaffPassword(company.id, reset.user_id, reset.password), `New password set for ${reset.name}.`).then(() => setReset(null)); }}>
           <div className="row2">
-            <label>Email<input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="They sign up first with this email" required /></label>
-            <label>Role<select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+            <label>New password for {reset.name}<input type="text" autoComplete="new-password" value={reset.password} onChange={(e) => setReset({ ...reset, password: e.target.value })} required minLength={8} /></label>
+            <div className="actions"><button type="button" className="ghost" onClick={() => setReset(null)}>Cancel</button><button className="primary" disabled={busy}>Set</button></div>
           </div>
-          <div className="actions"><span className="grow" /><button className="primary">Add</button></div>
         </form>
       )}
+      {owner && (
+        <form className="form people-add" onSubmit={create}>
+          <h3>{existing ? 'Add someone who already has a login' : 'Make a login'}</h3>
+          <div className="row3">
+            <label>{existing ? 'Their username or email' : 'Username'}<input value={f.login} onChange={(e) => setF({ ...f, login: e.target.value })} placeholder={existing ? '' : 'e.g. ramesh'} autoCapitalize="none" spellCheck={false} required /></label>
+            {!existing && <label>Password<input type="text" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder="8 or more characters" required minLength={8} /></label>}
+            <label>Role<select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+          </div>
+          <div className="actions">
+            <button type="button" className="link small" onClick={() => setExisting(!existing)}>{existing ? 'Make a new login instead' : 'They already have a login (another company)'}</button>
+            <span className="grow" />
+            <button className="primary" disabled={busy}>{busy ? 'Please wait…' : existing ? 'Add' : 'Make login'}</button>
+          </div>
+        </form>
+      )}
+      {ok && <div className="notice">{ok}</div>}
       {err && <div className="error">{err}</div>}
     </Modal>
   );
