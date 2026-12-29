@@ -10,6 +10,7 @@ import { money } from '../lib/money.js';
 import { toBS } from '../lib/nepdate.js';
 import { PeriodLine } from './Reports.jsx';
 import { ItemImport } from '../components/ItemImport.jsx';
+import { ItemSyncNote } from '../sync/CloudUI.jsx';
 import { StockGroupSelect, StockGroupFields, UnitSelect, GodownSelect, itemAccountOptions, StockItemModal } from '../components/StockGroupSelect.jsx';
 
 import { RATE_SCALE } from '../lib/currencies.js';
@@ -117,7 +118,7 @@ function ItemsTab() {
   return (
     <div className={editing ? 'split' : ''}>
       <div>
-        <div className="toolbar"><input className="grow" placeholder="Search by name or part no.…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search items" /><span className="muted small">{items.length} items</span>{book.can('stock.edit') && <button className="primary" onClick={() => setImporting(true)}>⇪ Import Excel</button>}</div>
+        <div className="toolbar"><input className="grow" placeholder="Search by name or part no.…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search items" /><span className="muted small">{items.length} items</span><ItemSyncNote />{book.can('stock.edit') && <button className="primary" onClick={() => setImporting(true)}>⇪ Import Excel</button>}</div>
         {importing && <ItemImport onClose={() => setImporting(false)} />}
         {items.length === 0 ? <Empty>{q ? 'No item matches.' : 'No stock items yet. Create the first one on the right.'}</Empty> : (
           <div className="items-scroll"><table className="grid">

@@ -6,6 +6,7 @@ import { createDemoBook } from '../db/demo.js';
 import * as storage from '../lib/storage.js';
 import { fyOf, fyRange, todayIso } from '../lib/nepdate.js';
 import * as cloud from '../sync/cloud.js';
+import { attachItems } from '../sync/items.js';
 
 // the sample-company web demo; never on the company website, which signs in to Karobar cloud instead
 export const IS_DEMO = import.meta.env.VITE_DEMO === 'true' && !cloud.CLOUD;
@@ -148,6 +149,15 @@ export function AppProvider({ children }) {
     was?.close?.();
     if (by) showToast(`Updated: ${by} saved on another device`);
   }, [SQL, onChange, showToast]);
+
+  // a cloud company: its stock items go to the cloud's item master. Opening it compares the two; a copy loaded
+  // from another device (same company) just carries on, that device already sent its changes.
+  const itemsCid = useRef(null);
+  useEffect(() => {
+    const id = meta?.id && cloud.isCloudId(meta.id) ? meta.id : null;
+    attachItems(id ? book : null, id, { reconcile: itemsCid.current !== id });
+    itemsCid.current = id;
+  }, [book, meta?.id]);
 
   // a cloud company: hear about saves from other devices while it's open
   useEffect(() => {

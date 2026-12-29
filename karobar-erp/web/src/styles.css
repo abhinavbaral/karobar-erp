@@ -629,3 +629,4 @@ table.copy-list tr.edited { background: #fbf8ec; }
 .hit-cell .link { text-align: left; white-space: normal; line-height: 1.35; }
 .hit-table .hit-change.dr { color: #17643b; }
 .hit-table .hit-change.cr { color: #8a2b1c; }
+.err-text { color: var(--bad, #b42318); }

@@ -4,6 +4,7 @@ import { useApp } from '../state/app.jsx';
 import { Modal } from '../components/ui.jsx';
 import { Logo } from '../components/Logo.jsx';
 import * as cloud from './cloud.js';
+import { itemSyncStatus, onItemSync } from './items.js';
 
 export function useCloudSession() {
   const [s, setS] = useState(undefined); // undefined = still checking
@@ -198,4 +199,19 @@ export function PeopleButton() {
       {open && <PeopleModal company={{ id: meta.id, name: book?.company().name || meta.name, cloud: isCloud, role: isCloud ? role : 'owner' }} onClose={() => setOpen(false)} />}
     </>
   );
+}
+
+/** one line in Stock Items: are the items in the cloud yet */
+export function ItemSyncNote() {
+  const { meta } = useApp();
+  const [s, setS] = useState(itemSyncStatus());
+  useEffect(() => onItemSync(setS), []);
+  if (!cloud.isCloudId(meta?.id) || s.state === 'idle') return null;
+  const n = (x) => Number(x || 0).toLocaleString('en-IN');
+  const text = s.state === 'checking' ? 'Checking cloud items…'
+    : s.state === 'saving' && s.sending ? `Sending items to the cloud: ${n(s.sent)} of ${n(s.sending)}`
+    : s.state === 'saving' || s.state === 'pending' ? 'Saving items to the cloud…'
+    : s.state === 'error' ? `Items not in the cloud yet: ${s.error}. Trying again shortly.`
+    : `☁ ${n(s.total)} items in the cloud`;
+  return <span className={'small ' + (s.state === 'error' ? 'err-text' : 'muted')} title={s.at ? 'Last sent ' + s.at.toLocaleTimeString() : ''} style={{ whiteSpace: 'nowrap' }}>{text}</span>;
 }
