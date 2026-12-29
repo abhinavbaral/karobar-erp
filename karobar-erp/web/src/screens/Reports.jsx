@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useApp } from '../state/app.jsx';
 import { Amount, Kbd, LedgerPicker, Empty, useRowNav, Foreign } from '../components/ui.jsx';
-import { dayBook, ledgerStatement, trialBalance, profitLoss, balanceSheet } from '../db/reports.js';
+import { dayBook, ledgerStatement, trialBalance, profitLoss, balanceSheet, hitSummary } from '../db/reports.js';
+import { HitModal } from '../components/HitModal.jsx';
+import { qtyText } from '../db/inventory.js';
 import { VOUCHER_TYPES } from '../db/schema.js';
 import { toBS, toBSLong } from '../lib/nepdate.js';
 import { money } from '../lib/money.js';
@@ -24,6 +26,9 @@ export function DayBook() {
   const rows = useMemo(() => dayBook(book, period.from, period.to, { type }), [book, version, period, type]);
   const [row, setRow] = useRowNav(rows.length, (i) => nav.go('voucher', { id: rows[i].id }), [type, period]);
   const total = rows.filter((r) => !r.cancelled).reduce((s, r) => s + r.total, 0);
+  const hits = useMemo(() => hitSummary(book, rows.map((r) => r.id)), [book, version, rows]);
+  const [hitOf, setHitOf] = useState(null);
+  useHotkeys({ h: () => rows[row] && setHitOf(rows[row].id) }, { enabled: !hitOf });
 
   return (
     <div className="screen">
@@ -39,7 +44,7 @@ export function DayBook() {
       </div>
       {rows.length === 0 ? <Empty>No vouchers in this period. Press <Kbd>F8</Kbd> for a sales voucher.</Empty> : (
         <table className="grid">
-          <thead><tr><th>Date (BS)</th><th>Particulars</th><th>Type</th><th>No.</th><th>Narration</th><th className="num">Amount</th></tr></thead>
+          <thead><tr><th>Date (BS)</th><th>Particulars</th><th>Type</th><th>No.</th><th>Narration</th><th className="num">Amount</th><th>Hit</th></tr></thead>
           <tbody>
             {rows.map((r, i) => (
               <tr key={r.id} className={`${i === row ? 'row-hi' : ''} ${r.cancelled ? 'cancelled' : ''}`} onClick={() => setRow(i)} onDoubleClick={() => nav.go('voucher', { id: r.id })}>
@@ -49,13 +54,21 @@ export function DayBook() {
                 <td className="nowrap">{r.no}</td>
                 <td className="muted ellipsis">{r.narration}</td>
                 <td className="num">{money(r.total)}</td>
+                <td className="hit-cell">
+                  <button className="link small" onClick={(e) => { e.stopPropagation(); setHitOf(r.id); }} title="What this voucher changed: balances and stock before and after (H)">
+                    {(hits.get(r.id)?.ledgers || []).map((l) => `${l.name} ${l.amount > 0 ? 'Dr' : 'Cr'}`).join(' · ')}
+                    {(hits.get(r.id)?.items || []).map((it) => ` · ${it.name} ${it.qty > 0 ? '+' : '−'}${qtyText(Math.abs(it.qty))}`).join('')}
+                    {!(hits.get(r.id)?.ledgers.length || hits.get(r.id)?.items.length) && 'nothing'}
+                  </button>
+                </td>
               </tr>
             ))}
           </tbody>
-          <tfoot><tr className="total"><td colSpan={5}>{rows.length} vouchers</td><td className="num">{money(total)}</td></tr></tfoot>
+          <tfoot><tr className="total"><td colSpan={5}>{rows.length} vouchers</td><td className="num">{money(total)}</td><td /></tr></tfoot>
         </table>
       )}
-      <div className="keys muted small"><Kbd>↑</Kbd><Kbd>↓</Kbd> move · <Kbd>Enter</Kbd> open / alter · <Kbd>Esc</Kbd> back</div>
+      <div className="keys muted small"><Kbd>↑</Kbd><Kbd>↓</Kbd> move · <Kbd>Enter</Kbd> open / alter · <Kbd>H</Kbd> what it hit · <Kbd>Esc</Kbd> back</div>
+      {hitOf && <HitModal voucherId={hitOf} onClose={() => setHitOf(null)} onOpenVoucher={() => nav.go('voucher', { id: hitOf })} />}
     </div>
   );
 }

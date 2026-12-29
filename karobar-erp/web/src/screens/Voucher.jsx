@@ -5,6 +5,7 @@ import { DateInput, AmountInput, LedgerPicker, Modal, Kbd, Amount, Foreign } fro
 import { LedgerForm, LedgerAlterModal } from '../components/LedgerForm.jsx';
 import BillsModal from '../components/BillsModal.jsx';
 import { ItemLines, newItemRow } from '../components/ItemLines.jsx';
+import { HitModal } from '../components/HitModal.jsx';
 import { qtyText } from '../db/inventory.js';
 import { useHotkeys, enterToNext } from '../components/keys.js';
 import { VOUCHER_TYPES, TRACKS, ORDER_FOR, groupOf } from '../db/schema.js';
@@ -180,6 +181,7 @@ export default function Voucher({ params }) {
       : blankForm(book, params.type || 'sales', null, workDate, params.vtypeId)));
   const [dirty, setDirty] = useState(false);
   const [err, setErr] = useState('');
+  const [hitOpen, setHitOpen] = useState(false);
   const [creating, setCreating] = useState(null);
   const [altering, setAltering] = useState(null); // { id, done } while a ledger is open to alter (Ctrl+Enter in a list)
   const refs = useRef({});
@@ -907,12 +909,14 @@ export default function Voucher({ params }) {
         {editing && mayCancel && !form.cancelled && keyBtn('Alt+X', 'Cancel Vch', cancelVoucher)}
         {editing && mayCancel && keyBtn('Alt+D', 'Delete', deleteVoucher)}
         {editing && keyBtn('Ctrl+P', 'Print', () => doPrint())}
+        {editing && keyBtn('Hit', 'What it hit', () => setHitOpen(true), { title: 'Balances and stock before and after this voucher' })}
         <div className="tk-gap" />
         {keyBtn('PgUp', 'Previous', () => openNeighbour(-1))}
         {keyBtn('PgDn', 'Next', () => openNeighbour(1), { disabled: !editing })}
         {mayEdit && keyBtn('Ctrl+A', 'Accept', save, { disabled: !!form.cancelled })}
       </aside>
       </div>
+      {hitOpen && form.id && <HitModal voucherId={form.id} onClose={() => setHitOpen(false)} />}
 
       {choosingMode && <ModeModal modes={modes} current={modeNow} onPick={setMode} onClose={() => setChoosingMode(false)} />}
       {picking && (

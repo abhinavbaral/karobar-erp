@@ -99,6 +99,12 @@ export function CustomerForm({ cust, onDone, backLabel = 'Customers' }) {
   }))
   const [tab, setTab] = useState('other')
   const set = (k, v) => setF(x => ({ ...x, [k]: v }))
+  // Deals in: the four standard kinds plus any added on a customer, so a new kind shows for everyone once saved
+  const [newSeg, setNewSeg] = useState(null)
+  const segments = [...new Set([...SEGMENTS, ...(s.partners || []).flatMap(p => p.segments || []), ...(f.segments || [])])]
+  const addSeg = () => { const v = (newSeg || '').trim(); if (!v) { setNewSeg(null); return }
+    const known = segments.find(x => x.toLowerCase() === v.toLowerCase()) || v
+    set('segments', [...new Set([...(f.segments || []), known])]); setNewSeg(null) }
   const setAddr = (which, k, v) => setF(x => ({ ...x, [which]: { ...x[which], [k]: v } }))
   const names = [...new Set([f.company, [f.salutation, f.first, f.last].filter(Boolean).join(' '), [f.first, f.last].filter(Boolean).join(' ')].filter(x => x && x.trim()))]
   const save = e => { e.preventDefault(); const { pin, ...rest } = f; const newId = cust?.id ? undefined : 'c' + Date.now().toString(36)
@@ -127,7 +133,13 @@ export function CustomerForm({ cust, onDone, backLabel = 'Customers' }) {
     <Tabs value={tab} onChange={setTab} tabs={[['other', 'Other details'], ['address', 'Address'], ['remarks', 'Remarks']]} />
     {tab === 'other' && <section className="fblock">
       <Row label="Shop type"><select value={f.shopType || ''} onChange={e => set('shopType', e.target.value)} aria-label="Shop type"><option value="">—</option>{SHOP_TYPE_LIST.map(x => <option key={x}>{x}</option>)}</select></Row>
-      <Row label="Deals in"><div className="checks row wrap gap">{SEGMENTS.map(x => <label key={x} className="check"><input type="checkbox" checked={(f.segments || []).includes(x)} onChange={e => set('segments', e.target.checked ? [...(f.segments || []), x] : (f.segments || []).filter(y => y !== x))} /> {x}</label>)}</div></Row>
+      <Row label="Deals in"><div className="checks row wrap gap">{segments.map(x => <label key={x} className="check"><input type="checkbox" checked={(f.segments || []).includes(x)} onChange={e => set('segments', e.target.checked ? [...(f.segments || []), x] : (f.segments || []).filter(y => y !== x))} /> {x}</label>)}
+        {newSeg === null
+          ? <button type="button" className="linkbtn" onClick={() => setNewSeg('')}>+ Add</button>
+          : <span className="seg-add"><input autoFocus value={newSeg} onChange={e => setNewSeg(e.target.value)} placeholder="e.g. E-rickshaw" aria-label="New kind of vehicle"
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addSeg() } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNewSeg(null) } }} />
+            <button type="button" className="btn small" onClick={addSeg}>Add</button></span>}
+      </div></Row>
       <Row label="Owner's mobile"><input type="tel" value={f.ownerPhone || ''} onChange={e => set('ownerPhone', e.target.value)} aria-label="Owner's mobile" /></Row>
       <Row label="Customer since"><DateInput value={f.since || ''} onChange={v => set('since', v)} aria-label="Customer since" /></Row>
       <Row label="Weekly off"><select value={f.weeklyOff || ''} onChange={e => set('weeklyOff', e.target.value)} aria-label="Weekly off"><option value="">—</option>{WEEKDAYS.map(x => <option key={x}>{x}</option>)}</select></Row>

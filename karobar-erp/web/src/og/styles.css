@@ -576,3 +576,6 @@ input.invalid, select.invalid { border-color: var(--red) !important; box-shadow:
 .sc-grid { min-width: 1000px } .sc-grid input:not([type=number]) { text-align: left !important } .sc-grid td:nth-child(4) select { min-width: 130px } .sc-grid td:nth-child(5) select { min-width: 80px }
 .sc-grid td:nth-child(2) input { min-width: 130px } .sc-grid td:nth-child(3) input { min-width: 170px } .sc-grid input[type=number] { min-width: 80px }
 .checks.row { flex-direction: row; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 8px } .checks.row label.check { margin: 0 }
+
+.seg-add { display: inline-flex; gap: 6px; align-items: center; }
+.seg-add input { width: 160px; }

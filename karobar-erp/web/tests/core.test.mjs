@@ -1616,3 +1616,28 @@ test('stock items: the description may repeat across part numbers, the part no. 
   b.saveStockItems([{ name: 'Brake Shoe', alias: 'BS-1', unit_id: pcs }, { name: 'Brake Shoe', alias: 'BS-2', unit_id: pcs }]);
   assert.equal(b.stockItems().filter((i) => i.name === 'Brake Shoe').length, 2);
 });
+
+test('Hit: a sale shows each ledger and item before and after it', async () => {
+  const { voucherHits, hitSummary } = await import('../src/db/reports.js');
+  const { b, id } = setup();
+  const pcs = b.units().find((u) => u.symbol === 'pcs').id;
+  b.saveLedger({ name: 'Opening Stock', group_id: b.groupByName('Stock-in-Hand').id, opening: R(1000) });
+  b.saveLedger({ ...b.ledger(id.capital), opening: -R(501000) });
+  const pad = b.saveStockItem({ name: 'Brake Pad', alias: 'BP-01', unit_id: pcs, opening_qty: 10000, opening_value: R(1000) });
+  // an earlier sale the same customer already owes for
+  b.saveVoucher({ type: 'sales', date: d(2082, 5, 1), partyId: id.customer, items: [{ itemId: pad, qty: 2000, rate: R(150) }] });
+  const v = b.saveVoucher({ type: 'sales', date: d(2082, 5, 5), partyId: id.customer, applyVat: true, items: [{ itemId: pad, qty: 3000, rate: R(200) }] });
+  const h = voucherHits(b, v);
+  const cust = h.ledgers.find((l) => l.id === id.customer);
+  assert.deepEqual([cust.before, cust.change, cust.after], [R(300), R(678), R(978)], 'owed 300, +600 +13% VAT');
+  assert.ok(cust.reports.includes('Outstandings'));
+  const sales = h.ledgers.find((l) => l.change === -R(600));
+  assert.ok(sales && sales.reports.includes('Profit & Loss'));
+  assert.ok(h.ledgers.some((l) => l.change === -R(78) && l.reports.includes('VAT')));
+  const it = h.items[0];
+  assert.deepEqual([it.qtyBefore, it.qty, it.qtyAfter], [8000, -3000, 5000]);
+  assert.deepEqual([it.valueBefore, it.valueAfter], [R(800), R(500)], 'out at average cost 100');
+  const s = hitSummary(b, [v]).get(v);
+  assert.equal(s.items[0].qty, -3000);
+  assert.equal(s.ledgers.length, 3);
+});

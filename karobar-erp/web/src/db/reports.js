@@ -667,3 +667,59 @@ export function godownSummary(book, asOf) {
     return { id: g.id, name: g.name, system: !!g.system, items, count: items.length, value: items.reduce((t, r) => t + r.value, 0) };
   });
 }
+
+// ---------- Hit: what one voucher changed, and where ----------
+const PL_GROUPS = ['Sales Accounts', 'Purchase Accounts', 'Direct Expenses', 'Indirect Expenses', 'Direct Incomes', 'Indirect Incomes'];
+/** the reports a ledger's balance shows up in */
+function reportsOf(book, ledgerId) {
+  const out = [book.ledgerIn(ledgerId, ...PL_GROUPS) ? 'Profit & Loss' : 'Balance Sheet'];
+  if (book.ledgerIn(ledgerId, 'Sundry Debtors', 'Sundry Creditors')) out.push('Outstandings');
+  if (book.ledgerIn(ledgerId, 'Duties & Taxes')) out.push('VAT');
+  if (book.ledgerIn(ledgerId, 'Cash-in-Hand', 'Bank Accounts')) out.push('Cash / Bank Book');
+  return out;
+}
+/**
+ * For one voucher: every ledger it posted to with its balance just before and just after this voucher,
+ * and every stock item it moved with quantity and value before and after. Balances are signed (Dr +, Cr −).
+ */
+export function voucherHits(book, voucherId) {
+  const v = book.get('SELECT * FROM vouchers WHERE id = ?', [voucherId]);
+  if (!v) return null;
+  const ents = book.all('SELECT ledger_id, SUM(amount) AS amount FROM entries WHERE voucher_id = ? GROUP BY ledger_id ORDER BY MIN(line)', [voucherId]);
+  const ledgers = ents.map((e) => {
+    const l = book.ledger(e.ledger_id);
+    // everything up to and including this voucher (same day: vouchers entered before it)
+    const upto = book.get(
+      `SELECT COALESCE(SUM(x.amount), 0) AS s FROM entries x JOIN vouchers w ON w.id = x.voucher_id
+       WHERE x.ledger_id = ? AND w.cancelled = 0 AND (w.date < ? OR (w.date = ? AND w.id <= ?))`, [e.ledger_id, v.date, v.date, v.id]).s;
+    const after = l.opening + upto;
+    const change = v.cancelled ? 0 : e.amount;
+    return { id: l.id, name: l.name, group: book.group(l.group_id)?.name || '', reports: reportsOf(book, l.id), before: after - change, change, after };
+  });
+  const itemIds = book.all('SELECT DISTINCT item_id FROM stock_moves WHERE voucher_id = ?', [voucherId]).map((r) => r.item_id);
+  const items = itemIds.map((id) => {
+    const h = book.itemHistory(id, { to: v.date });
+    const mine = h.rows.filter((r) => r.voucher_id === voucherId);
+    const last = mine[mine.length - 1];
+    const qty = mine.reduce((s, r) => s + r.qty, 0), value = mine.reduce((s, r) => s + r.value, 0);
+    const it = h.item;
+    const unit = book.unit(it.unit_id).symbol;
+    if (!last) return { id, name: it.name, alias: it.alias, unit, qtyBefore: null, qty: 0, qtyAfter: null, valueBefore: null, value: 0, valueAfter: null, note: 'moved with its note' };
+    return { id, name: it.name, alias: it.alias, unit, qtyBefore: last.balQty - qty, qty, qtyAfter: last.balQty, valueBefore: last.balValue - value, value, valueAfter: last.balValue };
+  });
+  return { voucher: v, no: book.voucherNo(v), typeLabel: book.vtypeOf(v).name, ledgers, items };
+}
+
+/** short list of what each voucher touched, for the Day Book's Hit column (no balances: quick for a long list) */
+export function hitSummary(book, voucherIds) {
+  if (!voucherIds.length) return new Map();
+  const marks = voucherIds.map(() => '?').join(',');
+  const out = new Map(voucherIds.map((id) => [id, { ledgers: [], items: [] }]));
+  for (const e of book.all(`SELECT e.voucher_id, l.name, SUM(e.amount) AS amount FROM entries e JOIN ledgers l ON l.id = e.ledger_id WHERE e.voucher_id IN (${marks}) GROUP BY e.voucher_id, e.ledger_id ORDER BY MIN(e.line)`, voucherIds)) {
+    out.get(e.voucher_id).ledgers.push({ name: e.name, amount: e.amount });
+  }
+  for (const m of book.all(`SELECT m.voucher_id, i.name, i.alias, SUM(m.qty) AS qty FROM stock_moves m JOIN stock_items i ON i.id = m.item_id WHERE m.voucher_id IN (${marks}) AND m.tracked = 0 GROUP BY m.voucher_id, m.item_id`, voucherIds)) {
+    out.get(m.voucher_id).items.push({ name: m.alias || m.name, qty: m.qty });
+  }
+  return out;
+}
