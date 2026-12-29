@@ -5,7 +5,7 @@ import { AppProvider, useApp, IS_DEMO } from './state/app.jsx';
 import { useHotkeys } from './components/keys.js';
 import { Modal, Kbd, DateInput } from './components/ui.jsx';
 import Companies from './screens/Companies.jsx';
-import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgPortal, OgDemoSeed } from './og/OgPages.jsx';
+import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgPortal, OgDemoSeed } from './og/OgPages.jsx';
 import Voucher from './screens/Voucher.jsx';
 import { DayBook, LedgerStatement, TrialBalance, ProfitLoss, BalanceSheet } from './screens/Reports.jsx';
 import { Ledgers, LedgerEdit, Groups, Stock, Company } from './screens/Masters.jsx';
@@ -21,7 +21,7 @@ import { SCREEN_NEEDS, ROLES } from './db/security.js';
 import { fyOf, fyRange, todayIso, toBS, toBSLong, toBSDay, bsMonthRange, addDays } from './lib/nepdate.js';
 
 const SCREENS = {
-  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports,
+  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation,
   voucher: Voucher, daybook: DayBook, ledger: LedgerStatement,
   tb: TrialBalance, pl: ProfitLoss, bs: BalanceSheet,
   ledgers: Ledgers, 'ledger-edit': LedgerEdit, groups: Groups, stock: Stock, company: Company, import: Import, cashbank: CashBankBook, monthly: MonthlySummary, ratios: RatioAnalysis, registers: Registers, outstandings: Outstandings, multiprint: MultiPrint, vtypes: VoucherTypes, multiledgers: MultiLedgers, multigroups: MultiGroups, inventory: InventoryMasters, stocksummary: StockSummary, godownsummary: GodownSummary, itemvouchers: ItemVouchers, currencies: Currencies, orders: OrdersOutstanding, multiitems: MultiItems, copyalloc: CopyAllocation,
@@ -32,12 +32,6 @@ const SCREENS = {
 // Folders open and close like dropdowns; leaves open screens. `tab` picks a tab on screens that have them.
 const NAV = [
   { key: 'home', id: 'home', label: 'Cockpit', hotkey: 'Alt+H' },
-  { key: 'sales', label: 'Sales', children: [
-    { key: 'og-customers', id: 'og-sales', params: { start: 'customers' }, label: 'Customers' },
-    { key: 'og-quotations', id: 'og-sales', params: { start: 'QT' }, label: 'Quotations' },
-    { key: 'og-salesboard', id: 'og-sales', params: { start: 'sales' }, label: 'Sales' },
-    { key: 'og-returns', id: 'og-sales', params: { start: 'SR' }, label: 'Sales Returns' },
-  ] },
   { key: 'purchase', label: 'Purchase', children: [
     { key: 'og-vendors', id: 'og-purchase', params: { start: 'suppliers' }, label: 'Vendors' },
     { key: 'og-expenses', id: 'og-purchase', params: { start: 'expenses' }, label: 'Expenses' },
@@ -46,9 +40,12 @@ const NAV = [
     { key: 'og-rfq', id: 'og-purchase', params: { start: 'rfq' }, label: 'Request for Quotes' },
     { key: 'og-orders', id: 'og-purchase', params: { start: 'orders' }, label: 'Purchase Orders' },
   ] },
-  { key: 'og-salesmen', id: 'og-salesmen', label: 'Salesmen' },
-  { key: 'og-field', id: 'og-field', label: 'Field sales' },
-  { key: 'og-reports', id: 'og-reports', label: 'Reports' },
+  { key: 'sales', label: 'Sales', children: [
+    { key: 'og-customers', id: 'og-sales', params: { start: 'customers' }, label: 'Customers' },
+    { key: 'og-quotations', id: 'og-sales', params: { start: 'QT' }, label: 'Quotations' },
+    { key: 'og-salesboard', id: 'og-sales', params: { start: 'sales' }, label: 'Sales' },
+    { key: 'og-returns', id: 'og-sales', params: { start: 'SR' }, label: 'Sales Returns' },
+  ] },
   { key: 'masters', label: 'Masters', children: [
     { key: 'accinfo', label: 'Accounts Info', children: [
       { key: 'groups', id: 'groups', label: 'Groups', gw: 'H' },
@@ -59,6 +56,7 @@ const NAV = [
       { key: 'currencies', id: 'currencies', label: 'Currencies & rates' },
     ] },
     { key: 'invinfo', label: 'Inventory Info', children: [
+      { key: 'og-stockcreate', id: 'og-stockcreate', label: 'Stock creation' },
       { key: 'stockgroups', id: 'inventory', params: { tab: 'groups' }, label: 'Stock Groups' },
       { key: 'stockitems', id: 'inventory', params: { tab: 'items' }, label: 'Stock Items' },
       { key: 'multiitems', id: 'multiitems', label: 'Multiple Stock Items' },
@@ -92,7 +90,11 @@ const NAV = [
     ] },
     { key: 'multiprint', id: 'multiprint', label: 'Multi Account Printing' },
   ] },
+  { key: 'og-salesmen', id: 'og-salesmen', label: 'Salesmen' },
+  { key: 'og-field', id: 'og-field', label: 'Field sales' },
+  { key: 'og-reports', id: 'og-reports', label: 'Reports' },
   { key: 'company', id: 'company', label: 'Company', hotkey: 'Alt+K' },
+
 ];
 
 /** Every screen entry in the tree (for the Ctrl+K search) */
@@ -150,7 +152,7 @@ function gwLabel(n, atHome) {
 }
 
 const NAV_OPEN_KEY = 'kk.navOpen';
-const DEFAULT_OPEN = ['sales', 'purchase', 'transactions', 'reports'];
+const DEFAULT_OPEN = ['purchase', 'sales', 'transactions', 'reports'];
 
 function Shell() {
   const { book, current, stack, nav, period, toast, closeCompany, error, setError, workDate, lock, secured, periodAuto, dateAuto, showToast, setMastersMode } = useApp();

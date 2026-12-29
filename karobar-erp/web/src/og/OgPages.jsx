@@ -16,6 +16,7 @@ import Purchase from '@og/modules/Purchase.jsx';
 import Salesmen, { SalesmanForm } from '@og/modules/Salesmen.jsx';
 import FieldSales from '@og/modules/FieldSales.jsx';
 import Reports from '@og/modules/Reports.jsx';
+import { StockCreation } from '@og/modules/Inventory.jsx';
 import { useEffect } from 'react';
 import { useApp, IS_DEMO } from '../state/app.jsx';
 
@@ -23,7 +24,7 @@ import { useApp, IS_DEMO } from '../state/app.jsx';
 const ROUTE = {
   cockpit: ['home'], sales: ['og-sales', { start: 'sales' }], partners: ['og-sales', { start: 'customers' }],
   imports: ['og-purchase'], purchase: ['og-purchase'], salesmen: ['og-salesmen'], 'salesman-new': ['og-salesman-new'],
-  field: ['og-field'], reports: ['og-reports'],
+  field: ['og-field'], reports: ['og-reports'], 'stock-create': ['og-stockcreate'],
   // pages the books already cover here
   transactions: ['daybook'], finance: ['tb'], inventory: ['stocksummary'], settings: ['company'],
 };
@@ -56,6 +57,7 @@ export function OgPurchase({ params }) { const go = useGo(); return <Frame title
 export function OgSalesmen() { const go = useGo(); return <Frame title="Salesmen"><Salesmen go={go} /></Frame>; }
 export function OgSalesmanNew() { const go = useGo(); return <Frame title="New salesman"><SalesmanForm go={go} /></Frame>; }
 export function OgField() { const go = useGo(); return <Frame title="Field sales"><FieldSales go={go} /></Frame>; }
+export function OgStockCreation() { return <Frame title="Stock creation"><StockCreation /></Frame>; }
 export function OgReports() { const go = useGo(); return <Frame title="Reports"><Reports go={go} /></Frame>; }
 
 /** Web demo: the books open a sample company, so the business screens get Karobar Khata's sample data too (once). */

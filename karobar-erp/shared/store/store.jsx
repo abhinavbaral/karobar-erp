@@ -748,26 +748,27 @@ function makeActions(run, user) {
       })
       return [added && `${added} part${added > 1 ? 's' : ''} added to ${imp.no}`, updated && `${updated} updated`, made && `${made} new stock item${made > 1 ? 's' : ''} created`, stored && !made && 'saved to the item master (not on the order — no qty)', stored && made && 'not put on the order (no qty)'].filter(Boolean).join(' · ')
     }),
-    // Inventory → Stock creation: make parts and set their bought and selling prices, many rows at once. No stock moves here.
+    // Inventory → Stock creation: make parts and set INR rate, landing rate, selling rate and MRP, many rows at once. No stock moves here.
     saveStockCreation: (rows) => run('Saved', s => {
       let made = 0, upd = 0
       rows.forEach((r, k) => {
         const at = `Row ${k + 1}: `, code = String(r.code || '').trim()
         if (!code) throw new Error(at + 'part no is missing')
-        for (const [f, what] of [['buyPrice', 'Bought price'], ['price', 'Selling price'], ['mrp', 'MRP']]) if (r[f] !== '' && r[f] != null && !(+r[f] >= 0)) throw new Error(at + what + ' must be a number, 0 or more')
-        const buy = +r.buyPrice || 0
+        for (const [f, what] of [['inr', 'INR rate'], ['landRate', 'Landing rate'], ['price', 'Selling rate'], ['mrp', 'MRP']]) if (r[f] !== '' && r[f] != null && !(+r[f] >= 0)) throw new Error(at + what + ' must be a number, 0 or more')
+        const land = +r.landRate || 0
         if (r.id) {
           const it = s.items.find(i => i.id === r.id); if (!it) throw new Error(at + code + ' is gone')
           if (s.items.some(i => i.id !== it.id && i.code.toLowerCase() === code.toLowerCase())) throw new Error(at + 'part no ' + code + ' is already used')
           if (!String(r.name || '').trim()) throw new Error(at + 'give ' + code + ' a description')
           if (it.unit !== r.unit && itemUsed(s, it.id)) throw new Error(at + code + ' is already used, so its unit can’t change')
           const group = s.stockGroups.find(g => g.id === r.groupId)
-          Object.assign(it, { code, name: String(r.name).trim(), groupId: r.groupId || null, cat: group?.name || '', unit: r.unit, brand: String(r.brand || '').trim(), price: +r.price || 0, mrp: +r.mrp || 0, buyPrice: buy })
-          if (buy && !+it.cost && !Object.values(it.stock || {}).some(q => q > 0)) it.cost = buy
+          Object.assign(it, { code, name: String(r.name).trim(), groupId: r.groupId || null, cat: group?.name || '', unit: r.unit, brand: String(r.brand || '').trim(), inr: +r.inr || 0, price: +r.price || 0, mrp: +r.mrp || 0 })
+          delete it.buyPrice
+          // landed cost is set by hand only before any stock arrives; after that purchases keep the weighted average
+          if (!Object.values(it.stock || {}).some(q => q > 0)) it.cost = land
           upd++
         } else {
-          saveOneItem(s, { code, name: r.name, groupId: r.groupId || '', unit: r.unit || 'pcs', brand: r.brand, company: r.company, cost: buy, price: +r.price || 0, mrp: +r.mrp || 0, reorder: 10 })
-          s.items.find(i => i.code.toLowerCase() === code.toLowerCase()).buyPrice = buy
+          saveOneItem(s, { code, name: r.name, groupId: r.groupId || '', unit: r.unit || 'pcs', brand: r.brand, company: r.company, inr: +r.inr || 0, cost: land, price: +r.price || 0, mrp: +r.mrp || 0, reorder: 10 })
           made++
         }
       })

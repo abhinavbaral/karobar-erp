@@ -253,12 +253,13 @@ function ItemGrid({ grp, onSaved, actions }) {
 
 // ---------------- Stock creation: part no, bought price, selling price ----------------
 // Makes parts and keeps their prices. No quantity here: stock comes in through Stock in or a purchase entry.
-const SC_FIELDS = ['code', 'name', 'groupId', 'unit', 'brand', 'buyPrice', 'price', 'mrp']
-function StockCreation() {
+const SC_FIELDS = ['code', 'name', 'groupId', 'unit', 'brand', 'inr', 'landRate', 'price', 'mrp']
+const numStr = v => +v ? String(Math.round(+v * 100) / 100) : ''
+export function StockCreation() {
   const { state: s, actions } = useStore()
   const [q, setQ] = useState(''), [gen, setGen] = useState(0)
   return <>
-    <p className="muted small">Type a new part no in the empty rows at the top, or change the prices of existing parts below. The selling price is what fills the rate on quotations, orders and invoices. Quantity comes in through Stock in or a purchase entry, not here.</p>
+    <p className="muted small">Type a new part no in the empty rows at the top, or change the prices of existing parts below. INR rate is the vendor's ₹ price (it fills new purchase orders). Landing rate is the Rs cost per unit after duty, freight and clearing. The selling rate is what fills the rate on quotations, orders and invoices. Quantity comes in through Stock in or a purchase entry, not here.</p>
     <div className="filters"><Search value={q} onChange={setQ} placeholder="Find existing parts: part no, description or brand" /></div>
     <StockCreationGrid key={gen} q={q} onSaved={() => setGen(n => n + 1)} s={s} actions={actions} />
   </>
@@ -266,8 +267,10 @@ function StockCreation() {
 
 function StockCreationGrid({ q, onSaved, s, actions }) {
   const toRow = it => ({ key: it.id, id: it.id, used: itemUsed(s, it.id), code: it.code, name: it.name, groupId: it.groupId || '', unit: it.unit, brand: it.brand || '',
-    buyPrice: it.buyPrice != null ? String(it.buyPrice || '') : (+it.cost ? String(Math.round(it.cost * 100) / 100) : ''), price: +it.price ? String(it.price) : '', mrp: +it.mrp ? String(it.mrp) : '' })
-  const blank = k => ({ key: 'n' + k, id: null, used: false, code: '', name: '', groupId: '', unit: 'pcs', brand: '', buyPrice: '', price: '', mrp: '' })
+    held: Object.values(it.stock || {}).some(q => q > 0),
+    inr: numStr(it.inr), landRate: numStr(+it.cost || it.buyPrice), price: numStr(it.price), mrp: numStr(it.mrp) })
+  const blank = k => ({ key: 'n' + k, id: null, used: false, held: false, code: '', name: '', groupId: '', unit: 'pcs', brand: '', inr: '', landRate: '', price: '', mrp: '' })
+  const peg = +s.company?.inrRate || 1.6
   const [fresh, setFresh] = useState(() => [0, 1, 2].map(blank))
   const [edits, setEdits] = useState({}) // existing parts: key → changed row
   const brands = brandList(s)
@@ -279,7 +282,7 @@ function StockCreationGrid({ q, onSaved, s, actions }) {
   const pending = [...newRows, ...changedOld]
   const editFresh = (key, p) => setFresh(rs => { const next = rs.map(r => r.key === key ? { ...r, ...p } : r); const last = next[next.length - 1]; return last.code || last.name ? [...next, blank(Date.now())] : next })
   const editOld = (r, p) => setEdits(e => ({ ...e, [r.id]: { ...r, ...p } }))
-  const margin = r => +r.price > 0 && +r.buyPrice > 0 ? (+r.price - +r.buyPrice) / +r.price * 100 : null
+  const margin = r => +r.price > 0 && +r.landRate > 0 ? (+r.price - +r.landRate) / +r.price * 100 : null
   const row = (r, i, edit, isNew) => { const m = margin(r), clash = isNew && r.code.trim() && s.items.some(it => it.code.toLowerCase() === r.code.trim().toLowerCase())
     return <tr key={r.key} className={(isNew ? r.code.trim() || r.name.trim() : edits[r.id]) ? 'edited' : ''}>
       <td className="muted">{isNew ? 'New' : i + 1}</td>
@@ -288,21 +291,22 @@ function StockCreationGrid({ q, onSaved, s, actions }) {
       <td><select value={r.groupId} onChange={e => edit(r.key, { groupId: e.target.value })} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' group'}><GroupOptions s={s} /></select></td>
       <td><select value={r.unit} disabled={r.used} onChange={e => edit(r.key, { unit: e.target.value })} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' unit'}>{unitList(s).map(u => <option key={u.id} value={u.id}>{u.symbol}</option>)}</select></td>
       <td><input list="sc-brands" value={r.brand} onChange={e => edit(r.key, { brand: e.target.value })} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' brand'} /></td>
-      <td className="r"><input type="number" min="0" value={r.buyPrice} onChange={e => edit(r.key, { buyPrice: e.target.value })} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' bought price'} /></td>
-      <td className="r"><input type="number" min="0" value={r.price} onChange={e => edit(r.key, { price: e.target.value })} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' selling price'} /></td>
-      <td className="r"><input type="number" min="0" value={r.mrp} onChange={e => edit(r.key, { mrp: e.target.value })} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' MRP'} /></td>
+      <td className="r"><input type="number" min="0" step="0.01" value={r.inr} onChange={e => edit(r.key, { inr: e.target.value })} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' INR rate'} /></td>
+      <td className="r"><input type="number" min="0" step="0.01" value={r.landRate} disabled={r.held} onChange={e => edit(r.key, { landRate: e.target.value })} placeholder={+r.inr ? '≈ ' + Math.round(+r.inr * peg * 100) / 100 : ''} title={r.held ? 'In stock: this is the weighted-average landed cost from purchases' : 'Rs per unit after duty, freight and clearing. Hint shows only ₹ × ' + peg} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' landing rate'} /></td>
+      <td className="r"><input type="number" min="0" step="0.01" value={r.price} onChange={e => edit(r.key, { price: e.target.value })} className={+r.mrp > 0 && +r.price > +r.mrp ? 'invalid' : ''} title={+r.mrp > 0 && +r.price > +r.mrp ? 'Selling rate is above MRP' : ''} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' selling rate'} /></td>
+      <td className="r"><input type="number" min="0" step="0.01" value={r.mrp} onChange={e => edit(r.key, { mrp: e.target.value })} aria-label={(isNew ? 'New row ' : 'Row ') + (i + 1) + ' MRP'} /></td>
       <td className={'r' + (m != null && m < 0 ? ' bad' : ' muted')}>{m == null ? '' : m.toFixed(1) + '%'}</td>
     </tr> }
-  const save = () => { if (actions.saveStockCreation(pending.map(({ key, used, ...r }) => r))) onSaved() }
+  const save = () => { if (actions.saveStockCreation(pending.map(({ key, used, held, ...r }) => r))) onSaved() }
   return <>
     <datalist id="sc-brands">{brands.map(b => <option key={b.id || b.name} value={b.name} />)}</datalist>
     <div className="scroll"><table className="tbl grid-multi sc-grid">
-      <thead><tr><th>#</th><th>Part no.</th><th>Description</th><th>Group</th><th>Unit</th><th>Brand</th><th className="r">Bought price</th><th className="r">Selling price</th><th className="r">MRP</th><th className="r">Margin</th></tr></thead>
+      <thead><tr><th>#</th><th>Part no.</th><th>Description</th><th>Group</th><th>Unit</th><th>Brand</th><th className="r">INR rate ₹</th><th className="r">Landing rate</th><th className="r">Selling rate</th><th className="r">MRP</th><th className="r">Margin</th></tr></thead>
       <tbody>{fresh.map((r, i) => row(r, i, editFresh, true))}</tbody>
       <tbody>{shown.map((r, i) => row(r, i, (key, p) => editOld(r, p), false))}</tbody>
     </table></div>
     {existing.length > 100 && <p className="muted small">Showing the first 100 of {existing.length} parts. Search to find the rest.</p>}
-    <div className="endbar"><span className="muted small">{s.items.length} parts{pending.length ? ' · ' + pending.length + ' to save' : ''} · Margin = (selling − bought) ÷ selling</span>
+    <div className="endbar"><span className="muted small">{s.items.length} parts{pending.length ? ' · ' + pending.length + ' to save' : ''} · Margin = (selling − landing) ÷ selling · landing rate locks once a part is in stock (it then comes from purchases)</span>
       <Btn kind="primary" disabled={!pending.length} onClick={save}>Save {pending.length ? pending.length + ' row' + (pending.length === 1 ? '' : 's') : ''}</Btn></div>
   </>
 }

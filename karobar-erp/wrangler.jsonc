@@ -3,6 +3,10 @@
 {
   "name": "karobar-erp",
   "compatibility_date": "2026-12-29",
+  "routes": [
+    { "pattern": "easterngroupholdings.com", "custom_domain": true },
+    { "pattern": "www.easterngroupholdings.com", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./web/dist-web",
     "not_found_handling": "single-page-application"
