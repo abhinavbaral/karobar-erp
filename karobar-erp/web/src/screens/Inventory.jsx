@@ -120,20 +120,24 @@ function ItemsTab() {
         <div className="toolbar"><input className="grow" placeholder="Search by name or part no.…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search items" /><span className="muted small">{items.length} items</span>{book.can('stock.edit') && <button className="primary" onClick={() => setImporting(true)}>⇪ Import Excel</button>}</div>
         {importing && <ItemImport onClose={() => setImporting(false)} />}
         {items.length === 0 ? <Empty>{q ? 'No item matches.' : 'No stock items yet. Create the first one on the right.'}</Empty> : (
-          <table className="grid">
-            <thead><tr><th>Item</th><th>Group</th><th className="num">Selling rate</th><th className="num">On hand</th><th /></tr></thead>
+          <div className="items-scroll"><table className="grid">
+            <thead><tr><th>Part no.</th><th>Item</th><th>Group</th><th className="num">INR ₹</th><th className="num">Landing</th><th className="num">Selling</th><th className="num">MRP</th><th className="num">On hand</th><th /></tr></thead>
             <tbody>
               {items.map((it) => (
                 <tr key={it.id} className={f.id === it.id ? 'row-hi' : ''}>
-                  <td>{it.name}{it.alias && <span className="muted small"> · {it.alias}</span>}{it.vat_rate != null && <span className="badge">{vatLabel(it.vat_rate)}</span>}</td>
+                  <td className="nowrap"><b>{it.alias}</b></td>
+                  <td>{it.name}{it.vat_rate != null && <span className="badge">{vatLabel(it.vat_rate)}</span>}</td>
                   <td className="muted">{it.group}</td>
-                  <td className="num muted">{it.selling_rate ? money(it.selling_rate) : ''}</td>
+                  <td className="num">{it.inr_rate ? money(it.inr_rate) : ''}</td>
+                  <td className="num">{it.landing_rate ? money(it.landing_rate) : ''}</td>
+                  <td className="num">{it.selling_rate ? money(it.selling_rate) : ''}</td>
+                  <td className="num">{it.mrp ? money(it.mrp) : ''}</td>
                   <td className={`num ${it.onHand < 0 ? 'neg' : ''}`}>{qtyText(it.onHand)} {it.unit.symbol}{it.reorder_qty > 0 && it.onHand <= it.reorder_qty && <span className="badge warn">reorder</span>}</td>
                   <td>{editing && <button className="link small" onClick={() => alter({ ...it, group_id: it.group_id || '', openingQty: it.opening_qty ? qtyText(it.opening_qty) : '', openingRate: it.opening_frate || (it.opening_qty > 0 ? Math.round((it.opening_value * 1000) / it.opening_qty) : 0), opening_cur: it.opening_qty > 0 ? it.opening_cur : 'INR', opening_fx: it.opening_qty > 0 ? it.opening_fx : fxOf(book, 'INR'), reorderQty: it.reorder_qty ? qtyText(it.reorder_qty) : '', opening_godown_id: it.opening_godown_id || '', sales_ledger_id: it.sales_ledger_id || '', purchase_ledger_id: it.purchase_ledger_id || '', ...vatForm(it.vat_rate), inr_rate: it.inr_rate || 0, landing_rate: it.landing_rate || 0, selling_rate: it.selling_rate || 0, mrp: it.mrp || 0 })}>Alter</button>}</td>
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
       </div>
       {editing && (

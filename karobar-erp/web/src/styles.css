@@ -617,3 +617,8 @@ table.copy-list tr.edited { background: #fbf8ec; }
 .cloud-login { max-width: 420px; margin: 0 auto; }
 .notice { background: #e8f5ee; color: #17643b; border: 1px solid #bfe3cd; border-radius: 6px; padding: 8px 12px; }
 .c { text-align: center; }
+
+/* Stock Items list: rates beside the part; scrolls sideways when the form is open */
+.items-scroll { overflow-x: auto; }
+.items-scroll table.grid { min-width: 760px; }
+.items-scroll td.num { white-space: nowrap; }
