@@ -240,6 +240,8 @@ export function StoreProvider({ children, initialState, initialUser, persist = w
     } catch (e) { setToast({ ok: false, text: e.message }); return false }
   }, [user])
 
+  // change the data without a toast or a log line (cloud data arriving)
+  const patch = useCallback(fn => { const st = fn(ref.current); ref.current = st; setState(st) }, [])
   // actions that run somewhere else (a cloud company's sales run in the database): same names, async
   const [overrides, setOverrides] = useState(null)
   const actions = useMemo(() => {
@@ -247,14 +249,12 @@ export function StoreProvider({ children, initialState, initialUser, persist = w
     if (!overrides) return a
     const local = { ...a } // an override can still do the local part after the cloud's
     for (const [k, fn] of Object.entries(overrides)) {
-      a[k] = (...args) => fn({ state: ref.current, user, local }, ...args)
+      a[k] = (...args) => fn({ state: ref.current, user, local, patch }, ...args)
         .then(msg => { if (msg) setToast({ ok: true, text: msg }); return true })
         .catch(e => { setToast({ ok: false, text: e.message }); return false })
     }
     return a
-  }, [run, user, overrides])
-  // change the data without a toast or a log line (cloud data arriving)
-  const patch = useCallback(fn => { const st = fn(ref.current); ref.current = st; setState(st) }, [])
+  }, [run, user, overrides, patch])
   // replace everything with data from elsewhere (another device, via the cloud): no toast, no log line
   const replace = useCallback(data => { const st = hydrate(data ? JSON.stringify(data) : null); ref.current = st; setState(st) }, [])
   const value = { state, user, setUserId, actions, toast, setToast, replace, patch, setOverrides, reset: () => { setState(makeDemo()); setToast({ ok: true, text: 'Demo data loaded' }) },
@@ -375,7 +375,7 @@ function closeOldVisits(s) {
   ;(s.visits || []).forEach(v => { if (!v.out && v.date < today) { v.out = '—'; v.outcome = 'Not checked out' } })
 }
 
-function makeActions(run, user) {
+export function makeActions(run, user) {
   const stamp = (doc, step, action, note) => doc.approvals.push({ step, by: user.name, role: user.role, at: todayISO() + ' ' + nowHM(), action, note })
   const curStepOf = (s, d) => (d.kind === 'SO' && d.step != null ? routeOf(s, d)[d.step] : null)
   // mobile notifications: stored per person; the device shows them (push through Firebase in the live system)

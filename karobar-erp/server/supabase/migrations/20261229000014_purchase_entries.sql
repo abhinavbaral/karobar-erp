@@ -11,7 +11,8 @@ begin;
 -- credits under Current Liabilities, a loss under Indirect Expenses).
 
 create or replace function public.ledger_by_name(c uuid, lname text, debit boolean) returns uuid
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare l uuid; grp text;
 begin
   select id into l from public.ledgers where company_id = c and lower(name) = lower(trim(lname));
@@ -26,7 +27,8 @@ revoke execute on function public.ledger_by_name(uuid, text, boolean) from publi
 -- p: { company, base: purchase|debit_note, ref, date, narration, vendor_ledger_id,
 --      lines: [{ name, dr, cr }] (paisa), moves: [{ item_id, godown_id, qty (thousandths, + in / − out), rate, amount }] }
 create or replace function public.post_purchase_doc(p jsonb) returns uuid
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare c uuid := (p->>'company')::uuid; b text := p->>'base'; l jsonb; e jsonb := '[]'::jsonb; lid uuid; amt bigint; v uuid; nm text;
 begin
   if not public.has_role(c, '{owner,supervisor}') then raise exception 'Only the owner or the supervisor can take stock in'; end if;

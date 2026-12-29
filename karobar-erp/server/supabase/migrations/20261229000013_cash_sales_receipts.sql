@@ -10,7 +10,8 @@ alter table public.sales_docs add column if not exists pay_mode text not null de
 
 -- the receipt for a cash invoice
 create or replace function public.cash_sale_receipt(inv uuid) returns void
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare i public.sales_docs; v uuid;
 begin
   select * into i from public.sales_docs where id = inv;
@@ -26,7 +27,8 @@ end $$;
 revoke execute on function public.cash_sale_receipt(uuid) from public, anon, authenticated;
 
 create or replace function public.needs_owner(d uuid) returns text[]
-language plpgsql stable security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql stable security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; lim numeric; maxd numeric; bal bigint; cl bigint; out text[] := '{}';
 begin
   select * into doc from public.sales_docs where id = d;
@@ -44,7 +46,8 @@ begin
 end $$;
 
 create or replace function public.sales_save(p jsonb) returns jsonb
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare
   c uuid := (p->>'company')::uuid; k text := coalesce(p->>'kind', 'SO'); d uuid := (p->>'id')::uuid;
   doc public.sales_docs; l jsonb; n int := 0; it public.stock_items; dvat numeric; me text; why text[]; short text; v uuid; msg text;
@@ -133,7 +136,8 @@ begin
 end $$;
 
 create or replace function public.do_pack(d uuid, extra jsonb default '{}') returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; dc uuid; no text; v uuid;
 begin
   select * into doc from public.sales_docs where id = d;
@@ -156,7 +160,8 @@ begin
 end $$;
 
 create or replace function public.do_invoice(dc uuid) returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare c public.sales_docs; inv uuid; i public.sales_docs; no text; v uuid;
 begin
   select * into c from public.sales_docs where id = dc for update;
@@ -183,7 +188,8 @@ end $$;
 
 -- the bank ledger by name, made under Bank Accounts when the books haven't got it yet
 create or replace function public.ensure_bank_ledger(c uuid, bname text) returns uuid
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare l uuid;
 begin
   if not public.is_member(c) then raise exception 'Not your company'; end if;

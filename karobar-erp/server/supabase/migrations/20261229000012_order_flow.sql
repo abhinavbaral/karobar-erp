@@ -212,7 +212,8 @@ language sql security definer set search_path = '' as $$
 $$;
 
 create or replace function public.notify(c uuid, users uuid[], event text, msg text, d uuid default null) returns void
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 begin
   if not coalesce((select (notify_on->>event)::boolean from public.company_settings where company_id = c), true) then return; end if;
   insert into public.notifications (company_id, to_user, event, text, doc_id)
@@ -257,7 +258,8 @@ $$;
 
 -- what makes an order need the owner: a discount above the limit, or the customer's credit limit crossed
 create or replace function public.needs_owner(d uuid) returns text[]
-language plpgsql stable security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql stable security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; lim numeric; maxd numeric; bal bigint; cl bigint; out text[] := '{}';
 begin
   select * into doc from public.sales_docs where id = d;
@@ -281,7 +283,8 @@ $$;
 
 -- totals again from the lines (no rounding to the rupee: the board shows paisa)
 create or replace function public.sales_doc_totals(d uuid) returns void
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare s bigint; net bigint; v bigint;
 begin
   update public.sales_lines set amount = round(qty * rate / 1000.0 * (1 - discount_pct / 100)) where doc_id = d;
@@ -291,7 +294,8 @@ begin
 end $$;
 
 create or replace function public.sales_no(c uuid, k text) returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare n int;
 begin
   perform pg_advisory_xact_lock(hashtext(c::text || ':sales:' || k));
@@ -306,7 +310,8 @@ end $$;
 -- move an order to step i, passing "only when over limits" steps when it's within them,
 -- and owner approvals when the owner already approved it; tells whoever's turn it is
 create or replace function public.go_step(d uuid, i int) returns void
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; r jsonb; n int; st jsonb; flagged boolean; who uuid[]; verb text;
 begin
   select * into doc from public.sales_docs where id = d;
@@ -329,7 +334,8 @@ end $$;
 
 -- the approval steps at the start of the route that are the enterer's own are approved as they enter it
 create or replace function public.pass_own_approvals(d uuid) returns void
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; st jsonb; me text;
 begin
   loop
@@ -345,7 +351,8 @@ end $$;
 
 -- qty edits at a step: qty = { item_id: new qty (thousandths) }; returns how many changed
 create or replace function public.apply_qty(d uuid, qty jsonb, step_role text) returns int
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; l public.sales_lines; nq bigint; n int := 0; code text; prev jsonb; dec int;
 begin
   if qty is null or qty = '{}'::jsonb then return 0; end if;
@@ -376,7 +383,8 @@ end $$;
 
 -- can it be packed: the owner's limits, and the stock in the godown
 create or replace function public.check_pack(d uuid, role text, lines jsonb default null) returns void
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; why text[]; short text;
 begin
   select * into doc from public.sales_docs where id = d;
@@ -394,7 +402,8 @@ end $$;
 
 -- the challan: a DC copy of the order and a Delivery Note voucher that takes the stock out; returns the DC no.
 create or replace function public.do_pack(d uuid, extra jsonb default '{}') returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; dc uuid; no text; v uuid;
 begin
   select * into doc from public.sales_docs where id = d;
@@ -418,7 +427,8 @@ end $$;
 
 -- the invoice for a challan: an INV copy and a Sales voucher (ledgers only; the stock left with the challan)
 create or replace function public.do_invoice(dc uuid) returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare c public.sales_docs; inv uuid; i public.sales_docs; no text; v uuid;
 begin
   select * into c from public.sales_docs where id = dc for update;
@@ -444,7 +454,8 @@ end $$;
 
 -- ---------- master lookups the app needs (made on first use) ----------
 create or replace function public.ensure_godown(c uuid, gname text) returns uuid
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare g uuid;
 begin
   if not public.is_member(c) then raise exception 'Not your company'; end if;
@@ -454,7 +465,8 @@ begin
   return g;
 end $$;
 create or replace function public.ensure_salesman(c uuid, sname text, phone text default '') returns uuid
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare s uuid;
 begin
   if not public.is_member(c) then raise exception 'Not your company'; end if;
@@ -466,7 +478,8 @@ end $$;
 
 -- ---------- the order route ----------
 create or replace function public.save_order_route(c uuid, route jsonb) returns void
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare st jsonb; n int := jsonb_array_length(coalesce(route, '[]'));
 begin
   if public.role_title(c) <> 'Owner' then raise exception 'Only the owner can change the approval route'; end if;
@@ -484,7 +497,8 @@ end $$;
 
 -- owner's settings for the flow: discount limit, notifications
 create or replace function public.save_sales_settings(c uuid, p jsonb) returns void
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 begin
   if public.role_title(c) <> 'Owner' then raise exception 'Only the owner changes these settings'; end if;
   update public.company_settings set
@@ -498,7 +512,8 @@ end $$;
 -- p: { company, kind: QT|SO|INV, id?, party_ledger_id, salesman_id?, godown_id?, note?, valid_till?, client_id?,
 --      lines: [{ item_id, qty, rate, discount_pct?, vat_rate? }] }  → { id, no, message }
 create or replace function public.sales_save(p jsonb) returns jsonb
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare
   c uuid := (p->>'company')::uuid; k text := coalesce(p->>'kind', 'SO'); d uuid := (p->>'id')::uuid;
   doc public.sales_docs; l jsonb; n int := 0; it public.stock_items; dvat numeric; me text; why text[]; short text; v uuid; msg text;
@@ -583,7 +598,8 @@ begin
 end $$;
 
 create or replace function public.sales_quote_to_order(qt uuid) returns jsonb
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare q public.sales_docs; so uuid; doc public.sales_docs; me text;
 begin
   select * into q from public.sales_docs where id = qt and kind = 'QT' for update;
@@ -609,7 +625,8 @@ end $$;
 -- ---------- act on the order's current step ----------
 -- extra: { qty: { item_id: qty }, to: 'owner' (supervisor asks the owner), vehicle, driver }
 create or replace function public.sales_approve(d uuid, extra jsonb default '{}') returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare
   doc public.sales_docs; st jsonb; r jsonb; n int; me text; changed int; qnote text; owner_tag text; j int; why text[];
   q uuid; qno text; dc public.sales_docs; no text; k int;
@@ -706,7 +723,8 @@ end $$;
 
 -- change quantities without moving the order on
 create or replace function public.sales_save_qty(d uuid, qty jsonb) returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; st jsonb; n int;
 begin
   select * into doc from public.sales_docs where id = d for update;
@@ -721,7 +739,8 @@ end $$;
 
 -- the owner moves an order to another step of its route
 create or replace function public.sales_send_to(d uuid, dest int, why text default '') returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; r jsonb; pack_at int; packed boolean;
 begin
   select * into doc from public.sales_docs where id = d for update;
@@ -739,7 +758,8 @@ begin
 end $$;
 
 create or replace function public.sales_reject(d uuid, reason text) returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare doc public.sales_docs; st jsonb; me text;
 begin
   select * into doc from public.sales_docs where id = d for update;
@@ -767,7 +787,8 @@ end $$;
 
 -- bill a challan directly (the Challans list)
 create or replace function public.sales_invoice_challan(dc_id uuid) returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare dc public.sales_docs; so public.sales_docs; st jsonb; no text; me text;
 begin
   select * into dc from public.sales_docs where id = dc_id and kind = 'DC' for update;
@@ -791,7 +812,8 @@ end $$;
 -- ---------- returns ----------
 -- r: { invoice_id, lines: [{ item_id, qty, restock }], reason }; via = the store keeper's request being approved
 create or replace function public.check_return(r jsonb, via uuid default null) returns public.sales_docs
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare inv public.sales_docs; l jsonb; sold bigint; back bigint; waiting int; code text;
 begin
   select * into inv from public.sales_docs where id = (r->>'invoice_id')::uuid and kind = 'INV';
@@ -813,7 +835,8 @@ begin
 end $$;
 
 create or replace function public.do_return(r jsonb, via uuid default null) returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare inv public.sales_docs; sr uuid; rd public.sales_docs; no text; n int := 0; l jsonb; src public.sales_lines; v uuid; q public.stock_requests;
 begin
   inv := public.check_return(r, via);
@@ -846,7 +869,8 @@ begin
 end $$;
 
 create or replace function public.sales_return_goods(r jsonb) returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare inv public.sales_docs; me text; qno text;
 begin
   inv := public.check_return(r);
@@ -868,7 +892,8 @@ end $$;
 
 -- ---------- the supervisor (or owner) decides a store keeper's stock out / stock back ----------
 create or replace function public.stock_decide(q_id uuid, what text, note text default '') returns text
-language plpgsql security definer set search_path = '' set plpgsql.variable_conflict = 'use_variable' as $$
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_variable
 declare q public.stock_requests; me text; d public.sales_docs; why text := trim(coalesce(note, '')); label text; st jsonb; no text; msg text;
 begin
   select * into q from public.stock_requests where id = q_id for update;

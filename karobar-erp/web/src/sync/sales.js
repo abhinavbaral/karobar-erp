@@ -5,7 +5,7 @@
 //   · gives the board's actions (approve, pack, invoice, return…) that call the database instead of changing local data.
 // Stock on the board comes from the cloud too (stock_on_hand), so every screen shows the same numbers.
 import { sb } from './cloud.js';
-import { journal, landed } from '@shared/store/calc.js';
+import { loadPurchase, injectPurchase, stripPurchase, purchaseActions } from './purchase.js';
 
 export const SALES_KINDS = ['QT', 'SO', 'DC', 'INV', 'SR'];
 const must = ({ data, error }) => { if (error) throw new Error(error.message.replace(/^.*?ERROR:\s*/, '')); return data; };
@@ -36,7 +36,8 @@ export async function loadSales(cid) {
     all('salesmen', 'id,name,phone', cid),
     all('stock_on_hand', 'item_id,godown_id,qty', cid, (q) => q.neq('qty', 0)).catch(() => []),
   ]);
-  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock };
+  const purchase = await loadPurchase(cid);
+  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase };
 }
 
 /** id maps between the board's data and the cloud's, both ways */
@@ -107,6 +108,7 @@ export function inject(state, c, userId) {
   }));
   const notifications = c.notes.map((n) => ({ id: 'cn' + n.id, cloud: true, to: userId, event: n.event, text: n.text, docId: n.doc_id || undefined,
     at: new Date(n.at).toLocaleString('sv-SE', { timeZone: 'Asia/Kathmandu' }).slice(0, 16), read: n.read }));
+  const purch = injectPurchase(state, c.purchase, m); // before the item list is made: its parts may add to it
   // stock per godown, from the cloud's vouchers
   const stockBy = new Map();
   c.stock.forEach((r) => { const it = m.item(r.item_id), g = m.godown(r.godown_id); if (!stockBy.has(it)) stockBy.set(it, {}); stockBy.get(it)[g] = (stockBy.get(it)[g] || 0) + r.qty / Q; });
@@ -133,6 +135,7 @@ export function inject(state, c, userId) {
     notifyOn: s.notify_on || state.notifyOn,
     company: { ...state.company, ownerDiscount: s.discount_limit != null ? Number(s.discount_limit) : state.company.ownerDiscount },
     salesCloud: true,
+    ...purch,
   };
 }
 
@@ -196,6 +199,7 @@ export function cloudActions(cid, reload) {
   const rpc = async (fn, args) => must(await sb().rpc(fn, args));
 
   return {
+    ...purchaseActions(cid, reload, { itemId, ledgerId, godownId }),
     saveDoc: async ({ state: s }, doc) => {
       if (!doc.partnerId) throw new Error('Pick a customer first');
       if (!doc.lines.length) throw new Error('Add at least one item');
@@ -243,51 +247,6 @@ export function cloudActions(cid, reload) {
       if (p.kind === 'out') await rpc('record_payment', { p: { company: cid, to_ledger_id: party, from_ledger_id: money, amount: Math.round(p.amount * 100), narration: 'Paid · ' + narration } });
       else await rpc('record_receipt', { p: { company: cid, party_ledger_id: party, into_ledger_id: money, amount: Math.round(p.amount * 100), narration: 'Received · ' + narration } });
       local.receipt(p); // the list on the business screens, and its toast
-      return null;
-    },
-    // the import flow's purchase entry (step 7) and return / shortage claim (step 8): stock and the entry go to the cloud
-    // first, then the business screens record them as before. The entry's lines are the ones the board's journal shows.
-    postEntry: async ({ state: s, user, local }, id, e) => {
-      if (!['Owner', 'Supervisor'].includes(user.role)) throw new Error('Only the owner or the supervisor can take stock in');
-      const imp = s.imports.find((x) => x.id === id);
-      if (!imp.costLocked) throw new Error('Lock the custom sheet first (step 5)');
-      if (imp.stage === 'Received') throw new Error('Purchase entry is already posted');
-      if (!e.billNo) throw new Error('Enter the vendor bill number');
-      const missing = imp.lines.filter((l) => e.received[l.itemId] == null || e.received[l.itemId] === '');
-      if (missing.length) throw new Error(`Enter the received quantity for ${missing.map((l) => s.items.find((i) => i.id === l.itemId)?.code).join(', ')} (0 if none came)`);
-      // what the board's journal will show once it's posted
-      const after = structuredClone(s), ai = after.imports.find((x) => x.id === id);
-      Object.assign(ai, { stage: 'Received', entry: { ...e }, godown: e.godown, receivedOn: e.date });
-      const row = journal(after).find((r) => r.ref === 'GRN ' + imp.no);
-      const L = landed(s, imp), gid = await godownId(s, e.godown), moves = [];
-      for (const r of L.rows) {
-        const q = Math.max(0, +e.received[r.itemId] || 0);
-        if (q) moves.push({ item_id: await itemId(s, r.itemId), godown_id: gid, qty: Math.round(q * Q), rate: Math.round(r.unit * 100), amount: Math.round(q * r.unit * 100) });
-      }
-      await rpc('post_purchase_doc', { p: { company: cid, base: 'purchase', ref: 'GRN ' + imp.no, date: e.date, vendor_ledger_id: await ledgerId(s, imp.supplierId),
-        narration: `Purchase entry ${imp.no} · bill ${e.billNo}`, lines: paisaLines(row.lines, 'Inventory'), moves } });
-      local.postEntry(id, e);
-      await reload();
-      return null;
-    },
-    postReturn: async ({ state: s, local }, id, r) => {
-      const imp = s.imports.find((x) => x.id === id);
-      if (imp.stage !== 'Received') throw new Error('Post the purchase entry before a return');
-      const lines = (r.lines || []).filter((l) => l.qty > 0);
-      if (!lines.length) throw new Error('Enter a quantity to return');
-      const no = 'PR-' + String(s.seq.PR || 1).padStart(4, '0');
-      const after = structuredClone(s), ai = after.imports.find((x) => x.id === id);
-      ai.returns = [...(ai.returns || []), { no, date: new Date().toISOString().slice(0, 10), lines, note: r.note || '', status: 'Claimed' }];
-      const row = journal(after).find((x) => x.ref === no);
-      const L = landed(s, imp), gid = await godownId(s, imp.godown), moves = [];
-      for (const l of lines.filter((x) => x.reason !== 'Short received')) {
-        const unit = L.rows.find((x) => x.itemId === l.itemId)?.unit || 0;
-        moves.push({ item_id: await itemId(s, l.itemId), godown_id: gid, qty: -Math.round(l.qty * Q), rate: Math.round(unit * 100), amount: Math.round(l.qty * unit * 100) });
-      }
-      await rpc('post_purchase_doc', { p: { company: cid, base: 'debit_note', ref: no, vendor_ledger_id: await ledgerId(s, imp.supplierId),
-        narration: `Purchase return ${no} against ${imp.no}${r.note ? ' · ' + r.note : ''}`, lines: paisaLines(row.lines, 'Inventory'), moves } });
-      local.postReturn(id, r);
-      await reload();
       return null;
     },
     saveNotifyOn: async (_, on) => { await rpc('save_sales_settings', { c: cid, p: { notify_on: on } }); return done('Notification settings saved'); },
