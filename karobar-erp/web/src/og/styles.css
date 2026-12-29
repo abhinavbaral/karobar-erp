@@ -579,3 +579,12 @@ input.invalid, select.invalid { border-color: var(--red) !important; box-shadow:
 
 .seg-add { display: inline-flex; gap: 6px; align-items: center; }
 .seg-add input { width: 160px; }
+
+/* Sales board search: parts and customers as you type */
+.sugwrap { position: relative; flex: 1; min-width: 260px; }
+.sugwrap .search { width: 100%; }
+.sug { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 4px); background: var(--card, #fff); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.12); max-height: 380px; overflow: auto; padding: 4px; }
+.sug-h { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 6px 10px 2px; }
+.sug-row { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; padding: 7px 10px; border-radius: 6px; cursor: pointer; font: inherit; color: inherit; }
+.sug-row:hover, .sug-row:focus { background: var(--hover, #f2f4f8); outline: none; }
+.sug-act { color: var(--accent, #012766); white-space: nowrap; }

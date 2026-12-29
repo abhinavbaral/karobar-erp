@@ -1,10 +1,11 @@
 // The business screens (Cockpit, Sales board, Purchase, Salesmen, Field sales) keep one store for the whole app.
 // This ties that store to the company that's open: each company has its own business data, a new company
 // starts blank, and a cloud company's data is loaded from and saved to Karobar cloud.
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore, makeDemo, STORE_KEY } from '@shared/store/store.jsx';
 import { useApp } from '../state/app.jsx';
 import * as cloud from './cloud.js';
+import { itemUsed } from '@shared/store/stock.js';
 
 let current = null; // the company the store's data belongs to right now (null = none, nothing is saved)
 let justLoaded = false; // the next save is the data we just loaded, not a change
@@ -39,14 +40,73 @@ function firstData(id) {
   return null; // blank
 }
 
+const r2 = (n) => Math.round((+n || 0) * 100) / 100;
+const same = (a, b) => Math.abs((+a || 0) - (+b || 0)) < 0.005;
+
+/** the books' items as the business screens see them, keyed by part no. (or the description when there's none) */
+function bookItems(book) {
+  const units = new Map(book.units().map((u) => [u.id, u.symbol]));
+  const groups = new Map(book.stockGroups().map((g) => [g.id, g.name]));
+  return book.stockItems().map((it) => ({
+    code: (it.alias || it.name).trim(), name: it.name, unit: units.get(it.unit_id) || 'pcs', group: it.group_id ? groups.get(it.group_id) || '' : '',
+    price: r2(it.selling_rate / 100), mrp: r2(it.mrp / 100), inr: r2(it.inr_rate / 100), cost: r2(it.landing_rate / 100),
+    openingQty: it.opening_qty / 1000, openingRate: it.opening_qty > 0 ? r2(it.opening_value / it.opening_qty * 10) : 0,
+  }));
+}
+
+/**
+ * One item master: Stock Items in the books and the parts on the Sales board and in Purchase stay matched by part no.
+ *   books → business screens: new parts appear, names and rates follow the books
+ *   business screens → books: a part made in Purchase or Sales is added to Stock Items
+ */
+function useItemSync(ready) {
+  const { book, version, showToast } = useApp();
+  const { state, actions } = useStore();
+  const timer = useRef(null);
+  useEffect(() => {
+    if (!ready || !book) return undefined;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      const fromBooks = bookItems(book);
+      const og = new Map(state.items.map((i) => [i.code.toLowerCase(), i]));
+      const changed = fromBooks.filter((b) => {
+        const it = og.get(b.code.toLowerCase());
+        if (!it) return true;
+        return it.name !== b.name || !same(it.price, b.price) || !same(it.mrp, b.mrp) || !same(it.inr, b.inr)
+          || (!itemUsed(state, it.id) && b.cost > 0 && !same(it.cost, b.cost));
+      });
+      if (changed.length) actions.syncBookItems(changed);
+      if (!book.can('stock.edit')) return;
+      const inBooks = new Set(fromBooks.map((b) => b.code.toLowerCase()));
+      const units = book.units(), pcs = units.find((u) => u.symbol === 'pcs') || units[0];
+      const ogUnit = (it) => (state.units || []).find((u) => u.id === it.unit)?.symbol || it.unit;
+      const missing = state.items.filter((i) => i.code && i.name && !inBooks.has(i.code.toLowerCase()));
+      if (!missing.length) return;
+      try {
+        book.saveStockItems(missing.map((i) => ({
+          name: i.name.trim(), alias: i.code.trim(), unit_id: (units.find((u) => u.symbol.toLowerCase() === String(ogUnit(i)).toLowerCase()) || pcs).id,
+          selling_rate: Math.round((+i.price || 0) * 100), mrp: Math.round((+i.mrp || 0) * 100), inr_rate: Math.round((+i.inr || 0) * 100),
+          landing_rate: Math.round((+i.cost || 0) * 100) || 0,
+        })));
+      } catch (e) {
+        showToast(`Couldn’t add ${missing.length} part${missing.length > 1 ? 's' : ''} to Stock Items: ${e.rows?.[0]?.message || e.message}`, 'warn');
+      }
+    }, 700);
+    return () => clearTimeout(timer.current);
+  }, [ready, book, version, state.items]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
 export function OgCompanyBridge() {
   const { meta, showToast } = useApp();
   const { replace } = useStore();
   const id = meta?.id || null;
+  const [ready, setReady] = useState(false);
+  useItemSync(ready);
 
   useEffect(() => {
     let gone = false;
     current = null;
+    setReady(false);
     if (!id) return undefined;
     (async () => {
       let data;
@@ -64,6 +124,7 @@ export function OgCompanyBridge() {
       current = id;
       justLoaded = cloud.isCloudId(id) && !!data;
       replace(data);
+      setReady(true);
     })();
     return () => { gone = true; current = null; };
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps

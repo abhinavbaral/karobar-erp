@@ -128,6 +128,7 @@ function SalesBoard({ go }) {
   const roleDef = { Store: 'pack', Billing: 'bill', Supervisor: 'approve' }[user.role] || ''
   const blank = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: mainGodown(s).id, lines: [], note: '' })
   const [filter, setFilter] = useState({ 'pending-owner': 'approve', 'to-bill': 'bill', 'to-pick': 'pack' }[init] ?? roleDef)
+  const [sug, setSug] = useState(false)
   const [tab, setTab] = useState('active'), [q, setQ] = useState(''), [sm, setSm] = useState(''), [rt, setRt] = useState(''), [show, setShow] = useState(40), [kind, setKind] = useState('sales')
   const [edit, setEdit] = useState(() => init === 'new-so' ? withCustomer(s, blank('SO'), takeOrderFor()) : init === 'new-inv' && canInvoice(user.role) ? blank('INV') : null)
   const [open, setOpen] = useState(() => takeIntentPrefix('open:') || takePushOpen()), [ret, setRet] = useState(null), [openList, setOpenList] = useState(false)
@@ -158,6 +159,15 @@ function SalesBoard({ go }) {
     .sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no))
   const pickTab = t => { setTab(t); setShow(40); if (t !== 'all') setKind('sales') }
 
+  // the search box suggests parts (start an order with one) and customers (show their sales)
+  const sugs = useMemo(() => {
+    const ql = q.trim().toLowerCase()
+    if (!ql) return { items: [], customers: [] }
+    const items = s.items.filter(i => i.code.toLowerCase().includes(ql) || i.name.toLowerCase().includes(ql))
+      .sort((a, b) => (b.code.toLowerCase().startsWith(ql) - a.code.toLowerCase().startsWith(ql)) || a.code.localeCompare(b.code)).slice(0, 8)
+    const customers = visibleCustomers(s, user).filter(p => p.name.toLowerCase().includes(ql)).slice(0, 5)
+    return { items, customers }
+  }, [q, s.items, s.partners])
   return <div className="page">
     <div className="ph">
       <div><h1>Sales</h1></div>
@@ -169,7 +179,17 @@ function SalesBoard({ go }) {
     <div className="stats">{tiles.map(([k, l, n, sub, tone, subTone]) => <button key={k} className={'stat click' + (filter === k ? ' sel' : '') + (subTone ? ' ' + subTone : '')} aria-pressed={filter === k} onClick={() => { setFilter(filter === k ? '' : k); pickTab('active') }}>
       <span className="lab">{l}</span><b style={tone ? { color: 'var(--warn)' } : undefined}>{n}</b><small>{sub} · details</small></button>)}</div>
     <div className="filters salefilters">
-      <Search value={q} onChange={v => { setQ(v); setShow(40) }} placeholder="Order, invoice, customer, salesman or part no" />
+      <div className="sugwrap" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setSug(false) }} onFocus={() => setSug(true)}>
+        <Search value={q} onChange={v => { setQ(v); setShow(40); setSug(true) }} placeholder="Order, invoice, customer, salesman or part no" />
+        {sug && sugs.items.length + sugs.customers.length > 0 && <div className="sug" role="listbox" aria-label="Matching parts and customers">
+          {sugs.items.length > 0 && <div className="sug-h">Parts</div>}
+          {sugs.items.map(it => <button type="button" key={it.id} className="sug-row" onMouseDown={e => e.preventDefault()} onClick={() => { setSug(false); if (canCreate) setEdit({ ...blank('SO'), lines: [{ itemId: it.id, qty: 1, price: +it.price > 0 ? it.price : '', disc: 0 }] }); else setQ(it.code) }}>
+            <b>{it.code}</b><span>{it.name}</span><small className="muted">{totalStock(it)} in stock{+it.price > 0 ? ' · ' + rs(it.price) : ' · no selling rate'}</small>{canCreate && <small className="sug-act">New order →</small>}</button>)}
+          {sugs.customers.length > 0 && <div className="sug-h">Customers</div>}
+          {sugs.customers.map(c => <button type="button" key={c.id} className="sug-row" onMouseDown={e => e.preventDefault()} onClick={() => { setSug(false); setQ(c.name) }}>
+            <b>{c.name}</b><span className="muted">{c.town || ''}</span><small className="sug-act">Show their sales</small></button>)}
+        </div>}
+      </div>
       {user.role !== 'Salesman' && <label>Salesman<select value={sm} onChange={e => setSm(e.target.value)}><option value="">All salesmen</option>{salesmen.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>}
       {(s.routes || []).length > 0 && <label>Route<select value={rt} onChange={e => setRt(e.target.value)}><option value="">All routes</option>{s.routes.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
     </div>

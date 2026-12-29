@@ -751,6 +751,27 @@ function makeActions(run, user) {
       return [added && `${added} part${added > 1 ? 's' : ''} added to ${imp.no}`, updated && `${updated} updated`, made && `${made} new stock item${made > 1 ? 's' : ''} created`, stored && !made && 'saved to the item master (not on the order — no qty)', stored && made && 'not put on the order (no qty)'].filter(Boolean).join(' · ')
     }),
     // Inventory → Stock creation: make parts and set INR rate, landing rate, selling rate and MRP, many rows at once. No stock moves here.
+    // the books' Stock Items → this store's items, matched by part no.: one item master for books, sales and purchase.
+    // Rates and names follow the books; unit and cost only while the part has no stock moves here. No toast, no log line.
+    syncBookItems: (list) => run('Items', s => {
+      const units = unitList(s), pcs = units.find(u => u.symbol === 'pcs') || units[0]
+      for (const b of list) {
+        const unit = (units.find(u => u.symbol.toLowerCase() === String(b.unit || '').toLowerCase()) || pcs).id
+        const grp = b.group ? (s.stockGroups || []).find(g => g.name.toLowerCase() === b.group.toLowerCase()) : null
+        const it = s.items.find(i => i.code.toLowerCase() === b.code.toLowerCase())
+        try {
+          if (it) {
+            Object.assign(it, { name: b.name, inr: b.inr, price: b.price, mrp: b.mrp })
+            if (grp) Object.assign(it, { groupId: grp.id, cat: grp.name })
+            if (!itemUsed(s, it.id)) { it.unit = unit; if (b.cost) it.cost = b.cost }
+          } else {
+            saveOneItem(s, { code: b.code, name: b.name, unit, groupId: grp?.id || '', inr: b.inr, price: b.price, mrp: b.mrp, cost: b.cost, reorder: 0,
+              opening: b.openingQty > 0 ? { qty: b.openingQty, rate: b.openingRate, godown: mainGodown(s).id } : null })
+          }
+        } catch { /* a part this store can't take (e.g. a unit's decimals): left out, the rest go on */ }
+      }
+      return QUIET
+    }),
     saveStockCreation: (rows) => run('Saved', s => {
       let made = 0, upd = 0
       rows.forEach((r, k) => {
