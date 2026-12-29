@@ -622,3 +622,4 @@ table.copy-list tr.edited { background: #fbf8ec; }
 .items-scroll { overflow-x: auto; }
 .items-scroll table.grid { min-width: 760px; }
 .items-scroll td.num { white-space: nowrap; }
+.sheet-ticks { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 6px 0; }

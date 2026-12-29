@@ -25,18 +25,23 @@ const HEADINGS = {
 const RATES = [['inr_rate', 'INR rate'], ['landing_rate', 'Landing rate'], ['selling_rate', 'Selling rate'], ['mrp', 'MRP']];
 const key = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-async function readSheet(file) {
+/** every sheet of the workbook that has a heading row with a Name or Part no. column */
+async function readSheets(file) {
   const XLSX = await import('xlsx');
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
-  const ws = wb.Sheets[wb.SheetNames[0]];
-  const grid = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
-  // the heading row is the first row that has a name or part no. column
-  const at = grid.findIndex((r) => r.some((c) => HEADINGS.name.includes(key(c)) || HEADINGS.alias.includes(key(c))));
-  if (at < 0) throw new Error('No heading row found. The sheet needs a Name or Part no. column.');
-  const cols = {};
-  grid[at].forEach((c, i) => { for (const [f, names] of Object.entries(HEADINGS)) if (cols[f] == null && names.includes(key(c))) cols[f] = i; });
-  const rows = grid.slice(at + 1).map((r, i) => ({ line: at + i + 2, cells: r })).filter((r) => r.cells.some((c) => String(c).trim() !== ''));
-  return { cols, rows };
+  const sheets = [];
+  for (const sheetName of wb.SheetNames) {
+    const grid = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { header: 1, defval: '', raw: true });
+    // the heading row is the first row that has a name or part no. column
+    const at = grid.findIndex((r) => r.some((c) => HEADINGS.name.includes(key(c)) || HEADINGS.alias.includes(key(c))));
+    if (at < 0) continue;
+    const cols = {};
+    grid[at].forEach((c, i) => { for (const [f, names] of Object.entries(HEADINGS)) if (cols[f] == null && names.includes(key(c))) cols[f] = i; });
+    const rows = grid.slice(at + 1).map((r, i) => ({ sheet: sheetName, line: at + i + 2, cells: r, cols })).filter((r) => r.cells.some((c) => String(c).trim() !== ''));
+    if (rows.length) sheets.push({ name: sheetName, rows });
+  }
+  if (!sheets.length) throw new Error('No sheet has a heading row with a Name or Part no. column.');
+  return sheets;
 }
 
 export async function downloadItemTemplate(book) {
@@ -50,7 +55,7 @@ export async function downloadItemTemplate(book) {
 }
 
 // turn the sheet into rows saveStockItems takes, each with what it will do or why it can't
-function plan(book, { cols, rows }, opt) {
+function plan(book, rows, opt, manySheets) {
   const items = book.stockItems();
   const byAlias = new Map(items.filter((i) => i.alias).map((i) => [i.alias.toLowerCase(), i]));
   const byName = new Map(items.map((i) => [i.name.toLowerCase(), i]));
@@ -62,8 +67,9 @@ function plan(book, { cols, rows }, opt) {
   const noPartNo = new Map(items.filter((i) => !i.alias).map((i) => [i.name.toLowerCase(), 'an item already in the books']));
   const anyName = new Map(items.map((i) => [i.name.toLowerCase(), 'an item already in the books']));
   const newGroups = new Set();
-  const out = rows.map(({ line, cells }) => {
+  const out = rows.map(({ sheet, line: n, cells, cols }) => {
     const get = (f) => (cols[f] == null ? '' : String(cells[cols[f]] ?? '').trim());
+    const line = manySheets ? `${sheet} · ${n}` : String(n);
     const r = { line, problems: [] };
     const alias = get('alias');
     const name = get('name') || alias;
@@ -71,7 +77,7 @@ function plan(book, { cols, rows }, opt) {
     const was = alias ? byAlias.get(alias.toLowerCase()) || null : (name && byName.get(name.toLowerCase())) || null;
     if (!name) r.problems.push('no name or part no.');
     const dup = (alias || name).toLowerCase();
-    if (dup && seen.has(dup)) r.problems.push(`same ${alias ? 'part no.' : 'item'} as line ${seen.get(dup)}`); else if (dup) seen.set(dup, line);
+    if (dup && seen.has(dup)) r.problems.push(`same ${alias ? 'part no.' : 'item'} as ${manySheets ? '' : 'line '}${seen.get(dup)}`); else if (dup) seen.set(dup, line);
     if (name && !was) {
       const key = name.toLowerCase();
       if (!alias && anyName.has(key)) r.problems.push(`no part no., and the description is already used by ${anyName.get(key)}`);
@@ -127,7 +133,9 @@ function plan(book, { cols, rows }, opt) {
     const sell = row.selling_rate ?? was?.selling_rate ?? 0, mrp = row.mrp ?? was?.mrp ?? 0;
     if (mrp && sell > mrp) r.problems.push('selling rate is above the MRP');
     r.row = row;
-    r.action = r.problems.length ? 'skip' : was ? 'update' : 'new';
+    // a row that matches what's already in the books (a sheet imported before) changes nothing
+    const same = was && !r.problems.length && Object.entries(row).every(([k, v]) => k === 'groupName' ? false : v === undefined || (k === 'opening_fx' ? Number(was[k]) === Number(v) : was[k] === v || (was[k] ?? '') === v));
+    r.action = r.problems.length ? 'skip' : same ? 'same' : was ? 'update' : 'new';
     r.show = { inr: row.inr_rate ?? was?.inr_rate, landing: row.landing_rate ?? was?.landing_rate, selling: sell, mrp };
     return r;
   });
@@ -145,16 +153,18 @@ export function ItemImportBody({ onDone, onCancel }) {
   const [file, setFile] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
-  const p = useMemo(() => (file ? plan(book, file.sheet, opt) : null), [book, file, opt]);
+  const [use, setUse] = useState({}); // sheet name -> ticked
+  const chosen = file ? file.sheets.filter((s) => use[s.name] !== false) : [];
+  const p = useMemo(() => (file ? plan(book, chosen.flatMap((s) => s.rows), opt, file.sheets.length > 1) : null), [book, file, opt, use]); // eslint-disable-line react-hooks/exhaustive-deps
   const count = (a) => (p ? p.rows.filter((r) => r.action === a).length : 0);
-  const missing = file ? ['name', 'alias'].every((f) => file.sheet.cols[f] == null) : false;
+  const missing = false;
   const pick = async (f) => {
     if (!f) return;
     setErr(''); setBusy(true);
     try {
-      const sheet = await readSheet(f);
-      if (!sheet.rows.length) throw new Error('The sheet has headings but no rows.');
-      setFile({ name: f.name, sheet });
+      const sheets = await readSheets(f);
+      setUse({});
+      setFile({ name: f.name, sheets });
     } catch (e) { setFile(null); setErr(e.message); } finally {
       setBusy(false);
       if (input.current) input.current.value = '';
@@ -162,7 +172,7 @@ export function ItemImportBody({ onDone, onCancel }) {
   };
   const run = () => {
     setErr('');
-    const ok = p.rows.filter((r) => r.action !== 'skip');
+    const ok = p.rows.filter((r) => r.action === 'new' || r.action === 'update');
     try {
       // groups the sheet names that don't exist yet are made first, at the top level
       const made = new Map();
@@ -173,14 +183,14 @@ export function ItemImportBody({ onDone, onCancel }) {
       setFile(null);
       onDone?.(res);
     } catch (e) {
-      const lines = e.rows?.map((x) => `Line ${ok[x.row].line}: ${x.message}`);
+      const lines = e.rows?.map((x) => `${file.sheets.length > 1 ? '' : 'Line '}${ok[x.row].line}: ${x.message}`);
       setErr(lines ? `${e.message} ${lines.slice(0, 5).join(' · ')}` : e.message);
     }
   };
   const m = (v) => (v ? money(v) : '');
   return (
     <div className="item-import">
-      <p className="muted small">An Excel (.xlsx) or CSV sheet with a heading row: <b>Name</b>, <b>Part no</b>, Group, Unit, INR rate, Landing rate, Selling rate, MRP. Only Name or Part no is needed. A row with a part no. or name that already exists updates that item; an empty cell leaves its value as it is. Opening qty and Opening rate (with a Currency column, or the currency picked here) bring in opening stock; the value goes into the books in NPR. 5,000 rows import in one go.</p>
+      <p className="muted small">An Excel (.xlsx) or CSV file; every sheet with a heading row is read (untick any you don't want). Columns: <b>Name</b>, <b>Part no</b>, Group, Unit, INR rate, Landing rate, Selling rate, MRP. Only Name or Part no is needed. A row with a part no. or name that already exists updates that item; an empty cell leaves its value as it is. Opening qty and Opening rate (with a Currency column, or the currency picked here) bring in opening stock; the value goes into the books in NPR. 5,000 rows import in one go.</p>
       <div className="toolbar">
         <button className="ghost" onClick={() => input.current?.click()} disabled={busy}>{busy ? 'Reading…' : file ? 'Choose another file' : 'Choose file'}</button>
         <button className="ghost" onClick={() => downloadItemTemplate(book)}>Download template</button>
@@ -193,19 +203,27 @@ export function ItemImportBody({ onDone, onCancel }) {
         <input ref={input} type="file" accept=".xlsx,.xls,.csv" hidden onChange={(e) => pick(e.target.files?.[0])} aria-label="Stock items file" />
       </div>
       {missing && <p className="error">The sheet needs a Name or Part no. column.</p>}
+      {file && file.sheets.length > 1 && (
+        <div className="sheet-ticks small">
+          <span className="muted">Sheets:</span>
+          {file.sheets.map((s) => (
+            <label key={s.name} className="inline"><input type="checkbox" checked={use[s.name] !== false} onChange={(e) => setUse({ ...use, [s.name]: e.target.checked })} /> {s.name} <span className="muted">({s.rows.length} rows)</span></label>
+          ))}
+        </div>
+      )}
       {p && !missing && (
         <>
-          <p className="small"><b>{count('new')}</b> new · <b>{count('update')}</b> to update{count('skip') ? <> · <b className="neg">{count('skip')}</b> skipped</> : null}
+          <p className="small"><b>{count('new')}</b> new · <b>{count('update')}</b> to update{count('same') ? <> · <b>{count('same')}</b> already up to date</> : null}{count('skip') ? <> · <b className="neg">{count('skip')}</b> skipped</> : null}
             {p.newGroups.length > 0 && <span className="muted"> · new groups: {p.newGroups.join(', ')}</span>}</p>
           <div className="import-preview" style={{ maxHeight: 360, overflow: 'auto' }}>
             <table className="grid">
               <thead><tr><th>Line</th><th>Item</th><th /><th className="num">INR ₹</th><th className="num">Landing</th><th className="num">Selling</th><th className="num">MRP</th><th>Opening</th></tr></thead>
               <tbody>
                 {p.rows.slice(0, 300).map((r) => (
-                  <tr key={r.line} className={r.action === 'skip' ? 'muted' : ''}>
+                  <tr key={r.line} className={r.action === 'skip' || r.action === 'same' ? 'muted' : ''}>
                     <td className="muted">{r.line}</td>
                     <td>{r.label}{r.row.alias && r.row.alias !== r.label && <span className="muted small"> · {r.row.alias}</span>}</td>
-                    <td>{r.action === 'skip' ? <span className="neg small">{r.problems.join('; ')}</span> : <><span className={`badge ${r.action === 'new' ? '' : 'warn'}`}>{r.action === 'new' ? 'new' : 'update'}</span></>}</td>
+                    <td>{r.action === 'skip' ? <span className="neg small">{r.problems.join('; ')}</span> : r.action === 'same' ? <span className="small">up to date</span> : <span className={`badge ${r.action === 'new' ? '' : 'warn'}`}>{r.action === 'new' ? 'new' : 'update'}</span>}</td>
                     <td className="num">{m(r.show.inr)}</td><td className="num">{m(r.show.landing)}</td><td className="num">{m(r.show.selling)}</td><td className="num">{m(r.show.mrp)}</td><td className="small muted">{r.opening || ''}</td>
                   </tr>
                 ))}
@@ -219,7 +237,7 @@ export function ItemImportBody({ onDone, onCancel }) {
       <div className="actions">
         {onCancel && <button className="ghost" onClick={onCancel}>Cancel</button>}
         <button className="primary" disabled={!p || missing || !(count('new') + count('update'))} onClick={run}>
-          Import {p ? count('new') + count('update') : ''} item{p && count('new') + count('update') === 1 ? '' : 's'}{count('skip') ? ` (skip ${count('skip')})` : ''}
+          {p && !(count('new') + count('update')) ? 'Nothing new to import' : <>Import {p ? count('new') + count('update') : ''} item{p && count('new') + count('update') === 1 ? '' : 's'}{count('skip') ? ` (skip ${count('skip')})` : ''}</>}
         </button>
       </div>
     </div>
