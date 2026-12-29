@@ -94,6 +94,7 @@ export function inject(state, c, userId) {
       changes: (d.changes || []).map((x) => ({ ...x, itemId: m.item(x.item_id), from: x.from / Q, to: x.to / Q })) } : {}),
     ...(d.from_doc_id ? { baseId: d.from_doc_id } : {}), ...(d.so_id ? { soId: d.so_id } : {}),
     ...(d.kind === 'DC' ? { vehicle: d.vehicle, driver: d.driver } : {}),
+    ...(d.pay_mode === 'cash' ? { payMode: 'cash' } : {}),
     ...(d.valid_till ? { validTill: d.valid_till } : {}), ...(d.direct ? { direct: true } : {}), ...(d.req_no ? { reqNo: d.req_no } : {}),
   }));
   const stockReqs = c.reqs.map((q) => ({
@@ -113,6 +114,9 @@ export function inject(state, c, userId) {
   (state.moves || []).slice(since).forEach((mv) => { if (!stockBy.has(mv.itemId)) stockBy.set(mv.itemId, {}); stockBy.get(mv.itemId)[mv.godown] = (stockBy.get(mv.itemId)[mv.godown] || 0) + mv.qty; });
   const godowns = [...state.godowns.filter((g) => !g.cloudMade), ...m.extraGodowns];
   const items = [...state.items.filter((i) => !i.cloudMade), ...m.extraItems].map((i) => ({ ...i, stock: Object.fromEntries(godowns.map((g) => [g.id, stockBy.get(i.id)?.[g.id] || 0])) }));
+  // a cash invoice's receipt is posted in the cloud with it: show it among the receipts so the customer owes nothing on it
+  const cashPaid = c.docs.filter((d) => d.kind === 'INV' && d.pay_mode === 'cash' && d.total > 0).map((d) => ({
+    id: 'cp-' + d.id, no: d.no, cloud: true, kind: 'in', date: d.date, partnerId: m.partner(d.party_ledger_id), amount: d.total / 100, mode: 'Cash', ref: 'Cash sale ' + d.no, auto: true }));
   // the board's own sales documents from before the switch are kept aside, once
   const local = state.docs.filter((d) => SALES_KINDS.includes(d.kind) && !d.cloud && d.opening == null);
   const s = c.settings || {};
@@ -121,6 +125,7 @@ export function inject(state, c, userId) {
     salesArchive: state.salesArchive || (local.length ? local : undefined),
     docs: [...state.docs.filter((d) => !SALES_KINDS.includes(d.kind) || d.opening != null).filter((d) => !d.cloud), ...docs],
     stockReqs: [...(state.stockReqs || []).filter((q) => !q.cloud && !['out', 'back'].includes(q.kind)), ...stockReqs],
+    payments: [...(state.payments || []).filter((x) => !x.cloud), ...cashPaid],
     notifications: [...(state.notifications || []).filter((n) => !n.cloud), ...notifications],
     items, godowns, partners: [...state.partners.filter((p) => !p.cloudMade), ...m.extraPartners], salesCloudMoves: since,
     orderRoute: Array.isArray(s.order_route) && s.order_route[0]?.role && s.order_route[0].role !== 'supervisor' ? s.order_route : state.orderRoute,
@@ -135,7 +140,7 @@ export function stripCloud(state) {
   if (!state?.salesCloud) return state;
   // the same every time for the same business data, so a refresh of the sales never counts as a change to save
   return { ...state, docs: state.docs.filter((d) => !d.cloud), stockReqs: (state.stockReqs || []).filter((q) => !q.cloud),
-    notifications: (state.notifications || []).filter((n) => !n.cloud),
+    notifications: (state.notifications || []).filter((n) => !n.cloud), payments: (state.payments || []).filter((x) => !x.cloud),
     items: state.items.filter((i) => !i.cloudMade).map((i) => ({ ...i, stock: {} })),
     partners: state.partners.filter((p) => !p.cloudMade), godowns: state.godowns.filter((g) => !g.cloudMade) };
 }
@@ -203,7 +208,7 @@ export function cloudActions(cid, reload) {
       }
       const r = await rpc('sales_save', { p: { company: cid, kind: doc.kind, ...(doc.id && /^[0-9a-f-]{36}$/.test(doc.id) ? { id: doc.id } : {}),
         party_ledger_id: await ledgerId(s, doc.partnerId), salesman_id: await salesmanId(s, doc.salesmanId), godown_id: await godownId(s, doc.godown),
-        note: doc.note || '', ...(doc.validTill ? { valid_till: doc.validTill } : {}), lines } });
+        note: doc.note || '', pay_mode: doc.payMode === 'cash' ? 'cash' : 'credit', ...(doc.validTill ? { valid_till: doc.validTill } : {}), lines } });
       return done(r.message);
     },
     quoteToOrder: async (_, id) => done((await rpc('sales_quote_to_order', { qt: id })).message),
@@ -225,6 +230,19 @@ export function cloudActions(cid, reload) {
       await rpc('save_order_route', { c: cid, route: route.map((x, i) => ({ id: x.id || 'r' + Date.now().toString(36) + i, kind: x.kind, role: x.role, userId: '',
         editQty: !!x.editQty && x.kind !== 'bill', when: x.kind === 'review' ? (x.when || 'always') : 'always' })) });
       return done('Approval route saved — new orders follow it' + (named ? '. Steps for one named person go to everyone with that role for now.' : ''));
+    },
+    // money in from a customer / out to a vendor: posted in the cloud books first (so balances and the credit limit see it),
+    // then kept in the business screens' list as before
+    receipt: async ({ state: s, local }, p) => {
+      if (!p.partnerId || !(p.amount > 0)) throw new Error((p.kind === 'out' ? 'Vendor' : 'Customer') + ' and amount are required');
+      const bank = p.mode !== 'Cash' && (s.bankAccounts || []).find((b) => b.id === p.bankId);
+      const money = await rpc('ensure_bank_ledger', { c: cid, bname: bank ? bank.name : '' });
+      const party = await ledgerId(s, p.partnerId);
+      const narration = [p.mode, p.ref].filter(Boolean).join(' · ');
+      if (p.kind === 'out') await rpc('record_payment', { p: { company: cid, to_ledger_id: party, from_ledger_id: money, amount: Math.round(p.amount * 100), narration: 'Paid · ' + narration } });
+      else await rpc('record_receipt', { p: { company: cid, party_ledger_id: party, into_ledger_id: money, amount: Math.round(p.amount * 100), narration: 'Received · ' + narration } });
+      local.receipt(p); // the list on the business screens, and its toast
+      return null;
     },
     saveNotifyOn: async (_, on) => { await rpc('save_sales_settings', { c: cid, p: { notify_on: on } }); return done('Notification settings saved'); },
   };

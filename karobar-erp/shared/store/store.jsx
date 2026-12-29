@@ -245,8 +245,9 @@ export function StoreProvider({ children, initialState, initialUser, persist = w
   const actions = useMemo(() => {
     const a = makeActions(run, user)
     if (!overrides) return a
+    const local = { ...a } // an override can still do the local part after the cloud's
     for (const [k, fn] of Object.entries(overrides)) {
-      a[k] = (...args) => fn({ state: ref.current, user }, ...args)
+      a[k] = (...args) => fn({ state: ref.current, user, local }, ...args)
         .then(msg => { if (msg) setToast({ ok: true, text: msg }); return true })
         .catch(e => { setToast({ ok: false, text: e.message }); return false })
     }
@@ -288,6 +289,12 @@ function createPO(s, f) {
 
 const nextNo = (s, k) => k + '-' + String(s.seq[k]++).padStart(4, '0')
 
+// a cash sale: the receipt is made with the invoice, so the customer owes nothing on it
+function cashReceipt(s, inv) {
+  if (inv.payMode !== 'cash') return
+  const no = nextNo(s, 'RC'), amount = Math.round(docTotals(inv, s.company.vat).total * 100) / 100
+  s.payments.push({ id: no, no, kind: 'in', date: todayISO(), partnerId: inv.partnerId, amount, mode: 'Cash', ref: inv.no, auto: true })
+}
 // ── stock out / stock back / stock in ──────────────────────────────────────────
 // Store keeper's stock out (packing) and stock back (returns) wait for the supervisor, who can ask the owner.
 // The owner and supervisor post their own straight away; only they take stock in.
@@ -439,7 +446,7 @@ function makeActions(run, user) {
         if (short.length) throw new Error(`Not enough stock in ${d.godown} for ${short.map(l => s.items.find(i => i.id === l.itemId).code).join(', ')}`)
         d.no = nextNo(s, 'INV'); d.status = 'Invoiced'; d.direct = true
         d.lines.forEach(l => { const it = s.items.find(i => i.id === l.itemId); it.stock[d.godown] -= l.qty; s.moves.push({ date: d.date, itemId: it.id, godown: d.godown, qty: -l.qty, ref: d.no }) })
-        s.docs.push(d); return `Sales invoice ${d.no} raised; stock issued from ${godownName(s, d.godown)}`
+        s.docs.push(d); cashReceipt(s, d); return `Sales invoice ${d.no} raised; stock issued from ${godownName(s, d.godown)}${d.payMode === 'cash' ? ' — cash received' : ''}`
       }
       d.no = nextNo(s, d.kind); d.by = user.name
       if (d.kind === 'QT') d.status = 'Open'
@@ -513,6 +520,7 @@ function makeActions(run, user) {
       stamp(d, st.role, 'Invoiced', owner.trim())
       const no = nextNo(s, 'INV')
       s.docs.push({ ...structuredClone(dc), id: 'inv' + Date.now(), kind: 'INV', no, date: todayISO(), status: 'Invoiced', baseId: dc.id, soId: d.id, approvals: [], note: '' })
+      cashReceipt(s, s.docs[s.docs.length - 1])
       dc.status = 'Invoiced'; d.status = 'Invoiced'; d.step = null
       notify(s, [enteredId(d)], 'invoiced', `${d.no} is invoiced as ${no} — goods on challan ${dc.no}`, d.id)
       return `Sales invoice ${no} raised from challan ${dc.no}`
@@ -565,6 +573,7 @@ function makeActions(run, user) {
       if (at && !canActStep(user, at)) throw new Error(`Invoicing ${so.no} is for ${stepTitle(at).replace(/ invoices$/, '')}`)
       const no = nextNo(s, 'INV')
       s.docs.push({ ...structuredClone(dc), id: 'inv' + Date.now(), kind: 'INV', no, date: todayISO(), status: 'Invoiced', baseId: dc.id, soId: so?.id, approvals: [], note: '' })
+      cashReceipt(s, s.docs[s.docs.length - 1])
       dc.status = 'Invoiced'; if (so) { so.status = 'Invoiced'; so.step = null; stamp(so, at?.role || 'Billing', 'Invoiced'); notify(s, [enteredId(so)], 'invoiced', `${so.no} is invoiced as ${no} — goods on challan ${dc.no}`, so.id) }
       return `Sales invoice ${no} raised from challan ${dc.no}`
     }),

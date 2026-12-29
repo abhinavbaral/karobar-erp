@@ -349,7 +349,7 @@ function SalesDocs({ tab, setTab }) {
         <td><b>{d.no}</b></td><td>{fmtDate(d.date)}</td><td>{P[d.partnerId]?.name}<br /><small className="muted">{P[d.partnerId]?.town}</small></td>
         <td>{tab === 'DC' ? d.vehicle || '—' : tab === 'SR' ? s.docs.find(x => x.id === d.baseId)?.no : tab === 'QT' ? fmtDate(d.validTill) : userName(s, d.salesmanId) || '—'}</td>
         <td className="r">{rs(docTotals(d, v).total)}</td>
-        <td><Badge tone={STATUS_TONE[tab === 'QT' ? qtStatus(d) : d.status]}>{tab === 'QT' ? qtStatus(d) : tab === 'INV' && d.direct ? 'Direct' : d.status}</Badge>{tab === 'SO' && d.changes?.length > 0 && <> <Badge tone="warn">Qty changed</Badge></>}</td>
+        <td><Badge tone={STATUS_TONE[tab === 'QT' ? qtStatus(d) : d.status]}>{tab === 'QT' ? qtStatus(d) : tab === 'INV' && d.direct ? 'Direct' : d.status}</Badge>{tab === 'SO' && d.changes?.length > 0 && <> <Badge tone="warn">Qty changed</Badge></>}{d.payMode === 'cash' && <> <Badge>Cash</Badge></>}</td>
         <td className="r">{tab === 'SO' && (() => { const st = curStep(s, d), q = st?.kind === 'pack' && openReq(s, d.id)
             if (q) return <Badge tone="warn">{q.status === 'Pending Owner' ? 'Stock out with owner' : 'Stock out with supervisor'}</Badge>
             if (!canActStep(user, st, d)) return null
@@ -390,9 +390,12 @@ function DocEditor({ doc: init, onClose }) {
       </Field>
       <Field label={doc.kind === 'QT' ? 'Supply from' : 'Dispatch from'}><GodownSelect value={doc.godown} onChange={v => set({ godown: v })} /></Field>
       {doc.kind === 'QT' && <Field label="Valid till"><DateInput value={doc.validTill || ''} onChange={e => set({ validTill: e.target.value })} /></Field>}
+      {doc.kind !== 'QT' && <Field label="Sale" hint={doc.payMode === 'cash' ? 'Paid in cash when invoiced: a receipt is made with the invoice and no credit limit applies' : 'On credit: added to the customer’s balance'}>
+        <div className="seg" role="group" aria-label="Credit or cash sale">{[['credit', 'Credit'], ['cash', 'Cash']].map(([k, l]) => <button key={k} type="button" className={(doc.payMode || 'credit') === k ? 'on' : ''} onClick={() => set({ payMode: k })}>{l}</button>)}</div>
+      </Field>}
     </div>
     {cust && !cust.creditLimit && <div className="credit"><span>Balance <b>{rs(bal)}</b></span><span className="muted">No credit limit set for this customer</span></div>}
-    {cust && cust.creditLimit > 0 && <div className="credit">
+    {cust && cust.creditLimit > 0 && doc.payMode !== 'cash' && <div className="credit">
       <span>Balance <b>{rs(bal)}</b></span><span>Limit <b>{rs(cust.creditLimit)}</b></span>
       <span>Available <b className={cust.creditLimit - bal - t.total < 0 ? 'red' : ''}>{rs(cust.creditLimit - bal - t.total)}</b></span>
       <span className="meter"><i style={{ width: Math.min(100, (bal + t.total) / cust.creditLimit * 100) + '%' }} className={bal + t.total > cust.creditLimit ? 'over' : ''} /></span>
@@ -446,7 +449,7 @@ function DocView({ id, onClose, onEdit, onReturn, embed }) {
   const done = () => { setQty({}) }
 
   const Wrap = embed ? Panel : Drawer
-  return <Wrap wide title={`${label} ${d.no}`} sub={`${c?.name} · ${fmtDate(d.date)} · ${godownName(s, d.godown)}`} onClose={onClose}
+  return <Wrap wide title={`${label} ${d.no}`} sub={`${c?.name} · ${fmtDate(d.date)} · ${godownName(s, d.godown)}${d.payMode === 'cash' ? ' · Cash sale' : ''}`} onClose={onClose}
     foot={<>
       {d.kind === 'QT' && d.status === 'Open' && <><Btn onClick={() => onEdit(d)}>Edit</Btn><Btn kind="primary" onClick={() => actions.quoteToOrder(d.id)}>Convert to sales order</Btn></>}
       {d.kind === 'SO' && sreq && <span className="muted">{sreq.no} — packed by {sreq.by}, waiting for {sreq.status === 'Pending Owner' ? 'the owner' : 'the supervisor'} before stock leaves</span>}

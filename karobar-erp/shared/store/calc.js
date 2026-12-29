@@ -79,7 +79,7 @@ export function needsOwner(s, doc) {
   const maxDisc = Math.max(0, ...doc.lines.map(l => l.disc || 0))
   if (maxDisc > s.company.ownerDiscount) reasons.push(`Discount ${maxDisc}% is above the ${s.company.ownerDiscount}% limit`)
   const p = s.partners.find(x => x.id === doc.partnerId)
-  if (p?.creditLimit) {
+  if (p?.creditLimit && doc.payMode !== 'cash') { // a cash sale is paid when it's invoiced
     const after = customerBalance(s, p.id) + docTotals(doc, s.company.vat).total
     if (after > p.creditLimit) reasons.push(`Credit limit crossed: balance after order ${Math.round(after / 1000)}k vs limit ${Math.round(p.creditLimit / 1000)}k`)
   }
