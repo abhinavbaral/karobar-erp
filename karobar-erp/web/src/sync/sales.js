@@ -13,10 +13,10 @@ const must = ({ data, error }) => { if (error) throw new Error(error.message.rep
 const low = (x) => String(x || '').trim().toLowerCase();
 const Q = 1000; // quantities are thousandths in the cloud
 
-async function all(table, cols, cid, extra = (q) => q) {
+async function all(table, cols, cid, extra = (q) => q, orderBy = 'id') {
   const out = [];
   for (let from = 0; ; from += 1000) {
-    const page = must(await extra(sb().from(table).select(cols).eq('company_id', cid)).order('id').range(from, from + 999));
+    const page = must(await extra(sb().from(table).select(cols).eq('company_id', cid)).order(orderBy).range(from, from + 999));
     out.push(...page);
     if (page.length < 1000) return out;
   }
@@ -35,7 +35,8 @@ export async function loadSales(cid) {
     all('ledgers', 'id,name,og_id,kind', cid),
     all('godowns', 'id,name,is_main', cid),
     all('salesmen', 'id,name,phone', cid),
-    all('stock_on_hand', 'item_id,godown_id,qty', cid, (q) => q.neq('qty', 0)).catch(() => []),
+    // the stock view has no id column: it pages by item, then godown (a failed read here showed every part as 0 on the board)
+    all('stock_on_hand', 'item_id,godown_id,qty', cid, (q) => q.neq('qty', 0).order('item_id'), 'godown_id'),
   ]);
   const [purchase, money] = await Promise.all([loadPurchase(cid), loadMoney(cid)]);
   return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase, money };
