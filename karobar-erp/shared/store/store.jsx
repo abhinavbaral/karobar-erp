@@ -361,7 +361,12 @@ function makeActions(run, user) {
   // move to step i, skipping steps set to "only when over limits" when the order is within them
   const goStep = (s, d, i) => {
     const R = routeOf(s, d)
-    while (i < R.length - 1 && R[i].when === 'flagged' && !needsOwner(s, d).length) { d.approvals.push({ step: R[i].role, by: 'System', at: todayISO() + ' ' + nowHM(), action: 'Skipped', note: 'Within credit limit and discount' }); i++ }
+    // the owner approves an order once: a later owner step (after packing) is passed when the owner has already approved it
+    const ownerOk = () => d.approvals.some(a => a.action === 'Approved' && (a.step === 'Owner' || a.role === 'Owner'))
+    while (i < R.length - 1 && ((R[i].when === 'flagged' && !needsOwner(s, d).length) || (R[i].kind === 'review' && R[i].role === 'Owner' && ownerOk()))) {
+      const flagged = R[i].when === 'flagged' && !needsOwner(s, d).length
+      d.approvals.push({ step: R[i].role, by: 'System', at: todayISO() + ' ' + nowHM(), action: 'Skipped', note: flagged ? 'Within credit limit and discount' : 'Already approved by the owner' }); i++
+    }
     d.step = i; d.status = stepStatus(R[i])
     const st = R[i], c = s.partners.find(p => p.id === d.partnerId)?.name
     notify(s, whoFor(s, st), 'step', `${d.no} for ${c} is waiting for you to ${st.kind === 'pack' ? 'pack' : st.kind === 'bill' ? 'invoice' : 'approve'} — Rs ${Math.round(docTotals(d, s.company.vat).total).toLocaleString('en-IN')}`, d.id)
