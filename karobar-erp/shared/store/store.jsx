@@ -366,6 +366,16 @@ function makeActions(run, user) {
     const st = R[i], c = s.partners.find(p => p.id === d.partnerId)?.name
     notify(s, whoFor(s, st), 'step', `${d.no} for ${c} is waiting for you to ${st.kind === 'pack' ? 'pack' : st.kind === 'bill' ? 'invoice' : 'approve'} — Rs ${Math.round(docTotals(d, s.company.vat).total).toLocaleString('en-IN')}`, d.id)
   }
+  // the person entering an order doesn't ask themselves: the approval steps at the start of the route that are theirs
+  // (every one for the owner, their own role's for a supervisor) are approved as they enter it
+  const passOwnApprovals = (s, d) => {
+    const R = routeOf(s, d)
+    while (d.step != null && R[d.step]?.kind === 'review' && (user.role === 'Owner' || R[d.step].role === user.role)) {
+      stamp(d, R[d.step].role, 'Approved', user.role === 'Owner' && R[d.step].role !== 'Owner' ? 'entered by the owner' : 'entered by ' + user.role.toLowerCase())
+      if (d.step >= R.length - 1) break
+      goStep(s, d, d.step + 1)
+    }
+  }
   // qty edits at a step: every change is noted with who made it and who set the old figure
   const applyQty = (s, d, qty, st) => {
     let n = 0
@@ -407,16 +417,17 @@ function makeActions(run, user) {
       }
       d.no = nextNo(s, d.kind); d.by = user.name
       if (d.kind === 'QT') d.status = 'Open'
-      else { d.route = structuredClone(orderRoute(s)); d.changes = []; goStep(s, d, 0) }
+      else { d.route = structuredClone(orderRoute(s)); d.changes = []; goStep(s, d, 0); passOwnApprovals(s, d) }
       s.docs.push(d)
+      if (d.kind === 'SO' && d.approvals.length) return `Sales order ${d.no} created and approved; now: ${d.status}`
       return (d.kind === 'QT' ? 'Quotation ' : 'Sales order ') + d.no + ' created'
     }),
     quoteToOrder: (id) => run('Converted', s => {
       const q = s.docs.find(d => d.id === id); q.status = 'Converted'
       const no = nextNo(s, 'SO')
       const so = { ...structuredClone(q), id: 'so' + Date.now(), kind: 'SO', no, date: todayISO(), baseId: q.id, approvals: [], validTill: undefined, by: user.name, route: structuredClone(orderRoute(s)), changes: [] }
-      goStep(s, so, 0); s.docs.push(so)
-      return `${q.no} copied to ${no}`
+      goStep(s, so, 0); passOwnApprovals(s, so); s.docs.push(so)
+      return `${q.no} copied to ${no}${so.approvals.length ? ' and approved; now: ' + so.status : ''}`
     }),
     approve: (id, extra = {}) => run('Approved', s => {
       const d = s.docs.find(x => x.id === id), st = curStepOf(s, d), r = user.role

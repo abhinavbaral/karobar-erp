@@ -3,6 +3,7 @@
 // starts blank, and a cloud company's data is loaded from and saved to Karobar cloud.
 import { useEffect, useRef, useState } from 'react';
 import { useStore, makeDemo, STORE_KEY } from '@shared/store/store.jsx';
+import { USERS } from '@shared/store/seed.js';
 import { useApp } from '../state/app.jsx';
 import * as cloud from './cloud.js';
 import { itemUsed } from '@shared/store/stock.js';
@@ -96,9 +97,12 @@ function useItemSync(ready) {
   }, [ready, book, version, state.items]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
+// the signed-in person's Karobar cloud role → who the business screens act as
+const ROLE_OF = { owner: 'Owner', supervisor: 'Supervisor', accountant: 'Accountant', billing: 'Billing', store: 'Store', salesman: 'Salesman' };
+
 export function OgCompanyBridge() {
   const { meta, showToast } = useApp();
-  const { replace } = useStore();
+  const { replace, setUserId } = useStore();
   const id = meta?.id || null;
   const [ready, setReady] = useState(false);
   useItemSync(ready);
@@ -125,6 +129,12 @@ export function OgCompanyBridge() {
       justLoaded = cloud.isCloudId(id) && !!data;
       replace(data);
       setReady(true);
+      if (cloud.isCloudId(id)) {
+        cloud.myRole(id).then((r) => {
+          const u = USERS.find((x) => x.role === ROLE_OF[r]);
+          if (u && !gone) setUserId(u.id);
+        }).catch(() => { /* offline: keeps the last person */ });
+      }
     })();
     return () => { gone = true; current = null; };
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps

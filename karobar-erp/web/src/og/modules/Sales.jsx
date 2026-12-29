@@ -375,7 +375,7 @@ function DocEditor({ doc: init, onClose }) {
   const setLine = (i, p) => setDoc(d => ({ ...d, lines: d.lines.map((l, j) => j === i ? { ...l, ...p } : l) }))
   const found = q.length > 1 ? s.items.filter(i => (i.code + ' ' + i.name + ' ' + i.brand + ' ' + i.fits).toLowerCase().includes(q.toLowerCase())).slice(0, 8) : []
   const add = it => { if (!doc.lines.some(l => l.itemId === it.id)) set({ lines: [...doc.lines, { itemId: it.id, qty: 1, price: +it.price > 0 ? it.price : '', disc: 0, ...(it.vatRate != null ? { vat: +it.vatRate / 100 } : {}) }] }); setQ('') }
-  const verb = { QT: 'Save quotation', SO: 'Submit for approval', INV: 'Raise invoice' }[doc.kind]
+  const verb = { QT: 'Save quotation', SO: user.role === 'Owner' ? 'Save order' : 'Submit for approval', INV: 'Raise invoice' }[doc.kind]
 
   return <Drawer wide title={(doc.id ? 'Edit ' : 'New ') + NAME[doc.kind]} sub={doc.kind === 'INV' ? 'Direct invoice — stock leaves the godown now, no order or challan' : doc.no} onClose={onClose}
     foot={<><span className="tot">Total incl. VAT <b>{rs2(t.total)}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.saveDoc(doc) && onClose()}>{verb}</Btn></>}>

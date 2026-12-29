@@ -26,13 +26,21 @@ const ROUTE = {
   imports: ['og-purchase'], purchase: ['og-purchase'], salesmen: ['og-salesmen'], 'salesman-new': ['og-salesman-new'],
   field: ['og-field'], reports: ['og-reports'], 'stock-create': ['og-stockcreate'],
   // pages the books already cover here
-  transactions: ['daybook'], finance: ['tb'], inventory: ['stocksummary'], settings: ['company'],
+  transactions: ['daybook'], accounts: ['daybook'], finance: ['tb'], inventory: ['stocksummary'], settings: ['company'],
+};
+// a quick link with an intent that has its own screen here: Record receipt opens a receipt voucher, and so on
+const BY_INTENT = {
+  'transactions:receipt': ['voucher', { type: 'receipt' }],
+  'transactions:payment': ['voucher', { type: 'payment' }],
+  'imports:new-expense': ['og-purchase', { start: 'expenses' }],
+  'inventory:new-item': ['inventory', { tab: 'items' }],
+  'inventory:low-stock': ['stocksummary'],
 };
 
 function useGo() {
   const { nav, showToast } = useApp();
   return (id, intent) => {
-    const r = ROUTE[id];
+    const r = BY_INTENT[`${id}:${intent}`] || ROUTE[id];
     if (!r) { showToast('That page is in the web app', 'warn'); return; }
     setIntent(intent || null);
     if (r[0] === 'home') nav.home();
