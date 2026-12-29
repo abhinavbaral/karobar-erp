@@ -1,425 +1,513 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { getSQL } from '../db/sql.js';
-import { Book, BookError } from '../db/book.js';
-import { Vault, VaultError, isVault, userKeyId, RECOVERY_ID, newRecoveryKey } from '../lib/vault.js';
-import { createDemoBook } from '../db/demo.js';
-import * as storage from '../lib/storage.js';
-import { fyOf, fyRange, todayIso } from '../lib/nepdate.js';
-import * as cloud from '../sync/cloud.js';
+import { Logo } from './components/Logo.jsx';
+import { MultiItems, CopyAllocation } from './screens/InventoryInfo.jsx';
+import { Component, useEffect, useMemo, useRef, useState } from 'react';
+import { AppProvider, useApp, IS_DEMO } from './state/app.jsx';
+import { useHotkeys } from './components/keys.js';
+import { Modal, Kbd, DateInput } from './components/ui.jsx';
+import Companies from './screens/Companies.jsx';
+import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgPortal } from './og/OgPages.jsx';
+import { OgCompanyBridge } from './sync/ogBridge.jsx';
+import { CloudChip } from './sync/CloudUI.jsx';
+import Voucher from './screens/Voucher.jsx';
+import { DayBook, LedgerStatement, TrialBalance, ProfitLoss, BalanceSheet } from './screens/Reports.jsx';
+import { Ledgers, LedgerEdit, Groups, Stock, Company } from './screens/Masters.jsx';
+import Import from './screens/Import.jsx';
+import { CashBankBook, MonthlySummary, RatioAnalysis, Registers, Outstandings, MultiPrint, OrdersOutstanding } from './screens/MoreReports.jsx';
+import { printScreen } from './print/printer.js';
+import { ButtonBar } from './components/ButtonBar.jsx';
+import { VoucherTypes, MultiLedgers, MultiGroups } from './screens/AccountsInfo.jsx';
+import { InventoryMasters, StockSummary, ItemVouchers, GodownSummary } from './screens/Inventory.jsx';
+import Currencies from './screens/Currencies.jsx';
+import { VOUCHER_TYPES } from './db/schema.js';
+import { SCREEN_NEEDS, ROLES } from './db/security.js';
+import { fyOf, fyRange, todayIso, toBS, toBSLong, toBSDay, bsMonthRange, addDays } from './lib/nepdate.js';
 
-// the sample-company web demo; never on the company website, which signs in to Karobar cloud instead
-export const IS_DEMO = import.meta.env.VITE_DEMO === 'true' && !cloud.CLOUD;
+const SCREENS = {
+  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation,
+  voucher: Voucher, daybook: DayBook, ledger: LedgerStatement,
+  tb: TrialBalance, pl: ProfitLoss, bs: BalanceSheet,
+  ledgers: Ledgers, 'ledger-edit': LedgerEdit, groups: Groups, stock: Stock, company: Company, import: Import, cashbank: CashBankBook, monthly: MonthlySummary, ratios: RatioAnalysis, registers: Registers, outstandings: Outstandings, multiprint: MultiPrint, vtypes: VoucherTypes, multiledgers: MultiLedgers, multigroups: MultiGroups, inventory: InventoryMasters, stocksummary: StockSummary, godownsummary: GodownSummary, itemvouchers: ItemVouchers, currencies: Currencies, orders: OrdersOutstanding, multiitems: MultiItems, copyalloc: CopyAllocation,
+};
 
-const Ctx = createContext(null);
-export const useApp = () => useContext(Ctx);
+// The sidebar: Karobar Khata's business screens first (Cockpit, Sales, Purchase, Salesmen, Field sales, Reports),
+// then the books, which follow Tally's Gateway: Masters (Accounts Info, Inventory Info), Transactions, Books (with Display).
+// Folders open and close like dropdowns; leaves open screens. `tab` picks a tab on screens that have them.
+const NAV = [
+  { key: 'home', id: 'home', label: 'Cockpit', hotkey: 'Alt+H' },
+  { key: 'purchase', label: 'Purchase', children: [
+    { key: 'og-vendors', id: 'og-purchase', params: { start: 'suppliers' }, label: 'Vendors' },
+    { key: 'og-expenses', id: 'og-purchase', params: { start: 'expenses' }, label: 'Expenses' },
+    { key: 'og-recurring', id: 'og-purchase', params: { start: 'recurring' }, label: 'Recurring Expenses' },
+    { key: 'og-requests', id: 'og-purchase', params: { start: 'requests' }, label: 'Purchase Request' },
+    { key: 'og-rfq', id: 'og-purchase', params: { start: 'rfq' }, label: 'Request for Quotes' },
+    { key: 'og-orders', id: 'og-purchase', params: { start: 'orders' }, label: 'Purchase Orders' },
+  ] },
+  { key: 'sales', label: 'Sales', children: [
+    { key: 'og-customers', id: 'og-sales', params: { start: 'customers' }, label: 'Customers' },
+    { key: 'og-quotations', id: 'og-sales', params: { start: 'QT' }, label: 'Quotations' },
+    { key: 'og-salesboard', id: 'og-sales', params: { start: 'sales' }, label: 'Sales' },
+    { key: 'og-returns', id: 'og-sales', params: { start: 'SR' }, label: 'Sales Returns' },
+  ] },
+  { key: 'masters', label: 'Masters', children: [
+    { key: 'accinfo', label: 'Accounts Info', children: [
+      { key: 'groups', id: 'groups', label: 'Groups', gw: 'H' },
+      { key: 'multigroups', id: 'multigroups', label: 'Multiple Groups' },
+      { key: 'ledgers', id: 'ledgers', label: 'Ledgers', gw: 'C' },
+      { key: 'multiledgers', id: 'multiledgers', label: 'Multiple Ledgers' },
+      { key: 'vtypes-acc', id: 'vtypes', label: 'Voucher Types' },
+      { key: 'currencies', id: 'currencies', label: 'Currencies & rates' },
+    ] },
+    { key: 'invinfo', label: 'Inventory Info', children: [
+      { key: 'stockgroups', id: 'inventory', params: { tab: 'groups' }, label: 'Stock Groups' },
+      { key: 'stockitems', id: 'inventory', params: { tab: 'items' }, label: 'Stock Items' },
+      { key: 'multiitems', id: 'multiitems', label: 'Multiple Stock Items' },
+      { key: 'units', id: 'inventory', params: { tab: 'units' }, label: 'Units of Measure' },
+      { key: 'godowns', id: 'inventory', params: { tab: 'godowns' }, label: 'Godowns' },
+      { key: 'vtypes-inv', id: 'vtypes', label: 'Voucher Types' },
+      { key: 'copyalloc', id: 'copyalloc', label: 'Copy Allocation Details' },
+      { key: 'stock', id: 'stock', label: 'Closing stock' },
+    ] },
+  ] },
+  { key: 'transactions', label: 'Transactions', children: [
+    { key: 'voucher', id: 'voucher', params: { type: 'sales' }, label: 'Accounting Vouchers', hotkey: 'F4–F9', gw: 'V' },
+    { key: 'daybook', id: 'daybook', label: 'Day Book', gw: 'K' },
+    { key: 'invvoucher', id: 'voucher', params: { type: 'stock_journal' }, label: 'Inventory Vouchers', hotkey: 'Alt+F7' },
+    { key: 'import', id: 'import', label: 'Import of Data', hotkey: 'Alt+O' },
+  ] },
+  { key: 'reports', label: 'Books', children: [
+    { key: 'bs', id: 'bs', label: 'Balance Sheet', gw: 'B' },
+    { key: 'pl', id: 'pl', label: 'Profit & Loss', gw: 'P' },
+    { key: 'stocksummary', id: 'stocksummary', label: 'Stock Summary', gw: 'S' },
+    { key: 'ratios', id: 'ratios', label: 'Ratio Analysis', gw: 'R' },
+    { key: 'display', label: 'Display', gw: 'D', children: [
+      { key: 'tb', id: 'tb', label: 'Trial Balance' },
+      { key: 'ledger', id: 'ledger', label: 'Ledger statement' },
+      { key: 'cashbank', id: 'cashbank', label: 'Cash / Bank Book' },
+      { key: 'registers', id: 'registers', label: 'Sales / Purchase Register' },
+      { key: 'monthly', id: 'monthly', label: 'Monthly summary' },
+      { key: 'outstandings', id: 'outstandings', label: 'Outstandings' },
+      { key: 'orders', id: 'orders', label: 'Orders Outstanding' },
+      { key: 'godownsummary', id: 'godownsummary', label: 'Godown Summary' },
+    ] },
+    { key: 'multiprint', id: 'multiprint', label: 'Multi Account Printing' },
+  ] },
+  { key: 'og-salesmen', id: 'og-salesmen', label: 'Salesmen' },
+  { key: 'og-field', id: 'og-field', label: 'Field sales' },
+  { key: 'og-reports', id: 'og-reports', label: 'Reports' },
+  { key: 'company', id: 'company', label: 'Company', hotkey: 'Alt+K' },
 
-/** Re-render whenever the open book changes. */
-export function useBookVersion() {
-  return useApp().version;
-}
+];
 
-/** What the company list shows without opening the file. */
-const metaOf = (b, id, secured = false) => ({ id, name: b.company().name, lastEntry: b.lastEntryDate(), secured });
+/** Every screen entry in the tree (for the Ctrl+K search) */
+const NAV_LEAVES = (() => { const out = []; const walk = (ns) => ns.forEach((n) => (n.children ? walk(n.children) : out.push(n))); walk(NAV); return out; })();
 
-export const MIN_PASSWORD = 8;
-function checkPassword(pw) {
-  if (String(pw || '').length < MIN_PASSWORD) throw new BookError(`Password must be at least ${MIN_PASSWORD} characters.`);
-}
-
-function defaultPeriod(book) {
-  const today = todayIso();
-  const { from, to } = fyRange(fyOf(today));
-  const books = book ? book.company().books_from : from;
-  return { from: books > from ? books : from, to: today < to ? today : to };
-}
-
-export function AppProvider({ children }) {
-  const [SQL, setSQL] = useState(null);
-  const [book, setBook] = useState(null);
-  const [meta, setMeta] = useState(null); // { id, name }
-  const [version, setVersion] = useState(0);
-  const [stack, setStack] = useState([{ screen: 'home' }]);
-  // Current Period and Current Date follow today by themselves ("auto") until the user changes one
-  const [period, setPeriodState] = useState(defaultPeriod(null));
-  const [periodAuto, setPeriodAuto] = useState(true);
-  // Display (locked) or Alter on the master screens: a habit of the person at this computer, so it is kept here, not in the company
-  const [mastersMode, setMastersModeState] = useState(() => {
-    try { return localStorage.getItem('kk.mastersMode') === 'display' ? 'display' : 'alter'; } catch { return 'alter'; }
-  });
-  const setMastersMode = useCallback((m) => {
-    setMastersModeState(m);
-    try { localStorage.setItem('kk.mastersMode', m); } catch { /* storage may be unavailable */ }
-  }, []);
-  const [dateAuto, setDateAuto] = useState(true);
-  // Tally's "Current Date": the date every new voucher starts on. Defaults to today.
-  const [workDate, setWorkDateState] = useState(todayIso());
-  const [toast, setToast] = useState(null);
-  const [error, setError] = useState(null);
-  const [ask, setAsk] = useState(null); // { message, ok, resolve }
-  const [pendingLogin, setPendingLogin] = useState(null); // { id, name, bytes } of a locked company
-  const saveTimer = useRef(null);
-  const vaultRef = useRef(null); // the open company's data key, when security is on
-  const bookRef = useRef(null);
-  const metaRef = useRef(null);
-  bookRef.current = book;
-  metaRef.current = meta;
-
-  useEffect(() => {
-    getSQL().then(setSQL).catch((e) => setError(`Could not load the database engine: ${e.message}`));
-  }, []);
-
-  const flush = useCallback(async () => {
-    clearTimeout(saveTimer.current);
-    saveTimer.current = null;
-    const b = bookRef.current, m = metaRef.current;
-    if (!b || !m) return;
-    try {
-      const v = vaultRef.current;
-      const plain = b.export();
-      await storage.saveCompany(metaOf(b, m.id, !!v), v ? await v.seal(plain) : plain);
-    } catch (e) {
-      setError(`Saving failed: ${e.message}`);
-    }
-  }, []);
-
-  const onChange = useCallback(() => {
-    setVersion((v) => v + 1);
-    clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(flush, 300);
-  }, [flush]);
-
-  // save before the window closes
-  useEffect(() => {
-    const h = (e) => {
-      if (saveTimer.current) flush();
-      const m = metaRef.current;
-      if (m && cloud.isCloudId(m.id) && cloud.hasUnsaved(m.id)) { cloud.flushNow(m.id); e.preventDefault(); e.returnValue = ''; }
-    };
-    window.addEventListener('beforeunload', h);
-    const off = window.karobar?.onFlushRequest?.(async () => { await flush(); window.karobar.flushed(); });
-    return () => { window.removeEventListener('beforeunload', h); off?.(); };
-  }, [flush]);
-
-  // in-app replacement for window.confirm (blocked in sandboxed frames, ugly in Electron)
-  const confirm = useCallback((message, ok = 'Yes') => new Promise((resolve) => setAsk({ message, ok, resolve })), []);
-
-  const showToast = useCallback((msg, kind = 'ok') => {
-    setToast({ msg, kind, at: Date.now() });
-  }, []);
-  useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 2600);
-    return () => clearTimeout(t);
-  }, [toast]);
-
-  const adopt = useCallback((b, m, vault = null, startScreen = 'home') => {
-    vaultRef.current = vault;
-    setPendingLogin(null);
-    b.onChange = onChange;
-    bookRef.current?.close?.();
-    setBook(b);
-    setMeta(m);
-    setStack(startScreen === 'home' ? [{ screen: 'home' }] : [{ screen: 'home' }, { screen: startScreen, params: {} }]);
-    setPeriodState(defaultPeriod(b));
-    setPeriodAuto(true);
-    setWorkDateState(todayIso());
-    setDateAuto(true);
-    setVersion((v) => v + 1);
-  }, [onChange]);
-
-  /** Another device saved this company: load its copy and stay on the same screen. */
-  const reloadBooks = useCallback(async (by) => {
-    const m = metaRef.current;
-    if (!m) return;
-    clearTimeout(saveTimer.current);
-    saveTimer.current = null;
-    const bytes = await storage.loadCompany(m.id);
-    if (!bytes) return;
-    const v = vaultRef.current;
-    const plain = isVault(bytes) ? (v ? await v.open(bytes) : null) : bytes;
-    if (!plain) return;
-    const was = bookRef.current;
-    const b = Book.open(SQL, plain);
-    if (was?.user) { try { b.signIn(was.user.username); } catch { /* user removed on the other device */ } }
-    b.onChange = onChange;
-    bookRef.current = b;
-    setBook(b);
-    setVersion((x) => x + 1);
-    was?.close?.();
-    if (by) showToast(`Updated: ${by} saved on another device`);
-  }, [SQL, onChange, showToast]);
-
-  // a cloud company: hear about saves from other devices while it's open
-  useEffect(() => {
-    const id = meta?.id;
-    if (!id || !cloud.isCloudId(id)) return undefined;
-    cloud.watch(id, (kind, by) => {
-      if (kind === 'books') reloadBooks(by).catch((e) => setError(`Couldn’t load the other device’s save: ${e.message}`));
-      else window.dispatchEvent(new CustomEvent('kk-cloud-remote', { detail: { kind, company: id, by } }));
-    });
-    return () => cloud.stopWatching();
-  }, [meta?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /** after a refused save, drop this device's change and load the latest */
-  const takeTheirs = useCallback(async () => {
-    const c = cloud.takeTheirs();
-    if (!c) return;
-    if (c.kind === 'books') await reloadBooks(c.by);
-    else window.dispatchEvent(new CustomEvent('kk-cloud-remote', { detail: { kind: 'og', company: c.company, by: c.by } }));
-  }, [reloadBooks]);
-
-  /** startScreen 'company' = Tally's Alter Company: open straight on the company details */
-  const openCompany = useCallback(async (id, name = '', startScreen = 'home') => {
-    const bytes = await storage.loadCompany(id);
-    if (!bytes) throw new Error(cloud.isCloudId(id) ? 'This company has no books yet. Create it again from this device.' : 'Company file not found.');
-    if (isVault(bytes)) { setPendingLogin({ id, name, bytes, startScreen }); return; } // needs a login first
-    const b = Book.open(SQL, bytes);
-    const m = metaOf(b, id);
-    adopt(b, m, null, startScreen);
-    await storage.saveCompany(m, bytes); // bumps "last opened"
-  }, [SQL, adopt]);
-
-  /** Log in to a locked company. The password itself is what decrypts the file. */
-  const login = useCallback(async (username, password) => {
-    const p = pendingLogin;
-    let opened;
-    try {
-      opened = await Vault.unlock(p.bytes, userKeyId(username), password);
-    } catch (e) {
-      throw new Error(e instanceof VaultError && e.message === 'wrong' ? 'Wrong username or password.' : e.message);
-    }
-    const b = Book.open(SQL, opened.plain);
-    b.signIn(username);
-    const m = metaOf(b, p.id, true);
-    adopt(b, m, opened.vault, p.startScreen || 'home');
-    await storage.saveCompany(m, p.bytes);
-  }, [SQL, adopt, pendingLogin]);
-
-  /** Forgot password: the recovery key opens the file and sets a new password for an owner. */
-  const recover = useCallback(async (recoveryKey, ownerName, newPassword) => {
-    checkPassword(newPassword);
-    const p = pendingLogin;
-    let opened;
-    try {
-      opened = await Vault.unlock(p.bytes, RECOVERY_ID, recoveryKey);
-    } catch (e) {
-      throw new Error(e instanceof VaultError && e.message === 'wrong' ? 'That recovery key is not right.' : e.message);
-    }
-    const b = Book.open(SQL, opened.plain);
-    const u = b.userByName(ownerName);
-    if (!u || u.role !== 'owner' || !u.active) throw new Error('Enter the username of an owner.');
-    await opened.vault.addKey(userKeyId(u.username), newPassword);
-    b.signIn(u.username);
-    b.noteAudit('update', 'password', { username: u.username, via: 'recovery key' });
-    const m = metaOf(b, p.id, true);
-    adopt(b, m, opened.vault);
-    await flushNow(b, m, opened.vault);
-  }, [SQL, adopt, pendingLogin]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const createCompany = useCallback(async (form) => {
-    const b = Book.create(SQL, form);
-    const m = metaOf(b, await storage.newCompanyId(form.name));
-    await storage.saveCompany(m, b.export());
-    adopt(b, m);
-  }, [SQL, adopt]);
-
-  const createDemo = useCallback(async () => {
-    const b = createDemoBook(SQL);
-    const m = metaOf(b, await storage.newCompanyId(b.company().name));
-    try { localStorage.setItem(`kk.og.demo:${m.id}`, '1'); } catch { /* the business screens then start blank */ }
-    await storage.saveCompany(m, b.export());
-    adopt(b, m);
-  }, [SQL, adopt]);
-
-  const importCompany = useCallback(async () => {
-    const bytes = await storage.pickBackup();
-    if (!bytes) return false;
-    if (isVault(bytes)) {
-      const id = storage.newId();
-      await storage.saveCompany({ id, name: 'Restored company (locked)', lastEntry: null, secured: true }, bytes);
-      setPendingLogin({ id, name: 'Restored company', bytes });
-      return true;
-    }
-    const b = Book.open(SQL, bytes);
-    const m = metaOf(b, await storage.newCompanyId(b.company().name));
-    await storage.saveCompany(m, bytes);
-    adopt(b, m);
-    return true;
-  }, [SQL, adopt]);
-
-  const closeCompany = useCallback(async () => {
-    await flush();
-    const m = metaRef.current;
-    if (m && cloud.isCloudId(m.id)) { await cloud.flushNow(m.id); cloud.stopWatching(); }
-    bookRef.current?.close();
-    vaultRef.current = null;
-    setBook(null);
-    setMeta(null);
-    setPendingLogin(null);
-  }, [flush]);
-
-  /** Save, close, and ask for a password again (manual lock or idle timeout). */
-  const lock = useCallback(async () => {
-    const m = metaRef.current;
-    if (!m || !vaultRef.current) return;
-    await flush();
-    const bytes = await storage.loadCompany(m.id);
-    bookRef.current?.close();
-    vaultRef.current = null;
-    setBook(null);
-    setMeta(null);
-    setPendingLogin({ id: m.id, name: m.name, bytes });
-  }, [flush]);
-
-  // auto-lock after the owner's chosen idle minutes (0 = never)
-  useEffect(() => {
-    if (!book || !vaultRef.current) return;
-    const mins = Number(book.getMeta('lock_minutes', '10'));
-    if (!mins) return;
-    let t;
-    const reset = () => { clearTimeout(t); t = setTimeout(lock, mins * 60000); };
-    const events = ['keydown', 'mousedown', 'wheel', 'touchstart'];
-    events.forEach((e) => window.addEventListener(e, reset, true));
-    reset();
-    return () => { clearTimeout(t); events.forEach((e) => window.removeEventListener(e, reset, true)); };
-  }, [book, version, lock]);
-
-  /** Delete the open company (owners only when security is on). The screen asks "Are you sure?" first. */
-  const deleteCompany = useCallback(async () => {
-    const b = bookRef.current, m = metaRef.current;
-    if (!b || !m) return;
-    if (vaultRef.current) b.require('users.manage');
-    clearTimeout(saveTimer.current);
-    saveTimer.current = null;
-    await storage.removeCompany(m.id);
-    b.close();
-    vaultRef.current = null;
-    setBook(null);
-    setMeta(null);
-    setPendingLogin(null);
-    return m.name;
-  }, []);
-
-  // ---------- security management (Company screen) ----------
-  async function flushNow(b = bookRef.current, m = metaRef.current, v = vaultRef.current) {
-    clearTimeout(saveTimer.current);
-    saveTimer.current = null;
-    const plain = b.export();
-    await storage.saveCompany(metaOf(b, m.id, !!v), v ? await v.seal(plain) : plain);
+/** The tree with only what this role can open; folders left empty are dropped */
+function visibleNav(allowed, nodes = NAV) {
+  const out = [];
+  for (const n of nodes) {
+    if (n.children) { const kids = visibleNav(allowed, n.children); if (kids.length) out.push({ ...n, children: kids }); }
+    else if (allowed(n.id)) out.push(n);
   }
+  return out;
+}
 
-  const security = useMemo(() => ({
-    /** -> recovery key, shown to the owner once */
-    async enable(ownerName, password) {
-      checkPassword(password);
-      const b = bookRef.current;
-      b.require('users.manage');
-      const name = Book.checkUsername(ownerName);
-      const v = Vault.create();
-      await v.addKey(userKeyId(name), password);
-      const rk = newRecoveryKey();
-      await v.addKey(RECOVERY_ID, rk);
-      b.enableSecurity(name);
-      vaultRef.current = v;
-      await flushNow();
-      return rk;
-    },
-    async disable() {
-      bookRef.current.disableSecurity();
-      vaultRef.current = null;
-      await flushNow();
-    },
-    async addUser(username, role, password) {
-      checkPassword(password);
-      const name = bookRef.current.addUser(username, role);
-      await vaultRef.current.addKey(userKeyId(name), password);
-      await flushNow();
-    },
-    async resetPassword(username, password) {
-      checkPassword(password);
-      const b = bookRef.current;
-      b.require('users.manage');
-      const u = b.userByName(username);
-      if (!u || !u.active) throw new BookError('No such user.');
-      await vaultRef.current.addKey(userKeyId(u.username), password);
-      b.noteAudit('update', 'password', { username: u.username, by: b.user.username });
-      await flushNow();
-    },
-    async changeOwnPassword(current, next) {
-      checkPassword(next);
-      const b = bookRef.current;
-      const id = userKeyId(b.user.username);
-      if (!(await vaultRef.current.checkKey(id, current))) throw new BookError('Current password is wrong.');
-      await vaultRef.current.addKey(id, next);
-      b.noteAudit('update', 'password', { username: b.user.username });
-      await flushNow();
-    },
-    async newRecoveryKey() {
-      bookRef.current.require('users.manage');
-      const rk = newRecoveryKey();
-      await vaultRef.current.addKey(RECOVERY_ID, rk); // the old key stops working
-      bookRef.current.noteAudit('update', 'recovery key', { replaced: true });
-      await flushNow();
-      return rk;
-    },
-    async switchOff(username) {
-      const b = bookRef.current;
-      b.deactivateUser(username);
-      vaultRef.current.removeKey(userKeyId(username));
-      await flushNow();
-    },
-    async setRole(username, role) {
-      bookRef.current.setUserRole(username, role);
-      await flushNow();
-    },
-    setLockMinutes(m) {
-      bookRef.current.require('users.manage');
-      bookRef.current.setMeta('lock_minutes', m);
-    },
-    /** what a backup file should contain: encrypted if security is on */
-    async backupBytes() {
-      const b = bookRef.current;
-      b.require('backup');
-      const plain = b.export();
-      return vaultRef.current ? vaultRef.current.seal(plain) : plain;
-    },
-  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+/** Is this leaf the screen being shown? (Stock Items vs Stock Groups share a screen, told apart by tab) */
+const isOn = (n, cur) => {
+  if (n.id !== cur.screen) return false;
+  if (n.id === 'inventory') return (cur.params?.tab || 'items') === n.params.tab;
+  if (n.id === 'voucher') return (cur.params?.type === 'stock_journal') === (n.params.type === 'stock_journal');
+  if (n.id === 'og-sales' || n.id === 'og-purchase') return (cur.params?.start || (n.id === 'og-sales' ? 'sales' : 'orders')) === n.params.start;
+  return true;
+};
 
-  // ---------- Current Period / Current Date ----------
-  const setPeriod = useCallback((p) => { setPeriodState(p); setPeriodAuto(false); }, []);
-  const setWorkDate = useCallback((d) => { setWorkDateState(d); setDateAuto(d === todayIso()); }, []);
-  const autoPeriod = useCallback(() => { setPeriodState(defaultPeriod(bookRef.current)); setPeriodAuto(true); }, []);
-  const autoDate = useCallback(() => { setWorkDateState(todayIso()); setDateAuto(true); }, []);
-  // keep automatic values on today: past midnight, and into a new fiscal year after Ashadh
+/** Folder keys leading to the first leaf that is on */
+function pathTo(nodes, cur, trail = []) {
+  for (const n of nodes) {
+    if (n.children) { const p = pathTo(n.children, cur, [...trail, n.key]); if (p) return p; }
+    else if (isOn(n, cur)) return [...trail, n.key];
+  }
+  return null;
+}
+
+/** TallyPrime's Gateway of Tally letters, on the Cockpit (the home screen) */
+const GATEWAY_LETTERS = {
+  c: ({ go, setMastersMode }) => { setMastersMode('alter'); go('ledgers'); }, // Create
+  a: ({ go, setMastersMode }) => { setMastersMode('alter'); go('ledgers'); }, // Alter
+  h: ({ go }) => go('groups'), // Chart of Accounts
+  v: ({ nav }) => nav.go('voucher', { type: 'sales' }), // Vouchers
+  k: ({ go }) => go('daybook'), // Day Book
+  n: ({ showToast }) => showToast('Banking isn’t in Karobar Khata yet', 'warn'), // Banking
+  b: ({ go }) => go('bs'), // Balance Sheet
+  p: ({ go }) => go('pl'), // Profit & Loss A/c
+  s: ({ go }) => go('stocksummary'), // Stock Summary
+  r: ({ go }) => go('ratios'), // Ratio Analysis
+  d: ({ toggle, open, setMenuId }) => { if (!open.has('reports')) toggle('reports', true); setMenuId('display'); }, // Display More Reports
+};
+
+/** On the Gateway the letter that opens an item is underlined, as in TallyPrime (only where the letter is in its name) */
+function gwLabel(n, atHome) {
+  if (!atHome || !n.gw) return n.label;
+  const i = n.label.toLowerCase().indexOf(n.gw.toLowerCase());
+  if (i < 0) return n.label;
+  return <>{n.label.slice(0, i)}<u className="gw">{n.label[i]}</u>{n.label.slice(i + 1)}</>;
+}
+
+const NAV_OPEN_KEY = 'kk.navOpen';
+const DEFAULT_OPEN = ['purchase', 'sales', 'transactions', 'reports'];
+
+function Shell() {
+  const { book, current, stack, nav, period, toast, closeCompany, error, setError, workDate, lock, secured, periodAuto, dateAuto, showToast, setMastersMode } = useApp();
+  const allowed = (screen) => !SCREEN_NEEDS[screen] || book.can(SCREEN_NEEDS[screen]);
+  const [palette, setPalette] = useState(false);
+  // Gateway-style menu: folders open and close; on the dashboard, arrows walk what is open,
+  // → / ← open and close a folder, Enter opens a screen or toggles a folder.
+  const tree = visibleNav(allowed);
+  const [open, setOpen] = useState(() => { try { const v = JSON.parse(localStorage.getItem(NAV_OPEN_KEY)); if (Array.isArray(v)) return new Set(v); } catch { /* first run */ } return new Set(DEFAULT_OPEN); });
+  const saveOpen = (next) => { setOpen(next); try { localStorage.setItem(NAV_OPEN_KEY, JSON.stringify([...next])); } catch { /* not kept */ } };
+  const toggle = (key, to) => { const next = new Set(open); (to ?? !next.has(key)) ? next.add(key) : next.delete(key); saveOpen(next); };
+  // what is visible, in order, for the arrow keys
+  const menu = [];
+  const flat = (ns, depth) => ns.forEach((n) => { menu.push({ ...n, depth }); if (n.children && open.has(n.key)) flat(n.children, depth + 1); });
+  flat(tree, 0);
+  const [menuId, setMenuId] = useState('voucher');
   useEffect(() => {
-    if (!book) return;
-    const tick = () => {
-      const today = todayIso();
-      if (dateAuto) setWorkDateState((d) => (d === today ? d : today));
-      if (periodAuto) {
-        const p = defaultPeriod(bookRef.current);
-        setPeriodState((cur) => (cur.from === p.from && cur.to === p.to ? cur : p));
-      }
-    };
-    tick();
-    const t = setInterval(tick, 60000);
-    window.addEventListener('focus', tick);
-    document.addEventListener('visibilitychange', tick);
-    return () => { clearInterval(t); window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick); };
-  }, [book, dateAuto, periodAuto]);
-
-  const nav = useMemo(() => ({
-    go: (screen, params = {}) => setStack((s) => [...s, { screen, params }]),
-    replace: (screen, params = {}) => setStack((s) => [...s.slice(0, -1), { screen, params }]),
-    home: () => setStack([{ screen: 'home' }]),
-    back: () => setStack((s) => (s.length > 1 ? s.slice(0, -1) : s)),
-  }), []);
-
-  const value = {
-    SQL, book, meta, version, period, setPeriod, workDate, setWorkDate, periodAuto, dateAuto, autoPeriod, autoDate, stack, current: stack[stack.length - 1], nav,
-    toast, showToast, error, setError, confirm, ask, setAsk, mastersMode, setMastersMode,
-    openCompany, createCompany, createDemo, importCompany, closeCompany, flush, reloadBooks, takeTheirs,
-    pendingLogin, setPendingLogin, login, recover, lock, security, secured: !!vaultRef.current, deleteCompany,
+    // follow the screen: open its folders and mark it, so Esc, ↓, Enter goes to the next one
+    if (current.screen === 'home') return;
+    const p = pathTo(tree, current);
+    if (!p) return;
+    const missing = p.slice(0, -1).filter((k) => !open.has(k));
+    if (missing.length) saveOpen(new Set([...open, ...missing]));
+    setMenuId(p[p.length - 1]);
+  }, [current.screen, JSON.stringify(current.params || {})]); // eslint-disable-line react-hooks/exhaustive-deps
+  const atHome = current.screen === 'home';
+  const openMenu = (n) => (n.id === 'home' ? nav.home() : nav.go(n.id, n.params || {}));
+  const scrollTo = (key) => document.querySelector(`.nav-item[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' });
+  const stepMenu = (dir) => (e) => {
+    if (e.target.matches('input, select, textarea')) return false;
+    const i = Math.max(0, menu.findIndex((n) => n.key === menuId));
+    const next = menu[Math.min(menu.length - 1, Math.max(0, i + dir))];
+    setMenuId(next.key);
+    scrollTo(next.key);
   };
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  const hiNode = () => menu.find((x) => x.key === menuId);
+  useHotkeys({
+    ArrowDown: stepMenu(1),
+    ArrowUp: stepMenu(-1),
+    Home: stepMenu(-999),
+    End: stepMenu(999),
+    ArrowRight: (e) => { if (e.target.matches('input, select, textarea')) return false; const n = hiNode(); if (!n?.children) return false; toggle(n.key, true); },
+    ArrowLeft: (e) => {
+      if (e.target.matches('input, select, textarea')) return false;
+      const n = hiNode();
+      if (n?.children && open.has(n.key)) { toggle(n.key, false); return; }
+      // on a screen or a closed folder: go up to the folder it is in
+      const i = menu.indexOf(n);
+      for (let j = i - 1; j >= 0; j--) if (menu[j].children && menu[j].depth < (n?.depth ?? 0)) { setMenuId(menu[j].key); scrollTo(menu[j].key); return; }
+      return false;
+    },
+    // TallyPrime's Gateway letters: one key, no Alt, while on the Gateway (the Cockpit)
+    ...Object.fromEntries(Object.entries(GATEWAY_LETTERS).map(([letter, run]) => [letter, (e) => {
+      if (e.target.matches('input, select, textarea')) return false;
+      run({ go, nav, toggle, open, setMenuId, setMastersMode, showToast });
+    }])),
+    Enter: (e) => {
+      if (e.target.matches('input, select, textarea, button, a')) return false;
+      const n = hiNode();
+      if (!n) return;
+      if (n.children) toggle(n.key);
+      else openMenu(n);
+    },
+  }, { enabled: atHome });
+  const [periodOpen, setPeriodOpen] = useState(false);
+  const [dateOpen, setDateOpen] = useState(false);
+
+  const go = (id, params = {}) => { if (current.screen !== id && allowed(id)) nav.go(id, params); };
+  useEffect(() => {
+    const open = () => setPalette(true);
+    window.addEventListener('kk:goto', open);
+    return () => window.removeEventListener('kk:goto', open);
+  }, []);
+  // TallyPrime's keys, everywhere. Screens add their own on top (a voucher's F2 is its date).
+  const soon = (what) => () => showToast(`${what} isn’t in Karobar Khata yet`, 'warn');
+  const printNow = () => { try { printScreen(); } catch (e) { showToast(e.message, 'warn'); } };
+  const voucherKeys = Object.fromEntries(Object.entries(VOUCHER_TYPES).filter(([, v]) => v.key).map(([k, v]) => [v.key, () => {
+    if (!book.kindsInUse().includes(k)) { showToast(`${v.label} is switched off in Voucher Types`, 'warn'); return; }
+    nav.go('voucher', { type: k });
+  }]));
+  const findOnScreen = () => {
+    const el = document.querySelector('.content .screen input[type=search], .content .screen .toolbar input, .content .screen input[placeholder*="earch"]');
+    if (!el) return false;
+    el.focus(); el.select?.();
+  };
+  useHotkeys({
+    ...voucherKeys,
+    'Ctrl+F4': soon('Payroll'),
+    F10: () => nav.go('voucher', { type: current.screen === 'voucher' ? current.params?.type || 'sales' : 'sales', more: true }),
+    // Go To (and the old Ctrl+K)
+    'Alt+g': () => setPalette(true), 'Ctrl+g': () => setPalette(true), 'Ctrl+k': () => setPalette(true),
+    'Ctrl+p': printNow, 'Alt+p': printNow,
+    'Alt+e': () => window.dispatchEvent(new Event('kk:export')), 'Ctrl+e': () => window.dispatchEvent(new Event('kk:export')),
+    F1: () => window.dispatchEvent(new CustomEvent('kk:help', { detail: 'help' })),
+    'Ctrl+F1': () => window.dispatchEvent(new CustomEvent('kk:help', { detail: 'help' })),
+    F2: () => setPeriodOpen(true), 'Alt+F2': () => setPeriodOpen(true),
+    F3: closeCompany, 'Alt+F3': closeCompany, 'Ctrl+F3': closeCompany,
+    F11: () => go('company'), 'Alt+k': () => go('company'), 'Alt+y': () => go('company'),
+    'Alt+o': () => go('import'),
+    'Alt+m': soon('Sharing by e-mail'), 'Ctrl+m': soon('Sharing by e-mail'), 'Ctrl+Alt+w': soon('Sharing on WhatsApp'), 'Alt+z': soon('Exchanging company data'),
+    'Alt+s': () => go('stocksummary'),
+    'Ctrl+f': findOnScreen, 'Alt+f': findOnScreen,
+    'Alt+h': () => nav.home(),
+    'Ctrl+q': () => (stack.length > 1 ? nav.back() : false),
+    Escape: () => (stack.length > 1 ? nav.back() : false),
+  }, { prio: 0 });
+
+  // when a menu item has focus (Tab), arrows move between items
+  const navKeys = (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault(); e.stopPropagation();
+    const items = [...e.currentTarget.parentElement.querySelectorAll('.nav-item')];
+    items[items.indexOf(e.currentTarget) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
+  };
+  const Screen = allowed(current.screen) ? (SCREENS[current.screen] || Home) : NotAllowed;
+  const company = book.company();
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <div className="brand"><Logo variant="onDark" size={28} /> Karobar Khata</div>
+        <div className="company-card">
+          <span className="ellipsis" title={company.name}>{company.name}</span>
+          <span className="muted small">FY {fyOf(period.to)}</span>
+          <button className="company-switch" onClick={closeCompany} title="Save this company and go back to the company list">⇄ Change company</button>
+        </div>
+        <nav aria-label="Main">
+          {menu.map((n) => n.children ? (
+            <button key={n.key} data-key={n.key} className={`nav-item nav-folder depth-${n.depth} ${atHome && menuId === n.key ? 'hi' : ''}`} aria-expanded={open.has(n.key)}
+              onClick={(e) => { e.currentTarget.blur(); setMenuId(n.key); toggle(n.key); }} onKeyDown={navKeys}>
+              <span><span className="chev">{open.has(n.key) ? '▾' : '▸'}</span>{gwLabel(n, atHome)}</span>
+            </button>
+          ) : (
+            <button key={n.key} data-key={n.key} className={`nav-item depth-${n.depth} ${isOn(n, current) ? 'on' : ''} ${atHome && menuId === n.key ? 'hi' : ''}`}
+              onClick={(e) => { e.currentTarget.blur(); setMenuId(n.key); openMenu(n); }} onKeyDown={navKeys}>
+              <span>{gwLabel(n, atHome)}</span>{n.hotkey && <kbd>{n.hotkey}</kbd>}
+            </button>
+          ))}
+        </nav>
+        <button className="palette-hint" onClick={() => setPalette(true)}>Go To <kbd>Alt+G</kbd></button>
+      </aside>
+
+      <main className="main">
+        {IS_DEMO && <div className="demo-bar">Web demo · data stays in this browser · the desktop app keeps company files on your computer</div>}
+        <ButtonBar />
+        <header className="topbar">
+          <div className="crumbs">
+            {stack.length > 1 && <button className="ghost small" onClick={nav.back}>← Back <Kbd>Esc</Kbd></button>}
+          </div>
+          <div className="topbar-right">
+            <CloudChip />
+            {book.user && (
+              <span className="user-chip">
+                <strong>{book.user.username}</strong> {ROLES[book.user.role].label}
+                {secured && <button className="ghost small" onClick={lock} title="Lock now; a password is needed to come back">Lock</button>}
+              </span>
+            )}
+            <button className="period-btn" onClick={() => setPeriodOpen(true)}>
+              <span className="muted small">Current Period</span> {toBS(period.from)} → {toBS(period.to)}
+              <AutoTag auto={periodAuto} /> <Kbd>Alt+F2</Kbd>
+            </button>
+            <button className="period-btn" onClick={() => setDateOpen(true)} title="Date new vouchers start on">
+              <span className="muted small">Current Date</span> {toBSDay(workDate, true)} <AutoTag auto={dateAuto} />
+            </button>
+          </div>
+        </header>
+        {error && <div className="error banner" role="alert">{error} <button className="link" onClick={() => setError(null)}>dismiss</button></div>}
+        <div className="print-head">
+          <strong>{book.company().name}</strong>
+          <span>{[book.company().address, book.company().pan && `PAN ${book.company().pan}`].filter(Boolean).join(' · ')}</span>
+          <span>Printed {toBSDay(todayIso())} <span className="print-brand">· <Logo variant="mono" size={10} /> Karobar Khata</span></span>
+        </div>
+        <div className="content">
+          <ScreenGuard key={stack.length + current.screen + JSON.stringify(current.params || {})} name={current.screen} onBack={() => nav.back()}>
+            <Screen params={current.params || {}} />
+          </ScreenGuard>
+        </div>
+      </main>
+
+      {palette && <Palette onClose={() => setPalette(false)} />}
+      {periodOpen && <PeriodModal onClose={() => setPeriodOpen(false)} />}
+      {dateOpen && <CurrentDateModal onClose={() => setDateOpen(false)} />}
+      {toast && <div className={`toast ${toast.kind}`} role="status">{toast.msg}</div>}
+      <OgPortal />
+      <OgCompanyBridge />
+    </div>
+  );
+}
+
+function Palette({ onClose }) {
+  const { book, nav, closeCompany } = useApp();
+  const [q, setQ] = useState('');
+  const [hi, setHi] = useState(0);
+  const items = useMemo(() => {
+    const cmds = [
+      ...Object.entries(VOUCHER_TYPES).map(([k, v]) => ({ label: `${v.label} voucher`, hint: v.key, run: () => nav.go('voucher', { type: k }) })),
+      ...book.voucherTypes({ activeOnly: true }).filter((t) => !t.system).map((t) => ({ label: `${t.name} voucher`, hint: t.prefix, run: () => nav.go('voucher', { type: t.base, vtypeId: t.id }) })),
+      ...NAV_LEAVES.filter((n) => n.id !== 'voucher' && n.key !== 'vtypes-inv' && (!SCREEN_NEEDS[n.id] || book.can(SCREEN_NEEDS[n.id]))).map((n) => ({ label: n.label, hint: n.hotkey, run: () => (n.id === 'home' ? nav.home() : nav.go(n.id, n.params || {})) })),
+      { label: 'Create ledger', hint: 'Alt+C', run: () => nav.go('ledger-edit', {}) },
+      { label: 'Switch company', run: closeCompany },
+    ];
+    const ledgers = book.can('reports.view') ? book.ledgers().map((l) => ({ label: l.name, hint: 'ledger', run: () => nav.go('ledger', { ledgerId: l.id }) })) : [];
+    const needle = q.trim().toLowerCase();
+    const all = [...cmds, ...ledgers];
+    if (!needle) return cmds;
+    return all.filter((i) => i.label.toLowerCase().includes(needle)).sort((a, b) => a.label.toLowerCase().indexOf(needle) - b.label.toLowerCase().indexOf(needle)).slice(0, 30);
+  }, [book, nav, closeCompany, q]);
+  const run = (i) => { onClose(); items[i]?.run(); };
+  return (
+    <Modal title="Go to" onClose={onClose} width={560}>
+      <input className="palette-input" aria-label="Search commands and ledgers" placeholder="Type a report, voucher or ledger name…" value={q} autoFocus
+        onChange={(e) => { setQ(e.target.value); setHi(0); }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi((h) => Math.min(h + 1, items.length - 1)); }
+          if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)); }
+          if (e.key === 'Enter') { e.preventDefault(); run(hi); }
+        }} />
+      <div className="palette-list">
+        {items.map((it, i) => (
+          <button key={`${it.label}-${i}`} className={`palette-item ${i === hi ? 'hi' : ''}`} onMouseEnter={() => setHi(i)} onClick={() => run(i)}>
+            <span>{it.label}</span>{it.hint && <span className="muted small">{it.hint}</span>}
+          </button>
+        ))}
+        {!items.length && <div className="muted pad">Nothing matches.</div>}
+      </div>
+    </Modal>
+  );
+}
+
+function AutoTag({ auto }) {
+  return auto
+    ? <span className="auto-tag" title="Follows today by itself">auto</span>
+    : <span className="auto-tag changed" title="You changed this. Open it and choose Automatic to follow today again">changed</span>;
+}
+
+function PeriodModal({ onClose }) {
+  const { period, setPeriod, book, periodAuto, autoPeriod } = useApp();
+  const [from, setFromS] = useState(period.from);
+  const [to, setToS] = useState(period.to);
+  // refs: Enter in the To box commits the date and applies in the same keypress
+  const fromRef = useRef(period.from), toRef = useRef(period.to);
+  const setFrom = (v) => { fromRef.current = v; setFromS(v); };
+  const setTo = (v) => { toRef.current = v; setToS(v); };
+  const [err, setErr] = useState('');
+  const apply = (f = fromRef.current, t = toRef.current) => {
+    if (f > t) { setErr('From must be on or before To.'); return; }
+    setPeriod({ from: f, to: t });
+    onClose();
+  };
+  const books = book.company().books_from;
+  const clamp = (d) => (d < books ? books : d);
+  const today = todayIso();
+  const fy = fyRange(fyOf(today));
+  const month = bsMonthRange(today);
+  const lastFy = fyRange(fyOf(addDays(fy.from, -1)));
+  return (
+    <Modal title="Change period" onClose={onClose} width={480}>
+      <div className="form" data-nav onKeyDown={(e) => { if (e.key === 'Enter' && e.target.closest('.to-field')) { e.preventDefault(); e.target.blur(); setTimeout(() => apply(), 0); } }}>
+        <div className="row2">
+          <label>From (BS)<DateInput value={from} onChange={setFrom} /></label>
+          <label className="to-field">To (BS)<DateInput value={to} onChange={setTo} /></label>
+        </div>
+        <div className="chips">
+          <button className={periodAuto ? 'on' : ''} onClick={() => { autoPeriod(); onClose(); }} title="This fiscal year up to today, moving forward every day">Automatic (this FY to today)</button>
+          <button onClick={() => apply(clamp(month.from), today)}>This month</button>
+          <button onClick={() => apply(today, today)}>Today</button>
+          <button onClick={() => apply(clamp(lastFy.from), lastFy.to)}>Last FY</button>
+        </div>
+        <p className="muted small">{toBSLong(from)} to {toBSLong(to)}. {periodAuto ? 'Now automatic: it moves to today each day.' : 'A period you set stays fixed until you choose Automatic.'}</p>
+        {err && <div className="error">{err}</div>}
+        <div className="actions"><button className="primary" onClick={() => apply()}>Apply</button></div>
+      </div>
+    </Modal>
+  );
+}
+
+function Ask() {
+  const { ask, setAsk } = useApp();
+  if (!ask) return null;
+  const done = (v) => { setAsk(null); ask.resolve(v); };
+  return (
+    <Modal title="Please confirm" onClose={() => done(false)} width={440}>
+      <p style={{ marginTop: 0 }}>{ask.message}</p>
+      <div className="actions">
+        <button className="ghost" onClick={() => done(false)}>No <Kbd>Esc</Kbd></button>
+        <button className="primary" autoFocus onClick={() => done(true)}>{ask.ok} <Kbd>Enter</Kbd></button>
+      </div>
+    </Modal>
+  );
+}
+
+function CurrentDateModal({ onClose }) {
+  const { workDate, setWorkDate, showToast, dateAuto, autoDate } = useApp();
+  const [d, setD] = useState(workDate);
+  const dRef = useRef(workDate); // Enter commits the date field and applies in the same keypress
+  const pick = (v) => { dRef.current = v; setD(v); };
+  const apply = (v = dRef.current) => { setWorkDate(v); showToast(`New vouchers will start on ${toBSDay(v)}`); onClose(); };
+  return (
+    <Modal title="Change Current Date" onClose={onClose} width={420}>
+      <div className="form" onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur?.(); setTimeout(() => apply(), 0); } }}>
+        <label>Current Date (BS)<DateInput value={d} onChange={pick} /></label>
+        <p style={{ margin: 0, fontWeight: 600 }}>{toBSDay(d)}</p>
+        <p className="muted small">
+          Every new voucher starts on this date. {dateAuto ? 'Now automatic: it is always today, even past midnight.' : 'A date you set stays until you choose Automatic or reopen the company.'}
+        </p>
+        <div className="actions">
+          <button className="ghost" onClick={() => { autoDate(); showToast('Current Date follows today again'); onClose(); }}>Automatic (today)</button>
+          <button className="primary" onClick={() => apply()}>Apply</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function NotAllowed() {
+  const { book } = useApp();
+  return <div className="screen"><div className="empty">Your role ({ROLES[book.user?.role]?.label}) can’t open this screen.</div></div>;
+}
+
+function Root() {
+  const { book } = useApp();
+  return <>{book ? <Shell /> : <Companies />}<Ask /></>;
+}
+
+export default function App() {
+  return (
+    <AppProvider>
+      <Root />
+    </AppProvider>
+  );
+}
+
+/**
+ * If a screen breaks, show what went wrong on that screen instead of a blank app.
+ * The company stays open and saved; Back (Esc) goes to the last screen.
+ */
+class ScreenGuard extends Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error, info) { console.error('Karobar Khata screen error', error, info?.componentStack); } // eslint-disable-line no-console
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const text = `${this.props.name}: ${error.message}\n${(error.stack || '').split('\n').slice(1, 4).join('\n')}`;
+    return (
+      <div className="screen screen-error" role="alert">
+        <h1>This screen ran into a problem</h1>
+        <p>Your company is still open and nothing you saved is lost. Go back and try again; if it happens again, send this message to support:</p>
+        <pre className="error-text">{text}</pre>
+        <div className="actions">
+          <button className="primary" onClick={this.props.onBack}>← Back</button>
+          <button className="ghost" onClick={() => { try { navigator.clipboard.writeText(text); } catch { /* not allowed here */ } }}>Copy message</button>
+        </div>
+      </div>
+    );
+  }
 }
