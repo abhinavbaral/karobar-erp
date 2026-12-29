@@ -7,6 +7,7 @@ import { USERS } from '@shared/store/seed.js';
 import { useApp } from '../state/app.jsx';
 import * as cloud from './cloud.js';
 import { syncPartners } from './ledgers.js';
+import { loadSales, inject, stripCloud, cloudActions, watchSales } from './sales.js';
 import { itemUsed } from '@shared/store/stock.js';
 
 let current = null; // the company the store's data belongs to right now (null = none, nothing is saved)
@@ -22,6 +23,7 @@ export const ogPersist = {
   save: (state) => {
     if (!current) return;
     if (cloud.isCloudId(current)) {
+      state = stripCloud(state); // sales documents live in the cloud's sales tables, not in this copy
       write(localKey(current), JSON.stringify(state)); // offline copy on this device
       if (justLoaded) { justLoaded = false; cloud.markOgSynced(current, state); } else cloud.queueOg(current, state);
     }
@@ -103,7 +105,7 @@ const ROLE_OF = { owner: 'Owner', supervisor: 'Supervisor', accountant: 'Account
 
 export function OgCompanyBridge() {
   const { meta, showToast } = useApp();
-  const { state, replace, setUserId } = useStore();
+  const { state, user, replace, patch, setOverrides, setUserId } = useStore();
   const id = meta?.id || null;
   const [ready, setReady] = useState(false);
   useItemSync(ready);
@@ -142,12 +144,39 @@ export function OgCompanyBridge() {
     return () => { gone = true; current = null; };
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // a cloud company's sales run in the database: load them into the board, act through the database, hear others' changes
+  const userRef = useRef(user?.id); userRef.current = user?.id;
+  const salesOn = useRef(false);
+  const reloadSales = useRef(async () => {});
+  useEffect(() => {
+    salesOn.current = false;
+    if (!ready || !id || !cloud.isCloudId(id)) { setOverrides(null); return undefined; }
+    let gone = false, off = () => {};
+    const reload = async () => {
+      const c = await loadSales(id);
+      if (gone || current !== id) return;
+      patch((st) => inject(st, c, userRef.current));
+    };
+    reloadSales.current = () => reload().catch((e) => showToast(`Couldn’t refresh sales: ${e.message}`, 'warn'));
+    reload().then(async () => {
+      if (gone) return;
+      salesOn.current = true;
+      setOverrides(cloudActions(id, reload));
+      const uid = (await cloud.session())?.user?.id;
+      if (!gone) off = watchSales(id, uid, reloadSales.current);
+    }).catch((e) => showToast(`Sales are still on this device only: ${e.message}`, 'warn')); // before 0012 is run
+    return () => { gone = true; off(); setOverrides(null); };
+  }, [ready, id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // another device saved the business data: load it (only reached when nothing here is waiting to go up)
   useEffect(() => {
     if (!id || !cloud.isCloudId(id)) return undefined;
     const h = async (e) => {
       if (e.detail?.kind !== 'og' || e.detail.company !== id) return;
-      try { const data = await cloud.loadOg(id); if (current === id) { justLoaded = true; replace(data); } } catch { /* next notice will try again */ }
+      try {
+        const data = await cloud.loadOg(id);
+        if (current === id) { justLoaded = true; replace(data); if (salesOn.current) reloadSales.current(); }
+      } catch { /* next notice will try again */ }
     };
     window.addEventListener('kk-cloud-remote', h);
     return () => window.removeEventListener('kk-cloud-remote', h);
