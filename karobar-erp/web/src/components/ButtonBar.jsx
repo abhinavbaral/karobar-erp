@@ -62,14 +62,12 @@ export function ButtonBar() {
   const [help, setHelp] = useState(null); // 'keys' | 'help'
   const print = () => { try { printScreen(); } catch (e) { showToast(e.message, 'warn'); } };
   const exportCsv = () => {
-    setExporting(false);
     const csv = screenTablesCsv();
     if (!csv) { showToast('There is no table on this screen to export.', 'warn'); return; }
     download(`${fileName(book)}.csv`, csv, 'text/csv;charset=utf-8');
     showToast('Exported for Excel');
   };
   const exportPdf = async () => {
-    setExporting(false);
     if (!canSavePdf()) { showToast('In the print window, choose “Save as PDF” as the printer.'); print(); return; }
     try { if (await savePdf(screenHtml(), fileName(book))) showToast('Saved as PDF'); } catch (e) { showToast(e.message, 'warn'); }
   };
@@ -81,31 +79,45 @@ export function ButtonBar() {
     window.addEventListener('kk:help', hp);
     return () => { window.removeEventListener('kk:export', ex); window.removeEventListener('kk:help', hp); };
   }, []);
+  // Go To, Print, Export, Import, Control Centre and Keyboard sit in one "Shortcuts" menu; Help stays on its own.
+  // Their keys work as before (Alt+E opens this menu on the export lines).
+  const close = () => setExporting(false);
   const items = [
-    { label: 'Go To', run: () => window.dispatchEvent(new Event('kk:goto')), keys: 'Alt+G', title: 'Search any screen, ledger or action' },
-    { label: 'Print', run: print, keys: 'Ctrl+P' },
-    { label: 'Export ▾', run: () => setExporting((x) => !x), menu: true, keys: 'Alt+E' },
-    { label: 'Import', run: () => nav.go('import'), keys: 'Alt+O', title: 'Import from Tally or Busy, and check against Tally' },
-    { label: 'Control Centre', run: () => nav.go('company'), keys: 'Alt+K', title: 'Company settings, users, security and backup' },
-    { label: 'Keyboard', run: () => setHelp('keys') },
-    { label: 'Help', run: () => setHelp('help'), keys: 'F1' },
+    { label: 'Go To', run: () => window.dispatchEvent(new Event('kk:goto')), keys: 'Alt+G', note: 'any screen, ledger or action' },
+    { label: 'Print', run: print, keys: 'Ctrl+P', note: 'this screen' },
+    { label: 'Export to Excel', run: exportCsv, keys: 'Alt+E', note: 'the tables on this screen (CSV)' },
+    { label: 'Export to PDF', run: exportPdf, note: canSavePdf() ? 'save this screen' : 'through the print window' },
+    { label: 'Import', run: () => nav.go('import'), keys: 'Alt+O', note: 'from Tally or Busy' },
+    { label: 'Control Centre', run: () => nav.go('company'), keys: 'Alt+K', note: 'company, users, security, backup' },
+    { label: 'Keyboard', run: () => setHelp('keys'), note: 'every shortcut' },
   ];
+  useEffect(() => {
+    if (!exporting) return;
+    const out = (e) => { if (!e.target.closest?.('.bb-wrap')) close(); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    addEventListener('pointerdown', out); addEventListener('keydown', esc, true);
+    return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', esc, true); };
+  }, [exporting]);
   return (
     <>
       <div className="button-bar no-print" role="toolbar" aria-label="Actions">
-        {items.map((it) => (
-          <div key={it.label} className="bb-wrap">
-            <button className="bb-btn" onClick={it.run} title={it.title || (it.keys ? `${it.label} (${it.keys})` : it.label)} aria-expanded={it.menu ? exporting : undefined}>
-              {it.label}{it.keys && <Kbd>{it.keys}</Kbd>}
-            </button>
-            {it.menu && exporting && (
-              <div className="bb-menu" role="menu" onMouseLeave={() => setExporting(false)}>
-                <button role="menuitem" onClick={exportCsv}>Excel (CSV) <span className="muted small">the tables on this screen</span></button>
-                <button role="menuitem" onClick={exportPdf}>PDF <span className="muted small">{canSavePdf() ? 'save this screen' : 'through the print window'}</span></button>
-              </div>
-            )}
-          </div>
-        ))}
+        <div className="bb-wrap">
+          <button className="bb-btn" onClick={() => setExporting((x) => !x)} aria-haspopup="menu" aria-expanded={exporting} title="Go To, Print, Export, Import, Control Centre, Keyboard">
+            Shortcuts ▾
+          </button>
+          {exporting && (
+            <div className="bb-menu bb-shortcuts" role="menu">
+              {items.map((it) => (
+                <button key={it.label} role="menuitem" onClick={() => { close(); it.run(); }}>
+                  <span><strong>{it.label}</strong> <span className="muted small">{it.note}</span></span>{it.keys && <Kbd>{it.keys}</Kbd>}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="bb-wrap">
+          <button className="bb-btn" onClick={() => setHelp('help')} title="Help (F1)">Help<Kbd>F1</Kbd></button>
+        </div>
       </div>
       {help && <HelpModal start={help} onClose={() => setHelp(null)} />}
     </>
@@ -117,10 +129,10 @@ const KEYS = [
     ['Alt+G', 'Go To: search any screen, ledger or action (Ctrl+G too)'], ['Esc / Ctrl+Q', 'Back, or close the screen'],
     ['F1 / Ctrl+F1', 'Help'], ['F2 / Alt+F2', 'Change the period (on a voucher, F2 goes to its date)'],
     ['F3 / Alt+F3', 'Change company'], ['Ctrl+F3', 'Close the company'], ['F11 / Alt+K', 'Company (Control Centre)'], ['Alt+Y', 'Company data: backup'],
-    ['Ctrl+P / Alt+P', 'Print'], ['Alt+E / Ctrl+E', 'Export: Excel or PDF'], ['Alt+O', 'Import'], ['Ctrl+F / Alt+F', 'Find on the screen'],
+    ['Ctrl+P / Alt+P', 'Print'], ['Alt+E / Ctrl+E', 'Shortcuts menu: export to Excel or PDF'], ['Alt+O', 'Import'], ['Ctrl+F / Alt+F', 'Find on the screen'],
     ['Alt+S', 'Stock Summary (on an item line: that item’s movements)'],
   ]],
-  ['On the Dashboard (Gateway letters, no Alt)', [
+  ['On the Cockpit (Gateway letters, no Alt)', [
     ['V', 'Vouchers'], ['K', 'Day Book'], ['B', 'Balance Sheet'], ['P', 'Profit & Loss'], ['S', 'Stock Summary'], ['R', 'Ratio Analysis'],
     ['D', 'Display more reports'], ['H', 'Chart of accounts (groups)'], ['C / A', 'Create / alter masters'],
     ['↑ ↓ → ← Enter', 'Move through the menu, open and close folders'],
@@ -144,7 +156,7 @@ const KEYS = [
     ['Ctrl+A', 'Save a master'],
   ]],
   ['Karobar Khata’s own', [
-    ['Alt+H', 'Dashboard'], ['Ctrl+K', 'Go To (same as Alt+G)'], ['Alt+B', 'Bill-wise details on a voucher'], ['Alt+V', 'VAT on / off on an invoice'],
+    ['Alt+H', 'Cockpit'], ['Ctrl+K', 'Go To (same as Alt+G)'], ['Alt+B', 'Bill-wise details on a voucher'], ['Alt+V', 'VAT on / off on an invoice'],
   ]],
 ];
 

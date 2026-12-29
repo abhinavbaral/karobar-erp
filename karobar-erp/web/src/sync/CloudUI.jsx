@@ -100,28 +100,44 @@ const roleName = (r) => ROLES.find((x) => x[0] === r)?.[1] || r;
 
 /** owners make the logins of the people who may open a company */
 export function PeopleModal({ company, onClose }) {
-  const [list, setList] = useState(null);
+  // a company on this device only (the demo): same screen, the logins stay here and aren't real
+  const preview = !company.cloud;
+  const [list, setList] = useState(preview ? [{ user_id: 'me', email: 'you', role: 'owner' }] : null);
   const [f, setF] = useState({ login: '', password: '', role: 'billing' });
   const [existing, setExisting] = useState(false);
   const [reset, setReset] = useState(null); // { user_id, name, password }
   const [err, setErr] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
-  const load = () => cloud.members(company.id).then(setList).catch((e) => setErr(e.message));
+  const load = () => (preview ? null : cloud.members(company.id).then(setList).catch((e) => setErr(e.message)));
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const owner = company.role === 'owner';
+  const owner = preview || company.role === 'owner';
+  // the demo's stand-ins for the cloud calls
+  const demo = {
+    createStaff: async (_c, login, password, role) => {
+      if (!/^[a-z0-9][a-z0-9._-]{2,31}$/.test(login) && !login.includes('@')) throw new Error('Username: 3 to 32 letters or numbers (dot, dash and underscore allowed), no spaces.');
+      if (password.length < 8) throw new Error('Use at least 8 characters for the password.');
+      if (list.some((m) => m.email === login)) throw new Error(`The login “${login}” is already used.`);
+      setList((l) => [...l, { user_id: 'd' + Date.now(), email: login, role }]);
+    },
+    addMember: async (_c, login, role) => setList((l) => [...l, { user_id: 'd' + Date.now(), email: login.trim().toLowerCase(), role }]),
+    removeMember: async (_c, id) => setList((l) => l.filter((m) => m.user_id !== id)),
+    setStaffPassword: async (_c, _id, password) => { if (password.length < 8) throw new Error('Use at least 8 characters for the password.'); },
+  };
+  const api = preview ? demo : cloud;
   const act = async (fn, done) => { setErr(''); setOk(''); setBusy(true); try { await fn(); if (done) setOk(done); load(); } catch (x) { setErr(x.message); } finally { setBusy(false); } };
   const create = (e) => {
     e.preventDefault();
     const login = f.login.trim().toLowerCase();
     act(async () => {
-      if (existing) await cloud.addMember(company.id, f.login, f.role);
-      else await cloud.createStaff(company.id, login, f.password, f.role);
+      if (existing) await api.addMember(company.id, f.login, f.role);
+      else await api.createStaff(company.id, login, f.password, f.role);
       setF({ login: '', password: '', role: f.role });
     }, existing ? `${f.login} added as ${roleName(f.role)}.` : `Login made: ${login}. Give them the username and password; they can sign in now.`);
   };
   return (
     <Modal title={`People · ${company.name}`} onClose={onClose} width={680}>
+      {preview && <div className="notice">Demo: you can try this screen, but these logins only exist here. On easterngroupholdings.com, Make login creates a real login that works on any device.</div>}
       {!list ? <p className="muted">Loading…</p> : (
         <table className="grid">
           <thead><tr><th>Login</th><th>Role</th><th /></tr></thead>
@@ -130,14 +146,14 @@ export function PeopleModal({ company, onClose }) {
               <td><b>{cloud.loginName(m.email)}</b></td><td>{roleName(m.role)}</td>
               <td className="nowrap">{owner && m.role !== 'owner' && <>
                 <button className="link small" onClick={() => setReset({ user_id: m.user_id, name: cloud.loginName(m.email), password: '' })}>New password</button>
-                {' · '}<button className="link small" onClick={() => act(() => cloud.removeMember(company.id, m.user_id), `${cloud.loginName(m.email)} removed.`)}>Remove</button>
+                {' · '}<button className="link small" onClick={() => act(() => api.removeMember(company.id, m.user_id), `${cloud.loginName(m.email)} removed.`)}>Remove</button>
               </>}</td>
             </tr>
           ))}</tbody>
         </table>
       )}
       {owner && reset && (
-        <form className="form people-add" onSubmit={(e) => { e.preventDefault(); act(() => cloud.setStaffPassword(company.id, reset.user_id, reset.password), `New password set for ${reset.name}.`).then(() => setReset(null)); }}>
+        <form className="form people-add" onSubmit={(e) => { e.preventDefault(); act(() => api.setStaffPassword(company.id, reset.user_id, reset.password), `New password set for ${reset.name}.`).then(() => setReset(null)); }}>
           <div className="row2">
             <label>New password for {reset.name}<input type="text" autoComplete="new-password" value={reset.password} onChange={(e) => setReset({ ...reset, password: e.target.value })} required minLength={8} /></label>
             <div className="actions"><button type="button" className="ghost" onClick={() => setReset(null)}>Cancel</button><button className="primary" disabled={busy}>Set</button></div>
@@ -162,5 +178,24 @@ export function PeopleModal({ company, onClose }) {
       {ok && <div className="notice">{ok}</div>}
       {err && <div className="error">{err}</div>}
     </Modal>
+  );
+}
+
+/** top bar: People for the open company (owners and managers; the demo shows it to try) */
+export function PeopleButton() {
+  const { meta, book } = useApp();
+  const [open, setOpen] = useState(false);
+  const [role, setRole] = useState(null);
+  const isCloud = !!meta && cloud.isCloudId(meta.id);
+  useEffect(() => {
+    setRole(null);
+    if (isCloud) cloud.myRole(meta.id).then(setRole).catch(() => setRole(''));
+  }, [meta?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!meta || (isCloud && role !== 'owner')) return null;
+  return (
+    <>
+      <button className="ghost small" onClick={() => setOpen(true)} title="Who can open this company">People</button>
+      {open && <PeopleModal company={{ id: meta.id, name: book?.company().name || meta.name, cloud: isCloud, role: isCloud ? role : 'owner' }} onClose={() => setOpen(false)} />}
+    </>
   );
 }

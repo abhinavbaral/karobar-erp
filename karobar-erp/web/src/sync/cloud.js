@@ -82,6 +82,7 @@ export async function listCompanies() {
       openedAt: d?.updated_at, savedBy: d?.updated_by_email, empty: !d?.books_version, lastEntry: null };
   });
 }
+export async function myRole(cid) { return must(await sb().rpc('my_role', { c: cid })); }
 export async function createCompany(name) { return must(await sb().rpc('create_company', { company_name: name })); }
 export async function members(cid) { return must(await sb().rpc('list_members', { c: cid })); }
 export async function addMember(cid, email, role) { must(await sb().rpc('add_member', { c: cid, member_email: email, member_role: role })); }

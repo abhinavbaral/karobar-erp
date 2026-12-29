@@ -89,7 +89,7 @@ export default function Companies() {
                       <button className="link" onClick={run(() => openCompany(c.id, c.name, 'company'))}>Alter</button>
                       {' · '}
                       <button className="link" onClick={run(() => openCompany(c.id, c.name))}>Open</button>
-                      {c.cloud && <>{' · '}<button className="link" onClick={() => setPeople(c)}>People</button></>}
+                      {' · '}<button className="link" onClick={() => setPeople(c)}>People</button>
                     </td>
                   </tr>
                 ))}

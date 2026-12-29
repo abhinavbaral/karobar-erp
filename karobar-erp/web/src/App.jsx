@@ -7,7 +7,7 @@ import { Modal, Kbd, DateInput } from './components/ui.jsx';
 import Companies from './screens/Companies.jsx';
 import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgPortal } from './og/OgPages.jsx';
 import { OgCompanyBridge } from './sync/ogBridge.jsx';
-import { CloudChip } from './sync/CloudUI.jsx';
+import { CloudChip, PeopleButton } from './sync/CloudUI.jsx';
 import Voucher from './screens/Voucher.jsx';
 import { DayBook, LedgerStatement, TrialBalance, ProfitLoss, BalanceSheet } from './screens/Reports.jsx';
 import { Ledgers, LedgerEdit, Groups, Stock, Company } from './screens/Masters.jsx';
@@ -305,6 +305,7 @@ function Shell() {
           </div>
           <div className="topbar-right">
             <CloudChip />
+            <PeopleButton />
             {book.user && (
               <span className="user-chip">
                 <strong>{book.user.username}</strong> {ROLES[book.user.role].label}
