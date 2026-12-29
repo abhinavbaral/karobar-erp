@@ -1497,7 +1497,7 @@ test('Double Entry payment / receipt / contra, and As Voucher sales / purchase',
   // a normal voucher has no mode
   const n = b.saveVoucher({ type: 'payment', date: d(2082, 6, 9), partyId: id.cash, lines: [{ ledgerId: id.rent, amount: R(10) }] });
   assert.equal(b.voucher(n).entry_mode, null);
-  assert.equal(SCHEMA_VERSION, 19);
+  assert.equal(SCHEMA_VERSION, 21);
 });
 
 test('Godown Summary: items, count and value per godown; a godown with stock cannot be deleted', () => {
@@ -1561,4 +1561,39 @@ test('discount on an invoice: a less line comes off the bill, VAT after discount
   assert.throws(() => b.saveVoucher({ type: 'sales', date: d(2082, 5, 12), partyId: id.customer, lines: [
     { ledgerId: id.sales, amount: R(100) }, { ledgerId: allowed, amount: R(200), less: true },
   ] }), /discount is more than the bill/);
+});
+
+test('stock item rates: INR, landing, selling, MRP are kept, checked and left alone when not sent', () => {
+  const { b } = setup();
+  const pcs = b.units().find((u) => u.symbol === 'pcs').id;
+  const it = b.saveStockItem({ name: 'Kit Sliding Pin', alias: '29932007', unit_id: pcs, inr_rate: R(90.35), landing_rate: R(164), selling_rate: R(195), mrp: R(230) });
+  let s = b.stockItem(it);
+  assert.deepEqual([s.inr_rate, s.landing_rate, s.selling_rate, s.mrp], [9035, 16400, 19500, 23000]);
+  // an alter that does not send rates (Multiple Stock Items, imports) keeps them
+  b.saveStockItem({ id: it, name: 'Kit Sliding Pin', alias: '29932007', unit_id: pcs });
+  s = b.stockItem(it);
+  assert.equal(s.selling_rate, 19500);
+  assert.throws(() => b.saveStockItem({ id: it, name: 'Kit Sliding Pin', unit_id: pcs, selling_rate: R(250), mrp: R(230) }), /above the MRP/);
+  assert.throws(() => b.saveStockItem({ id: it, name: 'Kit Sliding Pin', unit_id: pcs, landing_rate: -1 }), /can’t be negative/);
+  // cleared = 0
+  b.saveStockItem({ id: it, name: 'Kit Sliding Pin', unit_id: pcs, mrp: '' });
+  assert.equal(b.stockItem(it).mrp, 0);
+});
+
+test('opening stock rate in INR: value goes in NPR, the typed rate and currency are kept', () => {
+  const { b } = setup();
+  const pcs = b.units().find((u) => u.symbol === 'pcs').id;
+  // 10 pcs at ₹250, ₹1 = Rs 1.6 → Rs 4,000
+  const it = b.saveStockItem({ name: 'Clutch Plate', unit_id: pcs, opening_qty: 10000, opening_value: R(4000), opening_cur: 'INR', opening_fx: 1.6, opening_frate: R(250) });
+  let s = b.stockItem(it);
+  assert.deepEqual([s.opening_value, s.opening_cur, s.opening_fx, s.opening_frate], [R(4000), 'INR', 1.6, R(250)]);
+  // an alter that leaves the opening alone keeps INR
+  b.saveStockItem({ id: it, name: 'Clutch Plate', unit_id: pcs, opening_qty: 10000, opening_value: R(4000) });
+  assert.equal(b.stockItem(it).opening_cur, 'INR');
+  // a save with a new value and no currency (the quick popup) is NPR
+  b.saveStockItem({ id: it, name: 'Clutch Plate', unit_id: pcs, opening_qty: 10000, opening_value: R(5000) });
+  s = b.stockItem(it);
+  assert.deepEqual([s.opening_cur, s.opening_frate], ['NPR', R(500)]);
+  assert.throws(() => b.saveStockItem({ id: it, name: 'Clutch Plate', unit_id: pcs, opening_qty: 1000, opening_value: R(100), opening_cur: 'USD', opening_fx: 0 }), /USD exchange rate/);
+  assert.throws(() => b.saveStockItem({ id: it, name: 'Clutch Plate', unit_id: pcs, opening_cur: 'EUR' }), /NPR, INR or USD/);
 });

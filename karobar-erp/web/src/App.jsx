@@ -56,7 +56,6 @@ const NAV = [
       { key: 'currencies', id: 'currencies', label: 'Currencies & rates' },
     ] },
     { key: 'invinfo', label: 'Inventory Info', children: [
-      { key: 'og-stockcreate', id: 'og-stockcreate', label: 'Stock creation' },
       { key: 'stockgroups', id: 'inventory', params: { tab: 'groups' }, label: 'Stock Groups' },
       { key: 'stockitems', id: 'inventory', params: { tab: 'items' }, label: 'Stock Items' },
       { key: 'multiitems', id: 'multiitems', label: 'Multiple Stock Items' },

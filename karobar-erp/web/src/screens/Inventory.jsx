@@ -9,7 +9,14 @@ import { stockSummary, itemVouchers, godownSummary } from '../db/reports.js';
 import { money } from '../lib/money.js';
 import { toBS } from '../lib/nepdate.js';
 import { PeriodLine } from './Reports.jsx';
+import { ItemImport } from '../components/ItemImport.jsx';
 import { StockGroupSelect, StockGroupFields, UnitSelect, GodownSelect, itemAccountOptions, StockItemModal } from '../components/StockGroupSelect.jsx';
+
+import { RATE_SCALE } from '../lib/currencies.js';
+
+// NPR per 1 unit of a currency, from the books' rates as on the first day (INR is pegged at 1.6)
+export const fxOf = (book, code) => (code === 'NPR' ? 1 : (book.rateOn(code, book.company().books_from) ?? 0) / RATE_SCALE || (code === 'INR' ? 1.6 : 0));
+const CUR_SIGN = { NPR: 'Rs', INR: '₹', USD: '$' };
 
 const TABS = [['items', 'Stock items'], ['groups', 'Stock groups'], ['units', 'Units'], ['godowns', 'Godowns']];
 
@@ -53,6 +60,7 @@ function ItemsTab() {
   const godowns = useMemo(() => book.godowns(), [book, version]);
   const mainGodown = godowns.find((g) => g.system)?.id;
   const [q, setQ] = useState('');
+  const [importing, setImporting] = useState(false);
   const items = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return book.stockItems()
@@ -60,7 +68,8 @@ function ItemsTab() {
       .map((it) => ({ ...it, unit: book.unit(it.unit_id), group: it.group_id ? book.stockGroup(it.group_id).name : '', onHand: book.itemHistory(it.id, { to: workDate }).qty }));
   }, [book, version, q, workDate]);
   const pcs = units.find((u) => u.symbol === 'pcs') || units[0];
-  const blank = { id: null, name: '', alias: '', group_id: '', unit_id: pcs?.id || '', openingQty: '', openingRate: 0, opening_value: 0, opening_godown_id: '', reorderQty: '', sales_ledger_id: '', purchase_ledger_id: '', vatMode: 'std', vatOther: '' };
+  const blank = { id: null, name: '', alias: '', group_id: '', unit_id: pcs?.id || '', openingQty: '', openingRate: 0, opening_value: 0, opening_godown_id: '', reorderQty: '', sales_ledger_id: '', purchase_ledger_id: '', vatMode: 'std', vatOther: '', inr_rate: 0, landing_rate: 0, selling_rate: 0, mrp: 0, opening_cur: 'INR', opening_fx: fxOf(book, 'INR') };
+  const INR_PEG = fxOf(book, 'INR');
   const stdRate = Number(book.company().vat_rate);
   const tradeLedgers = useMemo(() => {
     const all = book.ledgers();
@@ -80,7 +89,7 @@ function ItemsTab() {
     try {
       if (f.vatMode === 'other' && !(Number(f.vatOther) > 0)) { setErr('Enter the VAT rate, or choose Exempt.'); return; }
       book.saveStockItem({
-        ...f, opening_qty: oq, reorder_qty: rq, group_id: f.group_id || null, opening_godown_id: f.opening_godown_id || null,
+        ...f, opening_qty: oq, reorder_qty: rq, opening_frate: oq ? f.openingRate || 0 : 0, opening_fx: f.opening_cur === 'NPR' ? 1 : Number(f.opening_fx), group_id: f.group_id || null, opening_godown_id: f.opening_godown_id || null,
         sales_ledger_id: f.sales_ledger_id || null, purchase_ledger_id: f.purchase_ledger_id || null,
         vat_rate: f.vatMode === 'std' ? null : f.vatMode === 'exempt' ? 0 : Number(f.vatOther),
       });
@@ -101,23 +110,26 @@ function ItemsTab() {
   const setOpening = (patch) => {
     const next = { ...f, ...patch };
     const q = parseQty(next.openingQty);
-    setF({ ...next, opening_value: q > 0 ? Math.round((q * (next.openingRate || 0)) / 1000) : 0 });
+    const fx = next.opening_cur === 'NPR' ? 1 : Number(next.opening_fx) || 0;
+    setF({ ...next, opening_value: q > 0 ? Math.round((q * (next.openingRate || 0) * fx) / 1000) : 0 });
   };
 
   return (
     <div className={editing ? 'split' : ''}>
       <div>
-        <div className="toolbar"><input className="grow" placeholder="Search by name or part no.…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search items" /><span className="muted small">{items.length} items</span></div>
+        <div className="toolbar"><input className="grow" placeholder="Search by name or part no.…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search items" /><span className="muted small">{items.length} items</span>{book.can('stock.edit') && <button className="primary" onClick={() => setImporting(true)}>⇪ Import Excel</button>}</div>
+        {importing && <ItemImport onClose={() => setImporting(false)} />}
         {items.length === 0 ? <Empty>{q ? 'No item matches.' : 'No stock items yet. Create the first one on the right.'}</Empty> : (
           <table className="grid">
-            <thead><tr><th>Item</th><th>Group</th><th className="num">On hand</th><th /></tr></thead>
+            <thead><tr><th>Item</th><th>Group</th><th className="num">Selling rate</th><th className="num">On hand</th><th /></tr></thead>
             <tbody>
               {items.map((it) => (
                 <tr key={it.id} className={f.id === it.id ? 'row-hi' : ''}>
                   <td>{it.name}{it.alias && <span className="muted small"> · {it.alias}</span>}{it.vat_rate != null && <span className="badge">{vatLabel(it.vat_rate)}</span>}</td>
                   <td className="muted">{it.group}</td>
+                  <td className="num muted">{it.selling_rate ? money(it.selling_rate) : ''}</td>
                   <td className={`num ${it.onHand < 0 ? 'neg' : ''}`}>{qtyText(it.onHand)} {it.unit.symbol}{it.reorder_qty > 0 && it.onHand <= it.reorder_qty && <span className="badge warn">reorder</span>}</td>
-                  <td>{editing && <button className="link small" onClick={() => alter({ ...it, group_id: it.group_id || '', openingQty: it.opening_qty ? qtyText(it.opening_qty) : '', openingRate: it.opening_qty > 0 ? Math.round((it.opening_value * 1000) / it.opening_qty) : 0, reorderQty: it.reorder_qty ? qtyText(it.reorder_qty) : '', opening_godown_id: it.opening_godown_id || '', sales_ledger_id: it.sales_ledger_id || '', purchase_ledger_id: it.purchase_ledger_id || '', ...vatForm(it.vat_rate) })}>Alter</button>}</td>
+                  <td>{editing && <button className="link small" onClick={() => alter({ ...it, group_id: it.group_id || '', openingQty: it.opening_qty ? qtyText(it.opening_qty) : '', openingRate: it.opening_frate || (it.opening_qty > 0 ? Math.round((it.opening_value * 1000) / it.opening_qty) : 0), opening_cur: it.opening_qty > 0 ? it.opening_cur : 'INR', opening_fx: it.opening_qty > 0 ? it.opening_fx : fxOf(book, 'INR'), reorderQty: it.reorder_qty ? qtyText(it.reorder_qty) : '', opening_godown_id: it.opening_godown_id || '', sales_ledger_id: it.sales_ledger_id || '', purchase_ledger_id: it.purchase_ledger_id || '', ...vatForm(it.vat_rate), inr_rate: it.inr_rate || 0, landing_rate: it.landing_rate || 0, selling_rate: it.selling_rate || 0, mrp: it.mrp || 0 })}>Alter</button>}</td>
                 </tr>
               ))}
             </tbody>
@@ -139,11 +151,35 @@ function ItemsTab() {
             <legend className="muted small">Opening stock (as on the first day of the books)</legend>
             <div className="row3">
               <label>Quantity<span className="with-unit"><input inputMode="decimal" value={f.openingQty} onChange={(e) => setOpening({ openingQty: e.target.value })} /><span>{unitOf?.symbol}</span></span></label>
-              <label>Rate<span className="with-unit"><AmountInput aria-label="Opening rate" value={f.openingRate} onChange={(v) => setOpening({ openingRate: v })} /><span>/{unitOf?.symbol}</span></span></label>
+              <label>Rate<span className="with-unit"><span>{CUR_SIGN[f.opening_cur]}</span><AmountInput aria-label="Opening rate" value={f.openingRate} onChange={(v) => setOpening({ openingRate: v })} /><span>/{unitOf?.symbol}</span></span></label>
               {/* the main godown is stored as "none" */}
               <label>Godown<GodownSelect value={String(f.opening_godown_id || mainGodown)} onChange={(v) => setF({ ...f, opening_godown_id: Number(v) === mainGodown ? '' : v })} /></label>
             </div>
-            {f.opening_value > 0 && <span className="muted small">Value {money(f.opening_value)} ({f.openingQty} {unitOf?.symbol} × {money(f.openingRate)})</span>}
+            <div className="fx-line">
+              <span className="muted small">Rate in</span>
+              <select aria-label="Opening rate currency" className="cur-pick" value={f.opening_cur} onChange={(e) => setOpening({ opening_cur: e.target.value, opening_fx: fxOf(book, e.target.value) })}>
+                {['INR', 'NPR', 'USD'].map((c) => <option key={c} value={c}>{CUR_SIGN[c]} {c}</option>)}
+              </select>
+              {f.opening_cur !== 'NPR' && <><span className="muted small">1 {f.opening_cur} =</span><input inputMode="decimal" aria-label="Opening exchange rate" value={f.opening_fx} onChange={(e) => setOpening({ opening_fx: e.target.value })} /><span className="muted small">NPR</span></>}
+            </div>
+            {f.opening_value > 0 && <span className="muted small">Value in the books Rs {money(f.opening_value)} ({f.openingQty} {unitOf?.symbol} × {CUR_SIGN[f.opening_cur]} {money(f.openingRate)}{f.opening_cur !== 'NPR' ? ` × ${f.opening_fx}` : ''})</span>}
+          </fieldset>
+          <fieldset className="billwise-box">
+            <legend className="muted small">Rates (per {unitOf?.symbol || 'unit'})</legend>
+            <div className="row2">
+              <label>INR rate<span className="with-unit"><AmountInput aria-label="INR rate" value={f.inr_rate} onChange={(v) => setF({ ...f, inr_rate: v })} /><span>₹</span></span></label>
+              <label>Landing rate<span className="with-unit"><AmountInput aria-label="Landing rate" value={f.landing_rate} onChange={(v) => setF({ ...f, landing_rate: v })} /><span>Rs</span></span></label>
+            </div>
+            <div className="row2">
+              <label>Selling rate<span className="with-unit"><AmountInput aria-label="Selling rate" value={f.selling_rate} onChange={(v) => setF({ ...f, selling_rate: v })} /><span>Rs</span></span></label>
+              <label>MRP<span className="with-unit"><AmountInput aria-label="MRP" value={f.mrp} onChange={(v) => setF({ ...f, mrp: v })} /><span>Rs</span></span></label>
+            </div>
+            <span className="muted small">
+              {f.inr_rate > 0 && <>₹ {money(f.inr_rate)} × {INR_PEG} = Rs {money(Math.round(f.inr_rate * INR_PEG))} before duty and freight. </>}
+              {f.selling_rate > 0 && f.landing_rate > 0 && <>Margin <b className={f.selling_rate < f.landing_rate ? 'neg' : ''}>{(((f.selling_rate - f.landing_rate) / f.selling_rate) * 100).toFixed(1)}%</b> on landing. </>}
+              {f.mrp > 0 && f.selling_rate > f.mrp && <b className="neg">Selling rate is above the MRP.</b>}
+              {!f.inr_rate && !f.selling_rate && 'The selling rate fills the rate when you pick this item on a sales voucher.'}
+            </span>
           </fieldset>
           <div className="row2">
             <label>VAT

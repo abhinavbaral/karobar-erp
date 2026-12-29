@@ -155,7 +155,7 @@ export function ItemPicker({ book, version, value, onChange, onDeleted, onEmptyE
  * The item table. mode 'trade': quantities are positive, the voucher type decides in or out.
  * mode 'journal': each row says Out (consumed / moved from) or In (produced / moved to).
  */
-export function ItemLines({ book, version, rows, onChange, date, mode = 'trade', autoFocus, onDone, disabled, voucherId = null, dirLabels = ['Out', 'In'], rateLabel = 'Rate' }) {
+export function ItemLines({ book, version, rows, onChange, date, mode = 'trade', autoFocus, onDone, disabled, voucherId = null, dirLabels = ['Out', 'In'], rateLabel = 'Rate', priceFor = null }) {
   const godowns = useMemo(() => book.godowns(), [book, version]);
   const many = godowns.length > 1;
   const main = godowns.find((g) => g.system)?.id;
@@ -250,7 +250,7 @@ export function ItemLines({ book, version, rows, onChange, date, mode = 'trade',
                   <ItemPicker book={book} version={version} value={r.itemId} date={date} autoFocus={autoFocus && i === 0}
                     inputRef={i === 0 ? (el) => { firstRef.current = el; } : undefined}
                     label={`Item line ${i + 1}`}
-                    onChange={(id) => set(r.key, { itemId: id, godownId: r.godownId || main })} onDeleted={dropItem}
+                    onChange={(id) => set(r.key, { itemId: id, godownId: r.godownId || main, ...(priceFor && id && id !== r.itemId && !(r.dir === 'out' && mode === 'journal') ? { rate: priceFor(book.stockItem(id)) || r.rate || 0 } : {}) })} onDeleted={dropItem}
                     onEmptyEnter={i > 0 || rows.length > 1 ? () => { if (!r.itemId && rows.length > 1) remove(r.key); onDone?.(); } : onDone}
                   />
                 )}

@@ -1,7 +1,7 @@
 // SQLite schema for one company. Every company is its own database file.
 // Money is stored as INTEGER paisa (1 rupee = 100) so totals never drift.
 
-export const SCHEMA_VERSION = 19;
+export const SCHEMA_VERSION = 21;
 
 // The app is Nepal-only for now; the country is still stored so another can be added later
 export const COUNTRY = 'Nepal';
@@ -104,6 +104,13 @@ CREATE TABLE IF NOT EXISTS stock_items (
   sales_ledger_id    INTEGER REFERENCES ledgers(id),  -- where this item's sales go (null = the voucher's ledger)
   purchase_ledger_id INTEGER REFERENCES ledgers(id),  -- where its purchases go (null = the voucher's ledger)
   vat_rate      REAL,                              -- null = the standard rate (13%), 0 = exempt
+  inr_rate      INTEGER NOT NULL DEFAULT 0,        -- vendor price, Indian paise per unit
+  landing_rate  INTEGER NOT NULL DEFAULT 0,        -- paisa per unit after duty, freight and clearing
+  selling_rate  INTEGER NOT NULL DEFAULT 0,        -- paisa per unit, fills the rate on sales lines
+  mrp           INTEGER NOT NULL DEFAULT 0,        -- paisa per unit
+  opening_cur   TEXT NOT NULL DEFAULT 'NPR',       -- currency the opening rate was typed in: NPR, INR or USD
+  opening_fx    REAL NOT NULL DEFAULT 1,           -- NPR per 1 unit of that currency, used for the value
+  opening_frate INTEGER NOT NULL DEFAULT 0,        -- opening rate in that currency, x100 per unit
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS stock_moves (
@@ -259,6 +266,15 @@ export const MIGRATIONS = {
   // memorandum and reversing journal lines, kept out of the books
   // Double Entry (payment, receipt, contra) and As Voucher (sales, purchase, notes): kept as Dr/Cr lines
   19: ['ALTER TABLE vouchers ADD COLUMN entry_mode TEXT'],
+  // item rates: INR rate, landing rate, selling rate, MRP
+  20: ['ALTER TABLE stock_items ADD COLUMN inr_rate INTEGER NOT NULL DEFAULT 0',
+       'ALTER TABLE stock_items ADD COLUMN landing_rate INTEGER NOT NULL DEFAULT 0',
+       'ALTER TABLE stock_items ADD COLUMN selling_rate INTEGER NOT NULL DEFAULT 0',
+       'ALTER TABLE stock_items ADD COLUMN mrp INTEGER NOT NULL DEFAULT 0'],
+  // opening stock rate in INR, NPR or USD
+  21: ["ALTER TABLE stock_items ADD COLUMN opening_cur TEXT NOT NULL DEFAULT 'NPR'",
+       'ALTER TABLE stock_items ADD COLUMN opening_fx REAL NOT NULL DEFAULT 1',
+       'ALTER TABLE stock_items ADD COLUMN opening_frate INTEGER NOT NULL DEFAULT 0'],
   // opening bills by name (from Tally)
   18: { sql: () => OPENING_BILLS.split(';').map((x) => x.trim()).filter(Boolean) },
   // stock group alias and "add up quantities"

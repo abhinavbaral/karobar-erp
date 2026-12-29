@@ -13,6 +13,9 @@ import { money, amountInWords } from '../lib/money.js';
 import { invoiceHtml, voucherHtml } from '../print/docs.js';
 import { printHtml, savePdf, canSavePdf } from '../print/printer.js';
 
+// picking an item on these fills its selling rate
+const SELLING_TYPES = ['sales', 'sales_order', 'delivery_note'];
+
 const COPIES = {
   both: ['Original (for buyer)', 'Copy (for seller)'],
   original: ['Original (for buyer)'],
@@ -660,6 +663,7 @@ export default function Voucher({ params }) {
               mode={meta.moves === 'count' ? 'count' : meta.moves === 'signed' ? 'journal' : 'trade'}
               dirLabels={meta.manufacture ? ['Used', 'Made'] : ['Out', 'In']}
               rateLabel={type === 'receipt_note' || type === 'material_in' ? 'Cost rate' : 'Rate'}
+              priceFor={SELLING_TYPES.includes(type) ? (it) => it?.selling_rate : null}
               onChange={(moves) => update({ moves })} onDone={() => narrRef.current?.focus()} />
             <p className="muted small">{STOCK_HELP[type]}</p>
           </>
@@ -673,7 +677,7 @@ export default function Voucher({ params }) {
         {form.itemMode && !asV && !stockOnly && (
           <>
             {fromButtons}
-            <ItemLines book={book} version={version} rows={form.items} voucherId={form.id || null} date={form.date} disabled={!!form.cancelled}
+            <ItemLines book={book} version={version} rows={form.items} voucherId={form.id || null} date={form.date} disabled={!!form.cancelled} priceFor={SELLING_TYPES.includes(type) ? (it) => it?.selling_rate : null}
               onChange={(items) => update({ items })} onDone={() => refs.current[form.lines[0]?.key]?.focus()} />
             <div className="tv-subtotal"><span className="muted small">Items</span><b>{money(itemsTotal)}</b></div>
           </>

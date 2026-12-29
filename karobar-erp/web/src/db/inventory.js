@@ -211,10 +211,27 @@ export const InventoryMethods = {
   },
 
   /** opening_qty in thousandths, opening_value in paisa */
-  saveStockItem({ id, name, alias = '', group_id = null, unit_id, opening_qty = 0, opening_value = 0, opening_godown_id = null, reorder_qty = 0, sales_ledger_id, purchase_ledger_id, vat_rate }) {
+  saveStockItem({ id, name, alias = '', group_id = null, unit_id, opening_qty = 0, opening_value = 0, opening_godown_id = null, reorder_qty = 0, sales_ledger_id, purchase_ledger_id, vat_rate, inr_rate, landing_rate, selling_rate, mrp, opening_cur, opening_fx, opening_frate }) {
     this.require('stock.edit');
     // left out on an alter = keep what the item has
     const had = id ? this.stockItem(id) : null;
+    // rates are paise / paisa per unit; left out = keep
+    const rates = { inr_rate, landing_rate, selling_rate, mrp };
+    for (const [k, what] of [['inr_rate', 'INR rate'], ['landing_rate', 'Landing rate'], ['selling_rate', 'Selling rate'], ['mrp', 'MRP']]) {
+      if (rates[k] === undefined || rates[k] === null || rates[k] === '') rates[k] = rates[k] === undefined ? (had?.[k] ?? 0) : 0;
+      rates[k] = Number(rates[k]);
+      if (!Number.isInteger(rates[k]) || rates[k] < 0) throw new BookError(`${what} can’t be negative.`);
+    }
+    if (rates.mrp && rates.selling_rate > rates.mrp) throw new BookError('Selling rate is above the MRP.');
+    // opening rate typed in INR / NPR / USD: the value (paisa) is what the books use; these keep how it was typed.
+    // A save that sends only opening_value (the quick popup, older screens) records it as NPR.
+    let ocur = opening_cur ?? (opening_frate === undefined && had && opening_value === had.opening_value && opening_qty === had.opening_qty ? had.opening_cur : 'NPR');
+    if (!['NPR', 'INR', 'USD'].includes(ocur)) throw new BookError('Opening rate currency must be NPR, INR or USD.');
+    let ofx = ocur === 'NPR' ? 1 : Number(opening_fx ?? (ocur === had?.opening_cur ? had.opening_fx : 0));
+    if (!(ofx > 0)) throw new BookError(`Give the ${ocur} exchange rate for the opening stock.`);
+    let ofrate = opening_frate ?? (ocur === had?.opening_cur && opening_value === had?.opening_value ? had.opening_frate : (opening_qty > 0 ? Math.round((opening_value * 1000) / opening_qty) : 0));
+    ofrate = Math.round(Number(ofrate) || 0);
+    if (ofrate < 0) throw new BookError('Opening rate can’t be negative.');
     if (sales_ledger_id === undefined) sales_ledger_id = had?.sales_ledger_id ?? null;
     if (purchase_ledger_id === undefined) purchase_ledger_id = had?.purchase_ledger_id ?? null;
     if (vat_rate === undefined) vat_rate = had ? had.vat_rate : null;
@@ -249,18 +266,18 @@ export const InventoryMethods = {
     if (opening_value && !opening_qty) throw new BookError('An opening value needs an opening quantity.');
     const godown = opening_godown_id ? Number(opening_godown_id) : this.mainGodown().id;
     if (!this.godown(godown)) throw new BookError('That godown does not exist.');
-    const row = [name, alias, group_id, unit.id, opening_qty, opening_value, godown, reorder_qty, sales_ledger_id, purchase_ledger_id, vat_rate];
+    const row = [name, alias, group_id, unit.id, opening_qty, opening_value, godown, reorder_qty, sales_ledger_id, purchase_ledger_id, vat_rate, rates.inr_rate, rates.landing_rate, rates.selling_rate, rates.mrp, ocur, ofx, ofrate];
     return this.tx(() => {
       if (id) {
         const before = this.stockItem(id);
         if (before.unit_id !== unit.id && this.get('SELECT 1 FROM stock_moves WHERE item_id = ? LIMIT 1', [id])) {
           throw new BookError(`${before.name} is already used in vouchers, so its unit can’t change.`);
         }
-        this.run('UPDATE stock_items SET name=?, alias=?, group_id=?, unit_id=?, opening_qty=?, opening_value=?, opening_godown_id=?, reorder_qty=?, sales_ledger_id=?, purchase_ledger_id=?, vat_rate=? WHERE id=?', [...row, id]);
+        this.run('UPDATE stock_items SET name=?, alias=?, group_id=?, unit_id=?, opening_qty=?, opening_value=?, opening_godown_id=?, reorder_qty=?, sales_ledger_id=?, purchase_ledger_id=?, vat_rate=?, inr_rate=?, landing_rate=?, selling_rate=?, mrp=?, opening_cur=?, opening_fx=?, opening_frate=? WHERE id=?', [...row, id]);
         this.audit('update', 'stock_item', id, before, this.stockItem(id));
         return id;
       }
-      const nid = this.run('INSERT INTO stock_items (name, alias, group_id, unit_id, opening_qty, opening_value, opening_godown_id, reorder_qty, sales_ledger_id, purchase_ledger_id, vat_rate) VALUES (?,?,?,?,?,?,?,?,?,?,?)', row);
+      const nid = this.run('INSERT INTO stock_items (name, alias, group_id, unit_id, opening_qty, opening_value, opening_godown_id, reorder_qty, sales_ledger_id, purchase_ledger_id, vat_rate, inr_rate, landing_rate, selling_rate, mrp, opening_cur, opening_fx, opening_frate) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', row);
       this.audit('create', 'stock_item', nid, null, this.stockItem(nid));
       return nid;
     });

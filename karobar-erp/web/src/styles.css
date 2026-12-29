@@ -596,3 +596,15 @@ table.copy-list tr.edited { background: #fbf8ec; }
 .og-page .og-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
 .og-portal:empty { display: none }
 .og-page .page { max-width: none }
+.bb-shortcuts { min-width: 360px }
+.bb-shortcuts button { display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 16px; width: 100% }
+
+/* opening rate currency picker and item import */
+.fx-line { display: flex; align-items: center; gap: 8px; margin: 6px 0 4px; }
+.fx-line > * { flex: none; white-space: nowrap; }
+.fx-line .cur-pick { width: auto; min-width: 96px; }
+.form .fx-line input:not([type=checkbox]) { width: 80px; }
+.form .fx-line select { width: auto; }
+.item-import .toolbar { flex-wrap: wrap; gap: 8px; }
+.item-import label.inline { display: inline-flex; align-items: center; gap: 6px; }
+.item-import label.inline select { width: auto; }

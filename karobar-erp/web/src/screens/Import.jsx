@@ -4,6 +4,7 @@ import { readMastersFile, readVouchersFile, readTrialBalanceFile, VOUCHER_TEMPLA
 import { tallyAvailable, tallyCompanies, tallyMasters, tallyVouchers, tallyTrialBalance } from '../lib/tallyGateway.js';
 import { compareTrialBalance } from '../db/tallyCheck.js';
 import { DateInput } from '../components/ui.jsx';
+import { ItemImportBody } from '../components/ItemImport.jsx';
 import { planImport } from '../db/importPlan.js';
 import { planVoucherImport } from '../db/voucherPlan.js';
 import { VOUCHER_TYPES } from '../db/schema.js';
@@ -13,18 +14,19 @@ import { toBSLong, toBS, todayIso } from '../lib/nepdate.js';
 const STATUS = { new: 'New', exists: 'Already here', error: 'Error' };
 
 /** Import from Tally / Busy / spreadsheets: masters (ledgers, groups) and vouchers. */
-export default function Import() {
+export default function Import({ params }) {
   const { book } = useApp();
-  const [tab, setTab] = useState('masters');
+  const [tab, setTab] = useState(params?.tab || 'masters');
   return (
     <div className="screen">
-      <div className="screen-head"><h1>Import from Tally or Busy</h1></div>
+      <div className="screen-head"><h1>Import of Data</h1></div>
       <div className="chips" role="tablist">
         <button role="tab" aria-selected={tab === 'masters'} className={tab === 'masters' ? 'on' : ''} onClick={() => setTab('masters')}>Ledgers &amp; groups</button>
+        {book.can('stock.edit') && <button role="tab" aria-selected={tab === 'items'} className={tab === 'items' ? 'on' : ''} onClick={() => setTab('items')}>Stock items (Excel)</button>}
         {book.can('voucher.create') && <button role="tab" aria-selected={tab === 'vouchers'} className={tab === 'vouchers' ? 'on' : ''} onClick={() => setTab('vouchers')}>Vouchers</button>}
         <button role="tab" aria-selected={tab === 'check'} className={tab === 'check' ? 'on' : ''} onClick={() => setTab('check')}>Check against Tally</button>
       </div>
-      {tab === 'masters' ? <MastersImport /> : tab === 'vouchers' ? <VouchersImport /> : <TallyCheck />}
+      {tab === 'items' ? <div className="card" style={{ marginTop: 12 }}><ItemImportBody /></div> : tab === 'masters' ? <MastersImport /> : tab === 'vouchers' ? <VouchersImport /> : <TallyCheck />}
     </div>
   );
 }
