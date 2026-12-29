@@ -233,7 +233,9 @@ export function StoreProvider({ children, initialState, initialUser, persist = w
   }, [user])
 
   const actions = useMemo(() => makeActions(run, user), [run, user])
-  const value = { state, user, setUserId, actions, toast, setToast, reset: () => { setState(makeDemo()); setToast({ ok: true, text: 'Demo data loaded' }) },
+  // replace everything with data from elsewhere (another device, via the cloud): no toast, no log line
+  const replace = useCallback(data => { const st = hydrate(data ? JSON.stringify(data) : null); ref.current = st; setState(st) }, [])
+  const value = { state, user, setUserId, actions, toast, setToast, replace, reset: () => { setState(makeDemo()); setToast({ ok: true, text: 'Demo data loaded' }) },
     clear: () => { setState(makeBlank()); setUserId(USERS[0].id); setToast({ ok: true, text: 'Everything cleared — blank software' }) } }
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

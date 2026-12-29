@@ -608,3 +608,12 @@ table.copy-list tr.edited { background: #fbf8ec; }
 .item-import .toolbar { flex-wrap: wrap; gap: 8px; }
 .item-import label.inline { display: inline-flex; align-items: center; gap: 6px; }
 .item-import label.inline select { width: auto; }
+
+/* Karobar cloud */
+.cloud-chip { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: #e8f5ee; color: #17643b; white-space: nowrap; }
+.cloud-chip.pending, .cloud-chip.saving { background: #eef2fb; color: #2b4a8b; }
+.cloud-chip.offline { background: #fff4e0; color: #8a5a00; }
+.cloud-chip.conflict { background: #fdecea; color: var(--danger); }
+.cloud-login { max-width: 420px; margin: 0 auto; }
+.notice { background: #e8f5ee; color: #17643b; border: 1px solid #bfe3cd; border-radius: 6px; padding: 8px 12px; }
+.c { text-align: center; }

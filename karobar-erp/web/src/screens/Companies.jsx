@@ -8,6 +8,8 @@ import { listCompanies, isDesktop } from '../lib/storage.js';
 import { fyOf, fyRange, todayIso, toBSLong } from '../lib/nepdate.js';
 import { cleanCompany } from '../db/book.js';
 import { COUNTRY } from '../db/schema.js';
+import * as cloud from '../sync/cloud.js';
+import { CloudLogin, PeopleModal, useCloudSession } from '../sync/CloudUI.jsx';
 
 let demoOpened = false;
 const localIso = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -18,8 +20,13 @@ export default function Companies() {
   const [list, setList] = useState(null);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [people, setPeople] = useState(null);
+  const signedIn = useCloudSession(); // undefined while checking; null = not signed in (or not cloud)
 
-  useEffect(() => { listCompanies().then(setList).catch((e) => setError(e.message)); }, [setError]);
+  useEffect(() => {
+    if (cloud.CLOUD && !signedIn) return;
+    listCompanies().then(setList).catch((e) => setError(e.message));
+  }, [setError, signedIn]);
 
   // web demo: open (or make) the sample company straight away, but only on first load,
   // so "Switch company" stays on this list instead of reopening the same company
@@ -38,6 +45,7 @@ export default function Companies() {
   const [row, setRow] = useRowNav(list?.length || 0, (i) => run(() => openCompany(list[i].id, list[i].name))(), [list]);
   useHotkeys({ 'Alt+c': () => setCreating(true) }, { enabled: !creating });
 
+  if (cloud.CLOUD && signedIn === null) return <CloudLogin />;
   if (!SQL || !list) return <div className="center muted">Loading…</div>;
   if (pendingLogin) return <Login />;
 
@@ -74,22 +82,32 @@ export default function Companies() {
               <tbody>
                 {list.map((c, i) => (
                   <tr key={c.id} className={i === row ? 'row-hi' : ''} onClick={() => setRow(i)} onDoubleClick={run(() => openCompany(c.id, c.name))}>
-                    <td><strong>{c.name}</strong>{c.secured && <span className="badge">locked · password</span>}</td>
+                    <td><strong>{c.name}</strong>{c.secured && <span className="badge">locked · password</span>}{c.cloud && <span className="badge">☁ {c.role}</span>}</td>
                     <td className="small">{c.lastEntry ? <>Last entry <strong>{toBSLong(c.lastEntry)}</strong></> : <span className="muted">No vouchers yet</span>}</td>
                     <td className="muted small">opened {c.openedAt ? toBSDay(localIso(c.openedAt)) : '—'}</td>
                     <td className="num nowrap">
                       <button className="link" onClick={run(() => openCompany(c.id, c.name, 'company'))}>Alter</button>
                       {' · '}
                       <button className="link" onClick={run(() => openCompany(c.id, c.name))}>Open</button>
+                      {c.cloud && <>{' · '}<button className="link" onClick={() => setPeople(c)}>People</button></>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
-          <p className="muted small">
-            {isDesktop ? 'Company files are saved on this computer. Use Company → Download backup regularly.' : 'Web version: data is kept in this browser only.'}
-          </p>
+          {cloud.CLOUD ? (
+            <p className="muted small">
+              Karobar cloud: signed in as <b>{signedIn?.user?.email}</b>. Companies here open on any device you sign in on; a backup is kept for every day you save.
+              {' '}<button className="link" onClick={() => cloud.signOut().then(() => setList(null))}>Sign out</button>
+            </p>
+          ) : (
+            <p className="muted small">
+              {isDesktop ? 'Company files are saved on this computer. Use Company → Download backup regularly.' : 'Web version: data is kept in this browser only.'}
+              {' '}<button className="link" onClick={() => cloud.useCloudOnThisDevice(true)}>Sign in to Karobar cloud</button> to use companies on several devices.
+            </p>
+          )}
+          {people && <PeopleModal company={people} onClose={() => setPeople(null)} />}
         </div>
       )}
     </div>

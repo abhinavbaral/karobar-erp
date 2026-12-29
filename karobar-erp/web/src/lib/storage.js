@@ -1,7 +1,11 @@
 // Where company files live.
 //   Desktop (Electron): window.karobar bridge -> .kkdb files in the user's data folder
 //   Web demo: IndexedDB in this browser
+//   Karobar cloud (signed in): Supabase, with this device's copy kept as an offline cache (see ../sync/cloud.js)
+import * as cloud from '../sync/cloud.js';
+
 export const isDesktop = typeof window !== 'undefined' && !!window.karobar;
+const cloudOn = async () => cloud.CLOUD && !!(await cloud.session());
 
 // ---------- IndexedDB (web) ----------
 const DB_NAME = 'karobar-khata';
@@ -46,11 +50,23 @@ async function idbDo(store, mode, fn) {
 
 // ---------- public API ----------
 export async function listCompanies() {
+  if (await cloudOn()) return cloud.listCompanies();
   const list = isDesktop ? await window.karobar.list() : await idbDo('companies', 'readonly', (s) => s.getAll());
   return list.sort((a, b) => (b.openedAt || '').localeCompare(a.openedAt || ''));
 }
 
 export async function loadCompany(id) {
+  if (cloud.isCloudId(id)) {
+    try {
+      const bytes = await cloud.loadBooks(id);
+      if (bytes) await idbDo('files', 'readwrite', (s) => s.put(bytes, id)); // offline copy
+      return bytes;
+    } catch (e) {
+      const cached = await idbDo('files', 'readonly', (s) => s.get(id));
+      if (cached) return new Uint8Array(cached);
+      throw e;
+    }
+  }
   if (isDesktop) return window.karobar.read(id);
   const bytes = await idbDo('files', 'readonly', (s) => s.get(id));
   return bytes ? new Uint8Array(bytes) : null;
@@ -59,12 +75,18 @@ export async function loadCompany(id) {
 /** meta: { id, name } */
 export async function saveCompany(meta, bytes) {
   const rec = { ...meta, openedAt: new Date().toISOString() };
+  if (cloud.isCloudId(meta.id)) {
+    await idbDo('files', 'readwrite', (s) => s.put(bytes, meta.id)); // offline copy on this device
+    cloud.queueBooks(meta.id, bytes);
+    return;
+  }
   if (isDesktop) return window.karobar.write(rec, bytes);
   await idbDo('files', 'readwrite', (s) => s.put(bytes, meta.id));
   await idbDo('companies', 'readwrite', (s) => s.put(rec));
 }
 
 export async function removeCompany(id) {
+  if (cloud.isCloudId(id)) throw new Error('A Karobar cloud company can’t be deleted from here yet.');
   if (isDesktop) return window.karobar.remove(id);
   await idbDo('files', 'readwrite', (s) => s.delete(id));
   await idbDo('companies', 'readwrite', (s) => s.delete(id));
@@ -91,6 +113,12 @@ export async function pickBackup() {
     };
     input.click();
   });
+}
+
+/** a new company's id: made in Karobar cloud when signed in, else on this device */
+export async function newCompanyId(name) {
+  if (await cloudOn()) return cloud.createCompany(name || 'Company');
+  return newId();
 }
 
 export function newId() {

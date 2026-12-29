@@ -108,6 +108,16 @@ export class Vault {
     return this.header.keys.some((k) => k.id === id);
   }
 
+  /** Decrypt a vault file sealed with this same data key (a newer copy of the open company, from another device). */
+  async open(bytes) {
+    const { iv, data } = split(bytes);
+    try {
+      return new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv }, await this.key(), data));
+    } catch {
+      throw new VaultError('That copy of the company was locked with a different key.');
+    }
+  }
+
   /** Encrypt the plain database bytes into a vault file. */
   async seal(plain) {
     const iv = random(12);

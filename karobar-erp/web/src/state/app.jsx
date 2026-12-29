@@ -5,8 +5,10 @@ import { Vault, VaultError, isVault, userKeyId, RECOVERY_ID, newRecoveryKey } fr
 import { createDemoBook } from '../db/demo.js';
 import * as storage from '../lib/storage.js';
 import { fyOf, fyRange, todayIso } from '../lib/nepdate.js';
+import * as cloud from '../sync/cloud.js';
 
-export const IS_DEMO = import.meta.env.VITE_DEMO === 'true';
+// the sample-company web demo; never on the company website, which signs in to Karobar cloud instead
+export const IS_DEMO = import.meta.env.VITE_DEMO === 'true' && !cloud.CLOUD;
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -88,7 +90,11 @@ export function AppProvider({ children }) {
 
   // save before the window closes
   useEffect(() => {
-    const h = () => { if (saveTimer.current) flush(); };
+    const h = (e) => {
+      if (saveTimer.current) flush();
+      const m = metaRef.current;
+      if (m && cloud.isCloudId(m.id) && cloud.hasUnsaved(m.id)) { cloud.flushNow(m.id); e.preventDefault(); e.returnValue = ''; }
+    };
     window.addEventListener('beforeunload', h);
     const off = window.karobar?.onFlushRequest?.(async () => { await flush(); window.karobar.flushed(); });
     return () => { window.removeEventListener('beforeunload', h); off?.(); };
@@ -121,10 +127,51 @@ export function AppProvider({ children }) {
     setVersion((v) => v + 1);
   }, [onChange]);
 
+  /** Another device saved this company: load its copy and stay on the same screen. */
+  const reloadBooks = useCallback(async (by) => {
+    const m = metaRef.current;
+    if (!m) return;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    const bytes = await storage.loadCompany(m.id);
+    if (!bytes) return;
+    const v = vaultRef.current;
+    const plain = isVault(bytes) ? (v ? await v.open(bytes) : null) : bytes;
+    if (!plain) return;
+    const was = bookRef.current;
+    const b = Book.open(SQL, plain);
+    if (was?.user) { try { b.signIn(was.user.username); } catch { /* user removed on the other device */ } }
+    b.onChange = onChange;
+    bookRef.current = b;
+    setBook(b);
+    setVersion((x) => x + 1);
+    was?.close?.();
+    if (by) showToast(`Updated: ${by} saved on another device`);
+  }, [SQL, onChange, showToast]);
+
+  // a cloud company: hear about saves from other devices while it's open
+  useEffect(() => {
+    const id = meta?.id;
+    if (!id || !cloud.isCloudId(id)) return undefined;
+    cloud.watch(id, (kind, by) => {
+      if (kind === 'books') reloadBooks(by).catch((e) => setError(`Couldn’t load the other device’s save: ${e.message}`));
+      else window.dispatchEvent(new CustomEvent('kk-cloud-remote', { detail: { kind, company: id, by } }));
+    });
+    return () => cloud.stopWatching();
+  }, [meta?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** after a refused save, drop this device's change and load the latest */
+  const takeTheirs = useCallback(async () => {
+    const c = cloud.takeTheirs();
+    if (!c) return;
+    if (c.kind === 'books') await reloadBooks(c.by);
+    else window.dispatchEvent(new CustomEvent('kk-cloud-remote', { detail: { kind: 'og', company: c.company, by: c.by } }));
+  }, [reloadBooks]);
+
   /** startScreen 'company' = Tally's Alter Company: open straight on the company details */
   const openCompany = useCallback(async (id, name = '', startScreen = 'home') => {
     const bytes = await storage.loadCompany(id);
-    if (!bytes) throw new Error('Company file not found.');
+    if (!bytes) throw new Error(cloud.isCloudId(id) ? 'This company has no books yet. Create it again from this device.' : 'Company file not found.');
     if (isVault(bytes)) { setPendingLogin({ id, name, bytes, startScreen }); return; } // needs a login first
     const b = Book.open(SQL, bytes);
     const m = metaOf(b, id);
@@ -171,14 +218,15 @@ export function AppProvider({ children }) {
 
   const createCompany = useCallback(async (form) => {
     const b = Book.create(SQL, form);
-    const m = metaOf(b, storage.newId());
+    const m = metaOf(b, await storage.newCompanyId(form.name));
     await storage.saveCompany(m, b.export());
     adopt(b, m);
   }, [SQL, adopt]);
 
   const createDemo = useCallback(async () => {
     const b = createDemoBook(SQL);
-    const m = metaOf(b, storage.newId());
+    const m = metaOf(b, await storage.newCompanyId(b.company().name));
+    try { localStorage.setItem(`kk.og.demo:${m.id}`, '1'); } catch { /* the business screens then start blank */ }
     await storage.saveCompany(m, b.export());
     adopt(b, m);
   }, [SQL, adopt]);
@@ -193,7 +241,7 @@ export function AppProvider({ children }) {
       return true;
     }
     const b = Book.open(SQL, bytes);
-    const m = metaOf(b, storage.newId());
+    const m = metaOf(b, await storage.newCompanyId(b.company().name));
     await storage.saveCompany(m, bytes);
     adopt(b, m);
     return true;
@@ -201,6 +249,8 @@ export function AppProvider({ children }) {
 
   const closeCompany = useCallback(async () => {
     await flush();
+    const m = metaRef.current;
+    if (m && cloud.isCloudId(m.id)) { await cloud.flushNow(m.id); cloud.stopWatching(); }
     bookRef.current?.close();
     vaultRef.current = null;
     setBook(null);
@@ -368,7 +418,7 @@ export function AppProvider({ children }) {
   const value = {
     SQL, book, meta, version, period, setPeriod, workDate, setWorkDate, periodAuto, dateAuto, autoPeriod, autoDate, stack, current: stack[stack.length - 1], nav,
     toast, showToast, error, setError, confirm, ask, setAsk, mastersMode, setMastersMode,
-    openCompany, createCompany, createDemo, importCompany, closeCompany, flush,
+    openCompany, createCompany, createDemo, importCompany, closeCompany, flush, reloadBooks, takeTheirs,
     pendingLogin, setPendingLogin, login, recover, lock, security, secured: !!vaultRef.current, deleteCompany,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
