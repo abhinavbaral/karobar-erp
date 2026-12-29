@@ -86,6 +86,7 @@ export async function myRole(cid) { return must(await sb().rpc('my_role', { c: c
 export async function createCompany(name) { return must(await sb().rpc('create_company', { company_name: name })); }
 export async function members(cid) { return must(await sb().rpc('list_members', { c: cid })); }
 export async function addMember(cid, email, role) { must(await sb().rpc('add_member', { c: cid, member_email: email, member_role: role })); }
+export async function linkSalesman(cid, name, email, phone) { return must(await sb().rpc('link_salesman', { c: cid, sname: name, login_email: email, phone })); }
 export async function removeMember(cid, uid) { must(await sb().rpc('remove_member', { c: cid, member: uid })); }
 // owner-made logins go through the "staff" edge function (it holds the service key, the app never does)
 async function staffCall(body) {

@@ -6,6 +6,7 @@
 // Stock on the board comes from the cloud too (stock_on_hand), so every screen shows the same numbers.
 import { sb } from './cloud.js';
 import { loadPurchase, injectPurchase, stripPurchase, purchaseActions } from './purchase.js';
+import { loadMoney, injectMoney, stripMoney, moneyActions } from './money.js';
 
 export const SALES_KINDS = ['QT', 'SO', 'DC', 'INV', 'SR'];
 const must = ({ data, error }) => { if (error) throw new Error(error.message.replace(/^.*?ERROR:\s*/, '')); return data; };
@@ -36,8 +37,8 @@ export async function loadSales(cid) {
     all('salesmen', 'id,name,phone', cid),
     all('stock_on_hand', 'item_id,godown_id,qty', cid, (q) => q.neq('qty', 0)).catch(() => []),
   ]);
-  const purchase = await loadPurchase(cid);
-  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase };
+  const [purchase, money] = await Promise.all([loadPurchase(cid), loadMoney(cid)]);
+  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase, money };
 }
 
 /** id maps between the board's data and the cloud's, both ways */
@@ -109,6 +110,7 @@ export function inject(state, c, userId) {
   const notifications = c.notes.map((n) => ({ id: 'cn' + n.id, cloud: true, to: userId, event: n.event, text: n.text, docId: n.doc_id || undefined,
     at: new Date(n.at).toLocaleString('sv-SE', { timeZone: 'Asia/Kathmandu' }).slice(0, 16), read: n.read }));
   const purch = injectPurchase(state, c.purchase, m); // before the item list is made: its parts may add to it
+  const money = injectMoney(state, c.money, m);
   // stock per godown, from the cloud's vouchers
   const stockBy = new Map();
   c.stock.forEach((r) => { const it = m.item(r.item_id), g = m.godown(r.godown_id); if (!stockBy.has(it)) stockBy.set(it, {}); stockBy.get(it)[g] = (stockBy.get(it)[g] || 0) + r.qty / Q; });
@@ -128,7 +130,7 @@ export function inject(state, c, userId) {
     salesArchive: state.salesArchive || (local.length ? local : undefined),
     docs: [...state.docs.filter((d) => !SALES_KINDS.includes(d.kind) || d.opening != null).filter((d) => !d.cloud), ...docs],
     stockReqs: [...(state.stockReqs || []).filter((q) => !q.cloud && !['out', 'back'].includes(q.kind)), ...stockReqs],
-    payments: [...(state.payments || []).filter((x) => !x.cloud), ...cashPaid],
+    payments: [...(state.payments || []).filter((x) => !x.cloud), ...cashPaid], // money.js replaces this when 0016 is in
     notifications: [...(state.notifications || []).filter((n) => !n.cloud), ...notifications],
     items, godowns, partners: [...state.partners.filter((p) => !p.cloudMade), ...m.extraPartners], salesCloudMoves: since,
     orderRoute: Array.isArray(s.order_route) && s.order_route[0]?.role && s.order_route[0].role !== 'supervisor' ? s.order_route : state.orderRoute,
@@ -136,6 +138,9 @@ export function inject(state, c, userId) {
     company: { ...state.company, ownerDiscount: s.discount_limit != null ? Number(s.discount_limit) : state.company.ownerDiscount },
     salesCloud: true,
     ...purch,
+    ...money,
+    seq: { ...state.seq, ...(purch.seq || {}), ...(money.seq || {}) },
+    ...(money.moneyCloud ? { payments: [...money.payments, ...cashPaid] } : {}),
   };
 }
 
@@ -200,6 +205,7 @@ export function cloudActions(cid, reload) {
 
   return {
     ...purchaseActions(cid, reload, { itemId, ledgerId, godownId }),
+    ...moneyActions(cid, reload, { ledgerId, salesmanCloudId: salesmanId }),
     saveDoc: async ({ state: s }, doc) => {
       if (!doc.partnerId) throw new Error('Pick a customer first');
       if (!doc.lines.length) throw new Error('Add at least one item');
@@ -235,19 +241,6 @@ export function cloudActions(cid, reload) {
       await rpc('save_order_route', { c: cid, route: route.map((x, i) => ({ id: x.id || 'r' + Date.now().toString(36) + i, kind: x.kind, role: x.role, userId: '',
         editQty: !!x.editQty && x.kind !== 'bill', when: x.kind === 'review' ? (x.when || 'always') : 'always' })) });
       return done('Approval route saved — new orders follow it' + (named ? '. Steps for one named person go to everyone with that role for now.' : ''));
-    },
-    // money in from a customer / out to a vendor: posted in the cloud books first (so balances and the credit limit see it),
-    // then kept in the business screens' list as before
-    receipt: async ({ state: s, local }, p) => {
-      if (!p.partnerId || !(p.amount > 0)) throw new Error((p.kind === 'out' ? 'Vendor' : 'Customer') + ' and amount are required');
-      const bank = p.mode !== 'Cash' && (s.bankAccounts || []).find((b) => b.id === p.bankId);
-      const money = await rpc('ensure_bank_ledger', { c: cid, bname: bank ? bank.name : '' });
-      const party = await ledgerId(s, p.partnerId);
-      const narration = [p.mode, p.ref].filter(Boolean).join(' · ');
-      if (p.kind === 'out') await rpc('record_payment', { p: { company: cid, to_ledger_id: party, from_ledger_id: money, amount: Math.round(p.amount * 100), narration: 'Paid · ' + narration } });
-      else await rpc('record_receipt', { p: { company: cid, party_ledger_id: party, into_ledger_id: money, amount: Math.round(p.amount * 100), narration: 'Received · ' + narration } });
-      local.receipt(p); // the list on the business screens, and its toast
-      return null;
     },
     saveNotifyOn: async (_, on) => { await rpc('save_sales_settings', { c: cid, p: { notify_on: on } }); return done('Notification settings saved'); },
   };

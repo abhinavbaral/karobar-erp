@@ -4,6 +4,7 @@ import { useApp } from '../state/app.jsx';
 import { Modal } from '../components/ui.jsx';
 import { Logo } from '../components/Logo.jsx';
 import * as cloud from './cloud.js';
+import { useStore } from '@shared/store/store.jsx';
 import { itemSyncStatus, onItemSync } from './items.js';
 import { ledgerSyncStatus, onLedgerSync } from './ledgers.js';
 
@@ -105,7 +106,8 @@ export function PeopleModal({ company, onClose }) {
   // a company on this device only (the demo): same screen, the logins stay here and aren't real
   const preview = !company.cloud;
   const [list, setList] = useState(preview ? [{ user_id: 'me', email: 'you', role: 'owner' }] : null);
-  const [f, setF] = useState({ login: '', password: '', role: 'billing' });
+  const [f, setF] = useState({ login: '', password: '', role: 'billing', salesman: '' });
+  const field = (useStore()?.state?.salesmen || []).filter((m) => m.active !== false); // the field team on the Salesmen screen
   const [existing, setExisting] = useState(false);
   const [reset, setReset] = useState(null); // { user_id, name, password }
   const [err, setErr] = useState('');
@@ -132,9 +134,13 @@ export function PeopleModal({ company, onClose }) {
     e.preventDefault();
     const login = f.login.trim().toLowerCase();
     act(async () => {
+      const sm = f.role === 'salesman' ? field.find((m) => m.id === f.salesman) : null;
+      if (f.role === 'salesman' && !sm) throw new Error('Pick which salesman this login is for (Salesmen screen lists the field team).');
       if (existing) await api.addMember(company.id, f.login, f.role);
       else await api.createStaff(company.id, login, f.password, f.role);
-      setF({ login: '', password: '', role: f.role });
+      // the login is that salesman: his collections, visits and expenses are his own
+      if (sm && !preview) await cloud.linkSalesman(company.id, sm.name, cloud.loginEmail(existing ? f.login : login), sm.phone || '');
+      setF({ login: '', password: '', role: f.role, salesman: '' });
     }, existing ? `${f.login} added as ${roleName(f.role)}.` : `Login made: ${login}. Give them the username and password; they can sign in now.`);
   };
   return (
@@ -170,6 +176,8 @@ export function PeopleModal({ company, onClose }) {
             {!existing && <label>Password<input type="text" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder="8 or more characters" required minLength={8} /></label>}
             <label>Role<select value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>{ROLES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
           </div>
+          {f.role === 'salesman' && <label>Which salesman<select value={f.salesman} onChange={(e) => setF({ ...f, salesman: e.target.value })} required>
+            <option value="">Choose…</option>{field.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
           <div className="actions">
             <button type="button" className="link small" onClick={() => setExisting(!existing)}>{existing ? 'Make a new login instead' : 'They already have a login (another company)'}</button>
             <span className="grow" />

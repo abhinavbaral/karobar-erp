@@ -106,6 +106,7 @@ const ROLE_OF = { owner: 'Owner', supervisor: 'Supervisor', accountant: 'Account
 export function OgCompanyBridge() {
   const { meta, showToast } = useApp();
   const { state, user, replace, patch, setOverrides, setUserId } = useStore();
+  const latest = useRef(state); latest.current = state;
   const id = meta?.id || null;
   const [ready, setReady] = useState(false);
   useItemSync(ready);
@@ -135,7 +136,13 @@ export function OgCompanyBridge() {
       replace(data);
       setReady(true);
       if (cloud.isCloudId(id)) {
-        cloud.myRole(id).then((r) => {
+        cloud.myRole(id).then(async (r) => {
+          if (r === 'salesman') { // the salesman this login was linked to, by name on the Salesmen screen
+            const uid = (await cloud.session())?.user?.id;
+            const { data } = await cloud.sb().from('salesmen').select('name').eq('company_id', id).eq('user_id', uid).maybeSingle();
+            const mine = data && (latest.current?.salesmen || []).find((m) => m.name.trim().toLowerCase() === data.name.trim().toLowerCase());
+            if (mine && !gone) { setUserId(mine.id); return; }
+          }
           const u = USERS.find((x) => x.role === ROLE_OF[r]);
           if (u && !gone) setUserId(u.id);
         }).catch(() => { /* offline: keeps the last person */ });
