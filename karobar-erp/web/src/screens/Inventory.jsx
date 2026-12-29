@@ -69,7 +69,6 @@ function ItemsTab() {
   }, [book, version, q, workDate]);
   const pcs = units.find((u) => u.symbol === 'pcs') || units[0];
   const blank = { id: null, name: '', alias: '', group_id: '', unit_id: pcs?.id || '', openingQty: '', openingRate: 0, opening_value: 0, opening_godown_id: '', reorderQty: '', sales_ledger_id: '', purchase_ledger_id: '', vatMode: 'std', vatOther: '', inr_rate: 0, landing_rate: 0, selling_rate: 0, mrp: 0, opening_cur: 'INR', opening_fx: fxOf(book, 'INR') };
-  const INR_PEG = fxOf(book, 'INR');
   const stdRate = Number(book.company().vat_rate);
   const tradeLedgers = useMemo(() => {
     const all = book.ledgers();
@@ -89,7 +88,8 @@ function ItemsTab() {
     try {
       if (f.vatMode === 'other' && !(Number(f.vatOther) > 0)) { setErr('Enter the VAT rate, or choose Exempt.'); return; }
       book.saveStockItem({
-        ...f, opening_qty: oq, reorder_qty: rq, opening_frate: oq ? f.openingRate || 0 : 0, opening_fx: f.opening_cur === 'NPR' ? 1 : Number(f.opening_fx), group_id: f.group_id || null, opening_godown_id: f.opening_godown_id || null,
+        ...f, opening_qty: oq, reorder_qty: rq, opening_frate: oq ? f.openingRate || 0 : 0,
+        inr_rate: f.opening_cur === 'INR' && f.openingRate > 0 ? f.openingRate : f.inr_rate, opening_fx: f.opening_cur === 'NPR' ? 1 : Number(f.opening_fx), group_id: f.group_id || null, opening_godown_id: f.opening_godown_id || null,
         sales_ledger_id: f.sales_ledger_id || null, purchase_ledger_id: f.purchase_ledger_id || null,
         vat_rate: f.vatMode === 'std' ? null : f.vatMode === 'exempt' ? 0 : Number(f.vatOther),
       });
@@ -166,19 +166,15 @@ function ItemsTab() {
           </fieldset>
           <fieldset className="billwise-box">
             <legend className="muted small">Rates (per {unitOf?.symbol || 'unit'})</legend>
-            <div className="row2">
-              <label>INR rate<span className="with-unit"><AmountInput aria-label="INR rate" value={f.inr_rate} onChange={(v) => setF({ ...f, inr_rate: v })} /><span>₹</span></span></label>
+            <div className="row3">
               <label>Landing rate<span className="with-unit"><AmountInput aria-label="Landing rate" value={f.landing_rate} onChange={(v) => setF({ ...f, landing_rate: v })} /><span>Rs</span></span></label>
-            </div>
-            <div className="row2">
               <label>Selling rate<span className="with-unit"><AmountInput aria-label="Selling rate" value={f.selling_rate} onChange={(v) => setF({ ...f, selling_rate: v })} /><span>Rs</span></span></label>
               <label>MRP<span className="with-unit"><AmountInput aria-label="MRP" value={f.mrp} onChange={(v) => setF({ ...f, mrp: v })} /><span>Rs</span></span></label>
             </div>
             <span className="muted small">
-              {f.inr_rate > 0 && <>₹ {money(f.inr_rate)} × {INR_PEG} = Rs {money(Math.round(f.inr_rate * INR_PEG))} before duty and freight. </>}
               {f.selling_rate > 0 && f.landing_rate > 0 && <>Margin <b className={f.selling_rate < f.landing_rate ? 'neg' : ''}>{(((f.selling_rate - f.landing_rate) / f.selling_rate) * 100).toFixed(1)}%</b> on landing. </>}
               {f.mrp > 0 && f.selling_rate > f.mrp && <b className="neg">Selling rate is above the MRP.</b>}
-              {!f.inr_rate && !f.selling_rate && 'The selling rate fills the rate when you pick this item on a sales voucher.'}
+              {!f.selling_rate && 'The selling rate fills the rate when you pick this item on a sales voucher.'}
             </span>
           </fieldset>
           <div className="row2">
