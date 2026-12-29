@@ -163,6 +163,7 @@ export function OgCompanyBridge() {
       const c = await loadSales(id);
       if (gone || current !== id) return;
       patch((st) => inject(st, c, userRef.current));
+      window.dispatchEvent(new Event('kk-cloud-books')); // the books' screens show the cloud's vouchers too
     };
     reloadSales.current = () => reload().catch((e) => showToast(`Couldn’t refresh sales: ${e.message}`, 'warn'));
     reload().then(async () => {

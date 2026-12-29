@@ -9,6 +9,7 @@ import { fyOf, addDays } from '../lib/nepdate.js';
 import { BookError } from './errors.js';
 import { BillMethods } from './bills.js';
 import { InventoryMethods } from './inventory.js';
+import { MirrorMethods } from './mirror.js';
 import { currencyOfCountry, CURRENCIES, PRESET_RATES, RATE_SCALE } from '../lib/currencies.js';
 
 export { BookError };
@@ -30,6 +31,7 @@ export function cleanCompany(c) {
 export class Book {
   constructor(SQL, bytes, onChange) {
     this.db = bytes ? new SQL.Database(bytes) : new SQL.Database();
+    this._SQL = SQL; // to write a copy without the cloud's vouchers (mirror.js)
     this.db.run('PRAGMA foreign_keys = ON;');
     this.onChange = onChange || (() => {});
     this._groups = null;
@@ -218,7 +220,7 @@ export class Book {
     this.auditHooks?.forEach((f) => f(action, entity, id, before, after)); // the cloud item and ledger syncs listen here
   }
   export() {
-    return this.db.export();
+    return this._mirror ? this.exportPlain() : this.db.export(); // the cloud's copies are never saved into the file
   }
   close() {
     this.db.close();
@@ -936,6 +938,7 @@ export class Book {
 
   saveVoucher(input) {
     this.require(input.id ? 'voucher.alter' : 'voucher.create');
+    this.refuseCloud(input.id);
     const built = this.buildEntries(input);
     if (VOUCHER_TYPES[input.type].reversing && (!input.upto || input.upto < input.date)) {
       throw new BookError('Give the date this reversing journal applies up to (on or after its own date).');
@@ -1104,6 +1107,7 @@ export class Book {
   }
   cancelVoucher(id) {
     this.require('voucher.cancel');
+    this.refuseCloud(id);
     const before = this.voucher(id);
     if (!before) throw new BookError('Voucher not found.');
     if (before.cancelled) return;
@@ -1129,6 +1133,7 @@ export class Book {
   /** Delete a voucher outright, as Tally's Alt+D (cancelling keeps it in the Day Book; this doesn't) */
   deleteVoucher(id) {
     this.require('voucher.cancel');
+    this.refuseCloud(id);
     const why = this.voucherDeleteBlock(id);
     if (why) throw new BookError(why);
     const before = this.voucher(id);
@@ -1252,4 +1257,4 @@ export class Book {
 }
 
 // bill-wise details live in bills.js
-Object.assign(Book.prototype, BillMethods, InventoryMethods);
+Object.assign(Book.prototype, BillMethods, InventoryMethods, MirrorMethods);

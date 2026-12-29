@@ -262,6 +262,9 @@ export function watchSales(cid, uid, onChange) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'sales_docs', filter: `company_id=eq.${cid}` }, kick)
     .on('postgres_changes', { event: '*', schema: 'public', table: 'stock_requests', filter: `company_id=eq.${cid}` }, kick)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `to_user=eq.${uid}` }, kick)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'imports', filter: `company_id=eq.${cid}` }, kick)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'purchase_requests', filter: `company_id=eq.${cid}` }, kick)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'money_records', filter: `company_id=eq.${cid}` }, kick)
     .subscribe();
   return () => { clearTimeout(t); sb().removeChannel(ch); };
 }

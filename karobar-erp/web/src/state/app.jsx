@@ -8,6 +8,7 @@ import { fyOf, fyRange, todayIso } from '../lib/nepdate.js';
 import * as cloud from '../sync/cloud.js';
 import { attachItems } from '../sync/items.js';
 import { attachLedgers } from '../sync/ledgers.js';
+import { loadCloudBooks } from '../sync/booksMirror.js';
 
 // the sample-company web demo; never on the company website, which signs in to Karobar cloud instead
 export const IS_DEMO = import.meta.env.VITE_DEMO === 'true' && !cloud.CLOUD;
@@ -159,6 +160,27 @@ export function AppProvider({ children }) {
     attachItems(id ? book : null, id, { reconcile: itemsCid.current !== id });
     attachLedgers(id ? book : null, id, { reconcile: itemsCid.current !== id });
     itemsCid.current = id;
+  }, [book, meta?.id]);
+
+  // a cloud company: the cloud's vouchers (sales, purchase, money) shown in the books' screens; refreshed when the cloud changes
+  useEffect(() => {
+    const id = meta?.id && cloud.isCloudId(meta.id) ? meta.id : null;
+    if (!id || !book) return undefined;
+    let gone = false, t = null;
+    const refresh = () => {
+      clearTimeout(t);
+      t = setTimeout(async () => {
+        try {
+          const c = await loadCloudBooks(id);
+          if (gone || bookRef.current !== book) return;
+          book.mirrorCloud(c);
+          setVersion((v) => v + 1);
+        } catch { /* before the cloud's books exist (0005/0006), or offline: the books show their own */ }
+      }, 300);
+    };
+    refresh();
+    window.addEventListener('kk-cloud-books', refresh);
+    return () => { gone = true; clearTimeout(t); window.removeEventListener('kk-cloud-books', refresh); };
   }, [book, meta?.id]);
 
   // a cloud company: hear about saves from other devices while it's open

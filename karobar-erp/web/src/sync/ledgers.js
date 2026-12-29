@@ -108,7 +108,7 @@ export async function compare() {
     const have = await cloudHashes(cid, 'sync_hash');
     if (cur.book !== b) return;
     const groups = groupMap(b);
-    const rows = b.ledgers().map((l) => rowOf(b, l, groups)).filter((r) => have.get(r.name.toLowerCase()) !== r.h);
+    const rows = b.ledgers().filter((l) => !b._mirror?.ledgers.has(l.id)).map((l) => rowOf(b, l, groups)).filter((r) => have.get(r.name.toLowerCase()) !== r.h);
     if (rows.length) { set({ state: 'saving', sending: rows.length }); await rpcChunks('upsert_ledgers', cid, rows); }
     set({ state: 'synced', at: new Date(), total: b.ledgers().length, sending: 0 });
   } finally { busy = false; }

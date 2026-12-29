@@ -145,7 +145,7 @@ export async function compare() {
       && +c.inr_rate === r.inr_rate && +c.landing_rate === r.landing_rate && +c.selling_rate === r.selling_rate && +c.mrp === r.mrp
       && +c.reorder_qty === r.reorder_qty && +c.opening_qty === r.opening_qty && +c.opening_value === r.opening_value
       && c.opening_cur === r.opening_cur && Number(c.opening_fx) === r.opening_fx && +c.opening_frate === r.opening_frate;
-    const rows = b.stockItems().map((it) => rowOf(b, it, look)).filter((r) => !same(r, have.get(keyStr(r))));
+    const rows = b.stockItems().filter((it) => !b._mirror?.items.has(it.id)).map((it) => rowOf(b, it, look)).filter((r) => !same(r, have.get(keyStr(r))));
     const total = b.stockItems().length;
     if (rows.length) {
       set({ state: 'saving', sending: rows.length, sent: 0 });
