@@ -64,8 +64,6 @@ export function Attention({ go }) {
 const LINKS = [
   { label: 'New sales order', page: 'sales', intent: 'new-so', icon: 'M12 5v14M5 12h14' },
   { label: 'New quotation', page: 'sales', intent: 'new-qt', icon: 'M7 3h7l5 5v13H7zM14 3v5h5' },
-  { label: 'Record receipt', page: 'transactions', intent: 'receipt', icon: 'M3 7h18v10H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z' },
-  { label: 'Record payment', page: 'transactions', intent: 'payment', roles: ['Owner', 'Accountant'], icon: 'M3 7h18v10H3zM7 12h10M14 9l3 3-3 3' },
   { label: 'Record expense', page: 'imports', intent: 'new-expense', roles: ['Owner', 'Accountant'], icon: 'M12 3v18M17 7H9.5a3 3 0 0 0 0 6h5a3 3 0 0 1 0 6H6' },
   { label: 'New purchase order', page: 'imports', intent: 'new-import', icon: 'M2 17h20M5 17l-1-6h16l-1 6M8 11V5h8v6' },
   { label: 'Add part', page: 'inventory', intent: 'new-item', icon: 'M21 8l-9-5-9 5v8l9 5 9-5zM12 8v8M8 12h8' },

@@ -5,7 +5,7 @@ import { AppProvider, useApp, IS_DEMO } from './state/app.jsx';
 import { useHotkeys } from './components/keys.js';
 import { Modal, Kbd, DateInput } from './components/ui.jsx';
 import Companies from './screens/Companies.jsx';
-import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgMoney, OgHit, OgPortal } from './og/OgPages.jsx';
+import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgHit, OgPortal } from './og/OgPages.jsx';
 import { OgCompanyBridge } from './sync/ogBridge.jsx';
 import { CloudChip, PeopleButton } from './sync/CloudUI.jsx';
 import Voucher from './screens/Voucher.jsx';
@@ -24,7 +24,7 @@ import { useStore } from '@shared/store/store.jsx';
 import { fyOf, fyRange, todayIso, toBS, toBSLong, toBSDay, bsMonthRange, addDays } from './lib/nepdate.js';
 
 const SCREENS = {
-  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation, 'og-money': OgMoney, 'og-hit': OgHit,
+  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation, 'og-hit': OgHit,
   voucher: Voucher, daybook: DayBook, ledger: LedgerStatement,
   tb: TrialBalance, pl: ProfitLoss, bs: BalanceSheet,
   ledgers: Ledgers, 'ledger-edit': LedgerEdit, groups: Groups, stock: Stock, company: Company, import: Import, cashbank: CashBankBook, monthly: MonthlySummary, ratios: RatioAnalysis, registers: Registers, outstandings: Outstandings, multiprint: MultiPrint, vtypes: VoucherTypes, multiledgers: MultiLedgers, multigroups: MultiGroups, inventory: InventoryMasters, stocksummary: StockSummary, godownsummary: GodownSummary, itemvouchers: ItemVouchers, currencies: Currencies, orders: OrdersOutstanding, multiitems: MultiItems, copyalloc: CopyAllocation,

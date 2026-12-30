@@ -16,7 +16,6 @@ import Purchase from '@og/modules/Purchase.jsx';
 import Salesmen, { SalesmanForm } from '@og/modules/Salesmen.jsx';
 import FieldSales from '@og/modules/FieldSales.jsx';
 import Reports from '@og/modules/Reports.jsx';
-import Transactions from '@og/modules/Transactions.jsx';
 import Hit from '@og/modules/Hit.jsx';
 import { StockCreation } from '@og/modules/Inventory.jsx';
 import { useEffect } from 'react';
@@ -73,7 +72,6 @@ export function OgSalesmanNew() { const go = useGo(); return <Frame title="New s
 export function OgField() { const go = useGo(); return <Frame title="Field sales"><FieldSales go={go} /></Frame>; }
 export function OgStockCreation() { return <Frame title="Stock creation"><StockCreation /></Frame>; }
 export function OgHit() { return <Frame title="Hit"><Hit /></Frame>; }
-export function OgMoney() { return <Frame title="Receipts & Payments"><Transactions /></Frame>; }
 export function OgReports() { const go = useGo(); return <Frame title="Reports"><Reports go={go} /></Frame>; }
 
 /** Web demo: the books open a sample company, so the business screens get Karobar Khata's sample data too (once). */
