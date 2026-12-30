@@ -28,12 +28,13 @@ const ROUTE = {
   imports: ['og-purchase'], purchase: ['og-purchase'], salesmen: ['og-salesmen'], 'salesman-new': ['og-salesman-new'],
   field: ['og-field'], reports: ['og-reports'], 'stock-create': ['og-stockcreate'],
   // pages the books already cover here
-  transactions: ['og-money'], accounts: ['daybook'], finance: ['tb'], inventory: ['stocksummary'], settings: ['company'],
+  transactions: ['voucher', { type: 'receipt' }], accounts: ['daybook'], finance: ['tb'], inventory: ['stocksummary'], settings: ['company'],
 };
-// a quick link with an intent that has its own screen here: Record receipt opens a receipt voucher, and so on
+// a quick link with an intent that has its own screen here: Record receipt opens a Receipt voucher (F6), Record payment a
+// Payment voucher (F5) — money is recorded in the vouchers, which reach the cloud with their bill-wise
 const BY_INTENT = {
-  'transactions:receipt': ['og-money'],
-  'transactions:payment': ['og-money'],
+  'transactions:receipt': ['voucher', { type: 'receipt' }],
+  'transactions:payment': ['voucher', { type: 'payment' }],
   'imports:new-expense': ['og-purchase', { start: 'expenses' }],
   'inventory:new-item': ['inventory', { tab: 'items' }],
   'inventory:low-stock': ['stocksummary'],

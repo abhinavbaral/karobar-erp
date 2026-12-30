@@ -14,7 +14,6 @@ import { routeOf, curStep, canActStep, actLabel, stepTitle, orderStatuses, chang
 import { totalStock, lastSoldTo } from '@shared/store/calc.js'
 import { takeIntent, peekIntent, takeAndKeep, takeOrderFor, takeIntentPrefix } from '../lib/intent.js'
 import Customers from './Customers.jsx'
-import { Receipt } from './Transactions.jsx'
 import { usePost } from '../components/PostConfirm.jsx'
 import { buildSales, SALE_STEPS, saleTitle, saleSub, isActive, salePath } from '@shared/store/sales.js'
 
@@ -127,7 +126,6 @@ export function SaleLine({ x }) {
 function SalesBoard({ go }) {
   const { state: s, user } = useStore()
   const [init] = useState(() => ['pending-owner', 'to-bill', 'to-pick', 'new-so', 'new-inv', 'receipt'].find(k => takeIntent(k)) || null)
-  const [rcpt, setRcpt] = useState(init === 'receipt')
   const roleDef = { Store: 'pack', Billing: 'bill', Supervisor: 'approve' }[user.role] || ''
   const blank = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: mainGodown(s).id, lines: [], note: '' })
   const [filter, setFilter] = useState({ 'pending-owner': 'approve', 'to-bill': 'bill', 'to-pick': 'pack' }[init] ?? roleDef)
@@ -173,7 +171,6 @@ function SalesBoard({ go }) {
     return { items, customers }
   }, [q, s.items, s.partners])
   return <div className="page">
-    {rcpt && <Receipt onClose={() => setRcpt(false)} />}
     <div className="ph">
       <div><h1>Sales</h1></div>
       <div className="row">

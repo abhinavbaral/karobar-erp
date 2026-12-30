@@ -8,6 +8,7 @@ import { fyOf, fyRange, todayIso } from '../lib/nepdate.js';
 import * as cloud from '../sync/cloud.js';
 import { attachItems } from '../sync/items.js';
 import { attachLedgers } from '../sync/ledgers.js';
+import { attachBooksMoney } from '../sync/booksMoney.js';
 import { loadCloudBooks } from '../sync/booksMirror.js';
 
 // the sample-company web demo; never on the company website, which signs in to Karobar cloud instead
@@ -159,6 +160,7 @@ export function AppProvider({ children }) {
     const id = meta?.id && cloud.isCloudId(meta.id) ? meta.id : null;
     attachItems(id ? book : null, id, { reconcile: itemsCid.current !== id });
     attachLedgers(id ? book : null, id, { reconcile: itemsCid.current !== id });
+    attachBooksMoney(id ? book : null, id); // F5 / F6 vouchers go to the cloud too
     itemsCid.current = id;
   }, [book, meta?.id]);
 

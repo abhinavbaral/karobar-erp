@@ -189,5 +189,11 @@ export function OgCompanyBridge() {
     window.addEventListener('kk-cloud-remote', h);
     return () => window.removeEventListener('kk-cloud-remote', h);
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a receipt or payment from the books reached the cloud: the board reloads (its bills and balances changed)
+  useEffect(() => {
+    const h = () => { if (salesOn.current) reloadSales.current(); };
+    window.addEventListener('kk-cloud-sales', h);
+    return () => window.removeEventListener('kk-cloud-sales', h);
+  }, []);
   return null;
 }
