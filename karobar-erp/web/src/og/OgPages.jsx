@@ -51,12 +51,15 @@ function useGo() {
 }
 
 function Frame({ title, children }) {
-  const { toast } = useStore();
+  const { toast, setToast } = useStore();
   return (
     <div className="screen og og-page" aria-label={title}>
       <h1 className="og-title">{title}</h1>
       {children}
-      {toast && <div className={`toast ${toast.ok ? '' : 'bad'}`} role="status">{toast.text}</div>}
+      {toast && <div className={`toast ${toast.ok ? '' : 'bad'}`} role={toast.ok ? 'status' : 'alert'}>
+        <span>{!toast.ok && <b>Couldn't do that: </b>}{toast.text}</span>
+        <button className="x" aria-label="Close message" onClick={() => setToast(null)}>×</button>
+      </div>}
     </div>
   );
 }

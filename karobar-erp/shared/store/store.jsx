@@ -224,7 +224,8 @@ export function StoreProvider({ children, initialState, initialUser, persist = w
 
   useEffect(() => { persist.save(state) }, [state])
   useEffect(() => { persist.saveUser(userId) }, [userId])
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3200); return () => clearTimeout(t) }, [toast])
+  // a problem stays long enough to read (and has a close button); a done message goes quickly
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), toast.ok ? 3200 : Math.max(8000, toast.text.length * 70)); return () => clearTimeout(t) }, [toast])
 
   // every action: clone, mutate the draft, log it. Throwing an Error shows it as a toast.
   const ref = useRef(state); ref.current = state
@@ -304,11 +305,14 @@ const partnerName = (s, id) => s.partners.find(p => p.id === id)?.name || ''
 export const openReq = (s, docId) => (s.stockReqs || []).find(q => q.docId === docId && q.status.startsWith('Pending'))
 const itemOf = (s, id) => s.items.find(i => i.id === id)
 
+// "4332252350 (Brake shoe) needs 5, has 2; …" — what is short, so the person knows what to change
+const shortText = (s, lines, godown) => lines.map(l => { const it = itemOf(s, l.itemId); return `${it.code}${it.name ? ' (' + it.name + ')' : ''} needs ${l.qty}, has ${Math.max(0, it.stock[godown] || 0)}` }).join('; ')
+
 function checkPack(s, d, role) {
   const why = needsOwner(s, d)
   if (why.length && role !== 'Owner' && !d.approvals.some(x => x.step === 'Owner' && x.action === 'Approved')) throw new Error(why[0] + ' — the owner has to approve this order before it is packed')
   const short = d.lines.filter(l => (itemOf(s, l.itemId).stock[d.godown] || 0) < l.qty)
-  if (short.length) throw new Error(`Not enough stock in ${godownName(s, d.godown)} for ${short.map(l => itemOf(s, l.itemId).code).join(', ')} — lower the quantity or ask the owner`)
+  if (short.length) throw new Error(`Not enough stock in ${godownName(s, d.godown)} — ${shortText(s, short, d.godown)}. Lower the quantity, or ask the owner to move stock in`)
 }
 // makes the challan and takes the stock out; returns the challan no.
 function doPack(s, d, extra = {}) {
@@ -443,7 +447,7 @@ export function makeActions(run, user) {
         const why = needsOwner(s, d)
         if (why.length && user.role !== 'Owner') throw new Error(why[0] + ' — make a sales order so the owner can approve it')
         const short = d.lines.filter(l => (s.items.find(i => i.id === l.itemId).stock[d.godown] || 0) < l.qty)
-        if (short.length) throw new Error(`Not enough stock in ${d.godown} for ${short.map(l => s.items.find(i => i.id === l.itemId).code).join(', ')}`)
+        if (short.length) throw new Error(`Not enough stock in ${godownName(s, d.godown)} — ${shortText(s, short, d.godown)}. Lower the quantity`)
         d.no = nextNo(s, 'INV'); d.status = 'Invoiced'; d.direct = true
         d.lines.forEach(l => { const it = s.items.find(i => i.id === l.itemId); it.stock[d.godown] -= l.qty; s.moves.push({ date: d.date, itemId: it.id, godown: d.godown, qty: -l.qty, ref: d.no }) })
         s.docs.push(d); cashReceipt(s, d); return `Sales invoice ${d.no} raised; stock issued from ${godownName(s, d.godown)}${d.payMode === 'cash' ? ' — cash received' : ''}`
