@@ -222,7 +222,9 @@ export default function Voucher({ params }) {
     : ['payment', 'receipt', 'contra'].includes(type) ? [['single', 'Single Entry'], ['voucher', 'Double Entry']] : [];
   const modeNow = form.asVoucher ? 'voucher' : trade ? (form.itemMode ? 'item' : 'accounting') : 'single';
   const [choosingMode, setChoosingMode] = useState(false);
-  const [keysPop, setKeysPop] = useState(false);
+  // the key buttons: opened from the arrow at the bottom right, the voucher narrows beside them; remembered
+  const [keysPop, setKeysPopRaw] = useState(() => { try { return localStorage.getItem('kk.keysPinned') === '1'; } catch { return false; } });
+  const setKeysPop = (fn) => setKeysPopRaw((x) => { const v = typeof fn === 'function' ? fn(x) : fn; try { localStorage.setItem('kk.keysPinned', v ? '1' : '0'); } catch { /* not kept */ } return v; });
   // the ledgers picked on this voucher, newest first, for the reports under it
   const [peekIds, setPeekIds] = useState([]);
   const pickedIds = [form.partyId, ...(form.lines || []).map((l) => l.ledgerId)].filter(Boolean).map(Number);
@@ -589,7 +591,7 @@ export default function Voucher({ params }) {
   const typeBtn = (k) => VOUCHER_TYPES[k].key && kinds.includes(k) && keyBtn(VOUCHER_TYPES[k].key, VOUCHER_TYPES[k].label, () => switchType(k), { on: k === type, disabled: editing && k !== type });
   return (
     <div className={`screen voucher tv v-${type}`} ref={rootRef}>
-      <div className="tv-wrap keys-shut">
+      <div className={'tv-wrap' + (keysPop ? ' keys-open' : ' keys-shut')}>
       <div className="tv-main">
       <div className="tv-title">
         <span>Accounting Voucher {editing ? 'Alteration' : 'Creation'}</span>
@@ -894,8 +896,8 @@ export default function Voucher({ params }) {
       </div>
 
       {/* the key buttons pop out from the arrow at the right edge; their keys work either way */}
-      <button className="keys-tab no-print" onClick={() => setKeysPop((x) => !x)} aria-expanded={keysPop} aria-label={keysPop ? 'Hide the voucher keys' : 'Show the voucher keys'} title="Voucher keys (F4–F10, Ctrl+H, Ctrl+A…)">{keysPop ? '›' : '‹'}</button>
-      <aside className={'tv-keys no-print' + (keysPop ? ' pop' : '')} aria-label="Voucher keys" onClick={(e) => { if (e.target.closest('button')) setKeysPop(false); }}>
+      <button className={'keys-tab no-print' + (keysPop ? ' open' : '')} onClick={() => setKeysPop((x) => !x)} aria-expanded={keysPop} aria-label={keysPop ? 'Hide the voucher keys' : 'Show the voucher keys'} title="Voucher keys (F4–F10, Ctrl+H, Ctrl+A…)"><span>‹</span></button>
+      <aside className="tv-keys no-print" aria-label="Voucher keys">
         {['contra', 'payment', 'receipt', 'journal', 'sales', 'purchase'].map(typeBtn)}
         <div className="tk-more">
           <kbd>F10</kbd>
@@ -926,6 +928,10 @@ export default function Voucher({ params }) {
         {keyBtn('PgUp', 'Previous', () => openNeighbour(-1))}
         {keyBtn('PgDn', 'Next', () => openNeighbour(1), { disabled: !editing })}
         {mayEdit && keyBtn('Ctrl+A', 'Accept', save, { disabled: !!form.cancelled })}
+        <div className="tk-gap" />
+        {keyBtn('Alt+G', 'Go To', () => window.dispatchEvent(new Event('kk:goto')))}
+        {keyBtn('Alt+E', 'Shortcuts', () => window.dispatchEvent(new Event('kk:shortcuts')), { title: 'Print, export, import, Control Centre, keyboard' })}
+        {keyBtn('F1', 'Help', () => window.dispatchEvent(new CustomEvent('kk:help', { detail: 'help' })))}
       </aside>
       </div>
       {hitOpen && form.id && <HitModal voucherId={form.id} onClose={() => setHitOpen(false)} />}

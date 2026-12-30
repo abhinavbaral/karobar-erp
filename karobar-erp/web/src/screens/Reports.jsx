@@ -6,7 +6,8 @@ import { HitModal } from '../components/HitModal.jsx';
 import { qtyText } from '../db/inventory.js';
 import { VOUCHER_TYPES } from '../db/schema.js';
 import { toBS, toBSLong } from '../lib/nepdate.js';
-import { money } from '../lib/money.js';
+import { money, drcr } from '../lib/money.js';
+import { Figures, BalanceTrend, HBars, DrCrBars, ChartRow } from '../components/Charts.jsx';
 import { useHotkeys } from '../components/keys.js';
 
 export function PeriodLine({ asOf = false }) {
@@ -97,6 +98,11 @@ export function LedgerStatement({ params }) {
         {st && <button className="ghost" onClick={() => nav.go('monthly', { ledgerId })}>Monthly summary</button>}
         {st && book.can('ledger.alter') && <button className="ghost" onClick={() => nav.go('ledger-edit', { id: ledgerId })}>Alter ledger</button>}
       </div>
+      {st && <>
+        <Figures items={[{ label: 'Opening', value: st.opening, kind: 'drcr' }, { label: 'Debit', value: st.dr }, { label: 'Credit', value: st.cr }, { label: 'Closing', value: st.closing, kind: 'drcr' }]} />
+        {lines.length > 1 && <BalanceTrend title="Balance over the period" points={(() => { const step = Math.max(1, Math.ceil(lines.length / 60)); const pts = [{ label: toBS(st.from), value: st.opening }];
+          lines.forEach((l, i) => { if (i % step === 0 || i === lines.length - 1) pts.push({ label: toBS(l.date), value: l.balance, tip: `${toBS(l.date)} · ${l.particulars} · ${l.no} · balance ${drcr(l.balance) || '0.00'}` }); }); return pts; })()} />}
+      </>}
       {!st ? <Empty>Choose a ledger.</Empty> : (
         <table className="grid">
           <thead><tr><th>Date (BS)</th><th>Particulars</th><th>Type</th><th>No.</th><th className="num">Debit</th><th className="num">Credit</th><th className="num">Balance</th></tr></thead>
@@ -194,6 +200,10 @@ export function TrialBalance() {
         <ProvisionalToggle book={book} value={prov} onChange={setProv} />
         <PeriodLine asOf />
       </div>
+      <ChartRow>
+        <HBars title="Biggest balances (groups)" rows={tb.tree.map((g) => ({ label: g.name, value: Math.abs(g.value), note: g.value > 0 ? 'Dr' : g.value < 0 ? 'Cr' : '' }))} />
+        <DrCrBars title="Debit and credit" rows={[{ label: 'Total', dr: tb.dr, cr: tb.cr }]} />
+      </ChartRow>
       <OpeningDiff diff={tb.diff} />
       <div className="toolbar">
         <button className="ghost" onClick={() => t.expandAll(tb.tree)}>Detailed <Kbd>Alt+F1</Kbd></button>
@@ -260,6 +270,10 @@ export function ProfitLoss() {
         <ProvisionalToggle book={book} value={prov} onChange={setProv} />
         <PeriodLine />
       </div>
+      <ChartRow>
+        <HBars title="Where the money went (expenses)" rows={[...pl.tradingDr, ...pl.indirectExp].map((g) => ({ label: g.name, value: g.value }))} />
+        <HBars title="Where it came from (income)" rows={[...pl.tradingCr, ...pl.indirectInc].map((g) => ({ label: g.name, value: g.value }))} color="#f47230" />
+      </ChartRow>
       <div className="kpis three">
         <div className="kpi"><span>Gross {gp >= 0 ? 'profit' : 'loss'}</span><strong className={gp < 0 ? 'neg' : ''}>{money(gp)}</strong></div>
         <div className="kpi"><span>Net {np >= 0 ? 'profit' : 'loss'}</span><strong className={np < 0 ? 'neg' : ''}>{money(np)}</strong></div>
@@ -308,6 +322,11 @@ export function BalanceSheet() {
         <ProvisionalToggle book={book} value={prov} onChange={setProv} />
         <PeriodLine asOf />
       </div>
+      <Figures items={[{ label: 'Total assets', value: bs.totalA }, { label: 'Liabilities & capital', value: bs.totalL }, { label: bs.plCurrent >= 0 ? 'Profit this year' : 'Loss this year', value: Math.abs(bs.plCurrent) }]} />
+      <ChartRow>
+        <HBars title="Assets" rows={bs.assets.map((g) => ({ label: g.name, value: g.value }))} />
+        <HBars title="Liabilities & capital" rows={bs.liabilities.map((g) => ({ label: g.name, value: g.value })).concat([{ label: 'Profit & Loss A/c', value: bs.plOpening + bs.plCurrent, note: bs.plOpening + bs.plCurrent < 0 ? '(loss)' : '' }])} color="#f47230" />
+      </ChartRow>
       <OpeningDiff diff={bs.diff} />
       <div className="toolbar">
         <button className="ghost" onClick={() => t.expandAll([...liab, ...assets].filter((n) => n.kind === 'group'))}>Detailed <Kbd>Alt+F1</Kbd></button>

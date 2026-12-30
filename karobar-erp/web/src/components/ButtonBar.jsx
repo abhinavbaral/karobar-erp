@@ -57,9 +57,12 @@ function download(name, text, type) {
 }
 
 export function ButtonBar() {
-  const { book, nav, showToast } = useApp();
+  const { book, nav, showToast, current } = useApp();
+  // one arrow at the bottom right: on a voucher its key panel holds Shortcuts and Help too; elsewhere this arrow opens them
+  const onVoucher = current?.screen === 'voucher';
   const [exporting, setExporting] = useState(false);
   const [help, setHelp] = useState(null); // 'keys' | 'help'
+  const [barOpen, setBarOpen] = useState(false); // Shortcuts and Help sit behind the arrow at the top; their keys always work
   const print = () => { try { printScreen(); } catch (e) { showToast(e.message, 'warn'); } };
   const exportCsv = () => {
     const csv = screenTablesCsv();
@@ -75,9 +78,11 @@ export function ButtonBar() {
   useEffect(() => {
     const ex = () => setExporting((x) => !x);
     const hp = (e) => setHelp(e.detail || 'help');
+    const sc = () => setBarOpen(true);
     window.addEventListener('kk:export', ex);
     window.addEventListener('kk:help', hp);
-    return () => { window.removeEventListener('kk:export', ex); window.removeEventListener('kk:help', hp); };
+    window.addEventListener('kk:shortcuts', sc);
+    return () => { window.removeEventListener('kk:export', ex); window.removeEventListener('kk:help', hp); window.removeEventListener('kk:shortcuts', sc); };
   }, []);
   // Go To, Print, Export, Import, Control Centre and Keyboard sit in one "Shortcuts" menu; Help stays on its own.
   // Their keys work as before (Alt+E opens this menu on the export lines).
@@ -93,14 +98,15 @@ export function ButtonBar() {
   ];
   useEffect(() => {
     if (!exporting) return;
-    const out = (e) => { if (!e.target.closest?.('.bb-wrap')) close(); };
+    const out = (e) => { if (!e.target.closest?.('.bb-wrap')) { close(); setBarOpen(false); } };
     const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
     addEventListener('pointerdown', out); addEventListener('keydown', esc, true);
     return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', esc, true); };
   }, [exporting]);
   return (
     <>
-      <div className="button-bar no-print" role="toolbar" aria-label="Actions">
+      {!onVoucher && <button className={'bar-tab no-print' + (barOpen || exporting ? ' open' : '')} onClick={() => setBarOpen((x) => !x)} aria-expanded={barOpen || exporting} aria-label={barOpen ? 'Hide Shortcuts and Help' : 'Show Shortcuts and Help'} title="Shortcuts · Help (F1)"><span>‹</span></button>}
+      <div className={'button-bar no-print' + (barOpen || exporting ? ' pop' : ' shut')} role="toolbar" aria-label="Actions">
         <div className="bb-wrap">
           <button className="bb-btn" onClick={() => setExporting((x) => !x)} aria-haspopup="menu" aria-expanded={exporting} title="Go To, Print, Export, Import, Control Centre, Keyboard">
             Shortcuts ▾
@@ -108,7 +114,7 @@ export function ButtonBar() {
           {exporting && (
             <div className="bb-menu bb-shortcuts" role="menu">
               {items.map((it) => (
-                <button key={it.label} role="menuitem" onClick={() => { close(); it.run(); }}>
+                <button key={it.label} role="menuitem" onClick={() => { close(); setBarOpen(false); it.run(); }}>
                   <span><strong>{it.label}</strong> <span className="muted small">{it.note}</span></span>{it.keys && <Kbd>{it.keys}</Kbd>}
                 </button>
               ))}
@@ -116,7 +122,7 @@ export function ButtonBar() {
           )}
         </div>
         <div className="bb-wrap">
-          <button className="bb-btn" onClick={() => setHelp('help')} title="Help (F1)">Help<Kbd>F1</Kbd></button>
+          <button className="bb-btn" onClick={() => { setBarOpen(false); setHelp('help'); }} title="Help (F1)">Help<Kbd>F1</Kbd></button>
         </div>
       </div>
       {help && <HelpModal start={help} onClose={() => setHelp(null)} />}

@@ -8,6 +8,7 @@ import { printHtml, savePdf, canSavePdf } from '../print/printer.js';
 import { money } from '../lib/money.js';
 import { toBS, toBSLong, weekday } from '../lib/nepdate.js';
 import { PeriodLine } from './Reports.jsx';
+import { Figures, HBars, DrCrBars, ChartRow } from '../components/Charts.jsx';
 import { useHotkeys } from '../components/keys.js';
 
 // ---------------- Cash / Bank Book ----------------
@@ -19,6 +20,13 @@ export function CashBankBook() {
   return (
     <div className="screen">
       <div className="screen-head"><h1>Cash / Bank Book</h1><PeriodLine /></div>
+      {rows.length > 0 && <>
+        <Figures items={[{ label: 'Cash and bank, closing', value: sum('closing'), kind: 'drcr' }, { label: 'Money in (debit)', value: sum('dr') }, { label: 'Money out (credit)', value: sum('cr') }]} />
+        <ChartRow>
+          <HBars title="Closing balance by account" rows={rows.map((r) => ({ label: r.name, value: r.closing, note: r.closing < 0 ? 'Cr (overdrawn)' : '' }))} />
+          <DrCrBars title="In and out this period" rows={rows.map((r) => ({ label: r.name, dr: r.dr, cr: r.cr }))} />
+        </ChartRow>
+      </>}
       {rows.length === 0 ? <Empty>No cash or bank ledgers.</Empty> : (
         <table className="grid">
           <thead><tr><th>Ledger</th><th>Under</th><th className="num">Opening</th><th className="num">Debit</th><th className="num">Credit</th><th className="num">Closing</th></tr></thead>
