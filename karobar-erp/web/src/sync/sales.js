@@ -4,7 +4,7 @@
 //   · loads them and turns them into the shapes the Sales board already draws (ids, rupees, quantities), and
 //   · gives the board's actions (approve, pack, invoice, return…) that call the database instead of changing local data.
 // Stock on the board comes from the cloud too (stock_on_hand), so every screen shows the same numbers.
-import { sb } from './cloud.js';
+import { sb, postRpc } from './cloud.js';
 import { loadPurchase, injectPurchase, stripPurchase, purchaseActions } from './purchase.js';
 import { loadMoney, injectMoney, stripMoney, moneyActions } from './money.js';
 
@@ -32,14 +32,14 @@ export async function loadSales(cid) {
     sb().from('notifications').select('*').eq('company_id', cid).eq('to_user', uid).order('id', { ascending: false }).limit(200).then(must),
     sb().from('company_settings').select('*').eq('company_id', cid).maybeSingle().then(must),
     all('stock_items', 'id,part_no,description', cid),
-    all('ledgers', 'id,name,og_id,kind', cid),
+    all('ledgers', 'id,name,og_id,kind,system_key', cid),
     all('godowns', 'id,name,is_main', cid),
     all('salesmen', 'id,name,phone', cid),
     // the stock view has no id column: it pages by item, then godown (a failed read here showed every part as 0 on the board)
     all('stock_on_hand', 'item_id,godown_id,qty', cid, (q) => q.neq('qty', 0).order('item_id'), 'godown_id'),
   ]);
-  const [purchase, money, bills] = await Promise.all([loadPurchase(cid), loadMoney(cid), loadBills(cid)]);
-  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase, money, bills };
+  const [purchase, money, bills, groups] = await Promise.all([loadPurchase(cid), loadMoney(cid), loadBills(cid), all('account_groups', 'id,name', cid).catch(() => [])]);
+  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase, money, bills, groups };
 }
 
 // bill by bill (0017): open bills and advances, and money left On Account. null before 0017 is run.
@@ -163,6 +163,10 @@ export function inject(state, c, userId) {
     // the company's ledger names, so a journal can say which of its ledgers already exist and which it would create
     cloudLedgers: c.ledgers.filter((l) => !['customer', 'vendor'].includes(l.kind)).map((l) => l.name).sort((a, b) => a.localeCompare(b)),
     cloudLedgerNames: c.ledgers.map((l) => l.name.toLowerCase()),
+    // the fixed ledgers the database posts sales to (Sales, VAT, Cash, Purchase), by their names here
+    cloudSystem: Object.fromEntries(c.ledgers.filter((l) => l.system_key).map((l) => [l.system_key, l.name])),
+    cloudParties: c.ledgers.filter((l) => ['customer', 'vendor'].includes(l.kind)).map((l) => l.name),
+    cloudGroups: (c.groups || []).map((g) => g.name).sort((a, b) => a.localeCompare(b)),
     ...purch,
     ...money,
     seq: { ...state.seq, ...(purch.seq || {}), ...(money.seq || {}) },
@@ -174,7 +178,7 @@ export function inject(state, c, userId) {
 export function stripCloud(state) {
   if (!state?.salesCloud) return state;
   // the same every time for the same business data, so a refresh of the sales never counts as a change to save
-  const { cloudBills, cloudLedgers, cloudLedgerNames, ...rest } = state;
+  const { cloudBills, cloudLedgers, cloudLedgerNames, cloudSystem, cloudParties, cloudGroups, ...rest } = state;
   state = rest;
   return { ...state, docs: state.docs.filter((d) => !d.cloud), stockReqs: (state.stockReqs || []).filter((q) => !q.cloud),
     notifications: (state.notifications || []).filter((n) => !n.cloud), payments: (state.payments || []).filter((x) => !x.cloud),
@@ -229,7 +233,8 @@ export function cloudActions(cid, reload) {
     return out;
   };
   const done = async (msg) => { await reload(); return msg; };
-  const rpc = async (fn, args) => must(await sb().rpc(fn, args));
+  // posting steps go through postRpc, which adds any changes made on the confirm box
+  const rpc = async (fn, args) => { try { return await postRpc(fn, args); } catch (e) { throw new Error(String(e.message).replace(/^.*?ERROR:\s*/, '')); } };
 
   return {
     ...purchaseActions(cid, reload, { itemId, ledgerId, godownId }),

@@ -2,7 +2,7 @@
 // one row per import, saved with a version number. The board's own rules still run here first (the same actions the
 // local app uses, run on a copy), and what they change is sent to the database, which keeps the rules that protect money
 // and stock (numbers, locks after posting, L/C posts as real journals, stock in at landed rates, who may do what).
-import { sb } from './cloud.js';
+import { sb, postRpc } from './cloud.js';
 import { makeActions } from '@shared/store/store.jsx';
 import { journal, landed, isClaim } from '@shared/store/calc.js';
 
@@ -96,7 +96,10 @@ const paisaLines = (lines, absorb) => {
 
 /** the board's purchase actions on the cloud. ids: { itemId, ledgerId, godownId } resolvers from sales.js */
 export function purchaseActions(cid, reload, ids) {
-  const rpc = async (fn, args) => must(await sb().rpc(fn, args));
+  // the purchase entry and a return / claim take the changes made on the confirm box (each call only its own voucher)
+  const rpc = async (fn, args) => (fn === 'import_save'
+    ? postRpc(fn, args, (v) => (args.p.entry && v.base === 'purchase') || (args.p.ret && v.base === (args.p.ret.kind === 'claim' ? 'journal' : 'debit_note')))
+    : must(await sb().rpc(fn, args)));
 
   async function toCloudImport(s, imp) {
     const items = new Map(), parts = new Map(), gds = new Map();

@@ -274,3 +274,23 @@ export function stopWatching() {
   if (channel) { sb().removeChannel(channel); channel = null; }
   watched = null; notice = null; onRemoteCb = null;
 }
+
+// ---------- vouchers changed on the confirm box before they post ----------
+// The confirm box puts the changed vouchers here just before it runs the step; the step's posting call takes them
+// (post_with in the database) and they're cleared when the step ends. vouchers: [{ base, date, narration,
+// lines: [{ name, bank, amount (paisa, Dr + / Cr −) }] }]
+const POSTS = { saveDoc: 'sales_save', approve: 'sales_approve', invoiceChallan: 'sales_invoice_challan', salesReturn: 'sales_return_goods', postEntry: 'import_save', postReturn: 'import_save' };
+let edits = null; // { action, vouchers }
+export function setVoucherEdits(action, vouchers) { edits = vouchers && vouchers.length ? { action, vouchers } : null; }
+export function clearVoucherEdits() { edits = null; }
+/** a posting call, with the waiting changes when this is the step they were made for. pick: which of them this call posts */
+export async function postRpc(fn, args, pick) {
+  if (edits && POSTS[edits.action] === fn) {
+    const vouchers = pick ? edits.vouchers.filter(pick) : edits.vouchers;
+    if (vouchers.length) {
+      if (!pick) edits = null; else edits = { ...edits, vouchers: edits.vouchers.filter((v) => !vouchers.includes(v)) };
+      return must(await sb().rpc('post_with', { fn, args, vouchers }));
+    }
+  }
+  return must(await sb().rpc(fn, args));
+}

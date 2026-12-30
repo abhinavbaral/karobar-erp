@@ -21,6 +21,24 @@ const PARTY = /^Sundry (Debtors|Creditors)/
  * receipts and purchase-side vouchers as the books' journal has them, with the party's own name.
  */
 export function previewVouchers(before, after) {
+  const out = previewRaw(before, after), sys = after.cloudSystem
+  if (!sys) return out
+  // on the cloud, name each line by the ledger it really posts to (as the database maps the board's names)
+  return out.map(v => ({ ...v, lines: v.lines.map(l => cloudLine(sys, v, l)) }))
+}
+const BASE = { 'Sales': 'sales', 'Receipt': 'receipt', 'Payment': 'payment', 'Credit Note (sales return)': 'credit_note', 'Purchase': 'purchase', 'Debit Note (purchase return)': 'debit_note', 'Journal (shortage claim)': 'journal' }
+function cloudLine(sys, v, l) {
+  const n = l.ledger
+  if (v.base === 'sales' && l.cr && !/^VAT /.test(n)) return { ...l, ledger: sys.sales || n }       // sales go to the Sales ledger
+  if (v.base === 'credit_note' && n === 'Sales Returns') return { ...l, ledger: sys.sales || n }   // a credit note reverses Sales
+  if (/^VAT (Receivable|Payable)/.test(n)) return { ...l, ledger: sys.vat || n }
+  if (n === 'Inventory') return { ...l, ledger: sys.purchase || n }
+  if (n === 'Cash in Hand' || n === 'Cash') return { ...l, ledger: sys.cash || n }
+  if (n.startsWith('Bank — ')) return { ...l, ledger: n.slice(7).trim(), bank: true }
+  return l
+}
+
+function previewRaw(before, after) {
   const P = partnerMap(after), I = itemMap(after), vat = after.company.vat, out = []
   const isNew = (list, x) => !(list || []).some(y => y.id === x.id)
   const item = l => ({ part: I[l.itemId]?.code || '', name: I[l.itemId]?.name || '', qty: l.qty, rate: r2(l.price), amount: r2(lineNet(l)) })
@@ -52,7 +70,7 @@ export function previewVouchers(before, after) {
     out.push({ type, no: r.ref, date: r.date, party, text: r.text, items, named: !!imp, // posted by ledger name: may create ledgers
       lines: r.lines.filter(([, dr, cr]) => Math.abs(+dr || 0) > 0.004 || Math.abs(+cr || 0) > 0.004).map(([a, dr, cr]) => ({ ledger: PARTY.test(a) && party ? party : a, dr: r2(dr), cr: r2(cr) })) })
   }
-  return out
+  return out.map(v => ({ ...v, base: BASE[v.type] }))
 }
 
 /**
@@ -61,9 +79,9 @@ export function previewVouchers(before, after) {
  */
 export function newLedgerOf(s, line) {
   if (!s.cloudLedgerNames) return null
-  const [raw, dr] = line, n = String(raw || '').trim()
+  const [raw, dr, isBank] = line, n = String(raw || '').trim()
   if (!n || ['Inventory', 'VAT Receivable (Input)', 'VAT Payable (Output)', 'Cash', 'Cash in Hand'].includes(n) || PARTY.test(n)) return null
-  const bank = n.startsWith('Bank — '), name = bank ? n.slice(7).trim() : n
+  const bank = isBank || n.startsWith('Bank — '), name = n.startsWith('Bank — ') ? n.slice(7).trim() : n
   if (!name || s.cloudLedgerNames.includes(name.toLowerCase())) return null
   return { name, group: bank ? 'Bank Accounts' : /^(loss|expense)/i.test(name) ? 'Indirect Expenses' : (+dr || 0) > 0 ? 'Current Assets' : 'Current Liabilities' }
 }
