@@ -32,6 +32,10 @@ function rowOf(b, l, groups) {
   const old = sentName.get(l.id);
   const row = { name: l.name.trim(), chain, kind, opening: l.opening || 0, pan: l.pan || '', phone: l.phone || '', address: l.address || '',
     country: l.country || 'Nepal', credit_days: l.credit_days || 0, active: l.active !== 0 };
+  // newer fields go only when set, so ledgers already in the cloud aren't all sent again
+  if (l.check_credit) row.credit_check = true;
+  if (l.province) row.province = l.province;
+  if (l.mailing_name) row.mailing_name = l.mailing_name;
   return { ...row, h: hashOf(row), ...(old && old.toLowerCase() !== row.name.toLowerCase() ? { old_name: old } : {}) };
 }
 const groupMap = (b) => new Map(b.all('SELECT id, name, parent_id, nature FROM groups').map((g) => [g.id, g]));
@@ -122,12 +126,14 @@ function partnerRow(p, s) {
   const route = (s.routes || []).find((r) => (r.stops || []).includes(p.id));
   const station = (s.stations || []).find((x) => x.id === p.stationId);
   const salesman = (s.salesmen || []).find((m) => m.id === p.salesmanId);
-  const { id, type, name, town, phone, pan, address, creditLimit, terms, currency, active, ...rest } = p;
+  const { id, type, name, town, phone, pan, address, creditLimit, terms, currency, active, creditCheck, province, ...rest } = p;
   const details = { ...rest, salesman: salesman?.name || '', route: route?.name || '', station: station?.name || '' };
   delete details.salesmanId; delete details.stationId;
   const row = { og_id: id, name: (name || '').trim(), kind: type === 'S' ? 'vendor' : 'customer', phone: phone || '', pan: pan || '', town: town || '',
     address: address || '', credit_limit: Math.round((Number(creditLimit) || 0) * 100), credit_days: Number(terms) || 0,
     currency: currency || 'NPR', active: active !== false, details };
+  if (creditCheck) row.credit_check = true;
+  if (province) row.province = province;
   return { ...row, h: hashOf(row) };
 }
 

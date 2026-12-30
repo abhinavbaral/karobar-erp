@@ -1,7 +1,7 @@
 // SQLite schema for one company. Every company is its own database file.
 // Money is stored as INTEGER paisa (1 rupee = 100) so totals never drift.
 
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 24;
 
 // The app is Nepal-only for now; the country is still stored so another can be added later
 export const COUNTRY = 'Nepal';
@@ -161,6 +161,15 @@ const rebuildStockItems = () => {
   ];
 };
 
+const rebuildBillAllocs = () => [
+  BILL_ALLOCS.split(';')[0].replace('CREATE TABLE IF NOT EXISTS bill_allocs (', 'CREATE TABLE bill_allocs_new ('),
+  'INSERT INTO bill_allocs_new (id, voucher_id, ledger_id, kind, bill, amount, due) SELECT id, voucher_id, ledger_id, kind, bill, amount, due FROM bill_allocs',
+  'DROP TABLE bill_allocs',
+  'ALTER TABLE bill_allocs_new RENAME TO bill_allocs',
+  'CREATE INDEX IF NOT EXISTS ix_bills_ledger ON bill_allocs(ledger_id, bill)',
+  'CREATE INDEX IF NOT EXISTS ix_bills_voucher ON bill_allocs(voucher_id)',
+];
+
 // lines of memorandum and reversing journals: never read by the books
 const MEMO = `CREATE TABLE IF NOT EXISTS memo_entries (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -202,7 +211,7 @@ const BILL_ALLOCS = `CREATE TABLE IF NOT EXISTS bill_allocs (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   voucher_id INTEGER NOT NULL REFERENCES vouchers(id),
   ledger_id  INTEGER NOT NULL REFERENCES ledgers(id),
-  kind       TEXT NOT NULL CHECK (kind IN ('new','agst','onacc')),
+  kind       TEXT NOT NULL CHECK (kind IN ('new','agst','onacc','adv')), -- adv: money paid ahead, kept by name
   bill       TEXT NOT NULL DEFAULT '',
   amount     INTEGER NOT NULL,              -- signed paisa, like the entry
   due        TEXT                           -- for a new bill: when it falls due
@@ -293,6 +302,11 @@ export const MIGRATIONS = {
        'ALTER TABLE stock_items ADD COLUMN opening_frate INTEGER NOT NULL DEFAULT 0'],
   // the description may repeat across part numbers; the part no. is unique
   22: { rebuild: true, sql: rebuildStockItems },
+  // Advance as its own bill-wise reference (Tally's "Advance")
+  23: { rebuild: true, sql: rebuildBillAllocs },
+  // province and the name to print on letters (Tally's mailing details)
+  24: ["ALTER TABLE ledgers ADD COLUMN province TEXT NOT NULL DEFAULT ''",
+       "ALTER TABLE ledgers ADD COLUMN mailing_name TEXT NOT NULL DEFAULT ''"],
   // opening bills by name (from Tally)
   18: { sql: () => OPENING_BILLS.split(';').map((x) => x.trim()).filter(Boolean) },
   // stock group alias and "add up quantities"
@@ -388,6 +402,8 @@ CREATE TABLE IF NOT EXISTS ledgers (
   system       INTEGER NOT NULL DEFAULT 0,
   billwise     INTEGER NOT NULL DEFAULT 0,  -- maintain balances bill-by-bill
   credit_days  INTEGER NOT NULL DEFAULT 0,  -- default credit period
+  province     TEXT NOT NULL DEFAULT '',
+  mailing_name TEXT NOT NULL DEFAULT '',
   check_credit INTEGER NOT NULL DEFAULT 0,  -- warn about overdue bills when entering a sale
   country      TEXT NOT NULL DEFAULT 'Nepal', -- a party's country, Nepal unless changed
   active       INTEGER NOT NULL DEFAULT 1,  -- 0 = not in use: hidden from voucher entry, history kept

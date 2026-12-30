@@ -83,8 +83,19 @@ export function needsOwner(s, doc) {
     const after = customerBalance(s, p.id) + docTotals(doc, s.company.vat).total
     if (after > p.creditLimit) reasons.push(`Credit limit crossed: balance after order ${Math.round(after / 1000)}k vs limit ${Math.round(p.creditLimit / 1000)}k`)
   }
+  const od = p?.creditCheck && doc.payMode !== 'cash' ? overdueBills(s, p) : []
+  if (od.length) reasons.push(`${od.length} bill${od.length === 1 ? '' : 's'} overdue (Rs ${Math.round(sum(od, b => b.open)).toLocaleString('en-IN')}), oldest ${Math.max(...od.map(b => b.late))} days past due — credit days ${p.terms ?? 45}`)
   return reasons
 }
+
+/** a customer's bills past their due date: the cloud's bill-by-bill when there is one, else invoices matched oldest first */
+export function overdueBills(s, p) {
+  const t = todayISO()
+  const bills = s.cloudBills ? s.cloudBills.bills.filter(b => b.partnerId === p.id && !b.advance && b.due)
+    : settle(s, p.id).filter(x => x.open > 0.5).map(x => ({ bill: x.d.no, open: x.open, due: addDaysISO(x.d.date, p.terms ?? 45) }))
+  return bills.filter(b => b.due < t && b.open > 0.5).map(b => ({ ...b, late: daysBetween(b.due, t) }))
+}
+const addDaysISO = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + Number(n || 0)); return x.toISOString().slice(0, 10) }
 
 // Landing cost sheet. Rate is per shipment.
 // Customs VAT is input tax (claimable), so it is never part of stock cost.
@@ -163,6 +174,8 @@ export function stageOf(imp) {
   if (imp.pi?.accepted || imp.pi?.no) return 'Proforma'
   return 'PO sent'
 }
+// a shortage claim (goods never received) as against a purchase return (goods sent back); older docs held both kinds of line
+export const isClaim = r => r.type === 'claim' || (!r.type && r.lines.every(l => l.reason === 'Short received'))
 export const returnValue = (s, imp, r) => sum(r.lines, l => l.qty * (imp.lines.find(x => x.itemId === l.itemId)?.inrRate || 0) * (+imp.inrRate || s.company.inrRate))
 
 // fill in the step data for shipments made before the 7-step flow (safe to run repeatedly)
@@ -244,7 +257,7 @@ export function journal(s) {
     ;(i.returns || []).forEach(r => {
       const sup = returnValue(s, i, r), unit = id => L.rows.find(x => x.itemId === id)?.unit || 0
       const inv = sum(r.lines.filter(l => l.reason !== 'Short received'), l => l.qty * unit(l.itemId)), short = sum(r.lines.filter(l => l.reason === 'Short received'), l => l.qty * unit(l.itemId))
-      rows.push({ date: r.date, ref: r.no, text: 'Purchase return — ' + P[i.supplierId]?.name + ' (' + i.no + ')', lines: [['Sundry Creditors (Import)', sup, 0], ['Loss on purchase returns', inv + short - sup, 0], ['Inventory', 0, inv], ['Shortage claim (supplier)', 0, short]] })
+      rows.push({ date: r.date, ref: r.no, text: (isClaim(r) ? 'Shortage claim — ' : 'Purchase return — ') + P[i.supplierId]?.name + ' (' + i.no + ')', lines: [['Sundry Creditors (Import)', sup, 0], ['Loss on purchase returns', inv + short - sup, 0], ['Inventory', 0, inv], ['Shortage claim (supplier)', 0, short]] })
     })
   })
   // journal vouchers: manual entries and the L/C posts (margin, commission, release)

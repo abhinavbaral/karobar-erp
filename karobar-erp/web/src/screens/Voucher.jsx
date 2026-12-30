@@ -830,7 +830,7 @@ export default function Voucher({ params }) {
                 <span className="v-bill-what">
                   {p.allocs.map((a, i) => (
                     <span key={i} className={`bill-chip ${a.kind}`}>
-                      {a.kind === 'new' ? <>New bill <b>{a.bill}</b> · due {toBS(a.due)}</>
+                      {a.kind === 'adv' ? <>Advance <b>{a.bill}</b></> : a.kind === 'new' ? <>New bill <b>{a.bill}</b> · due {toBS(a.due)}</>
                         : a.kind === 'agst' ? <>Agst <b>{a.bill}</b> {money(a.amount)}</>
                         : <>On account {money(a.amount)}</>}
                     </span>

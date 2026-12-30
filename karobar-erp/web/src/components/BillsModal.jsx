@@ -1,7 +1,8 @@
 // Bill-wise details for one ledger in a voucher (Tally's "Bill-wise Details for: ...").
 // Settling (a receipt from a customer, a payment to a supplier, a note): type how much goes against each
 // open bill; whatever is left goes On Account. Adding (a sale or a purchase): the amount opens a new bill
-// (name and due date can change), or settles an advance the party paid earlier.
+// (name and due date can change), or settles an advance the party paid earlier. On a receipt or payment the rest can
+// stay On Account or be kept as a named Advance (Tally's "Advance"), to set against a later bill.
 import { useMemo, useState } from 'react';
 import { Modal, AmountInput, DateInput, Kbd } from './ui.jsx';
 import { useHotkeys, enterToNext } from './keys.js';
@@ -22,6 +23,9 @@ export default function BillsModal({ book, plan, date, voucherId, onSave, onClos
   const [newName, setNewName] = useState(newAlloc?.bill || '');
   const [newDue, setNewDue] = useState(newAlloc?.due || addDays(date, ledger.credit_days || 0));
   const [err, setErr] = useState('');
+  const advAlloc = plan.allocs.find((a) => a.kind === 'adv');
+  const [restAs, setRestAs] = useState(advAlloc ? 'adv' : 'onacc'); // settling: what the rest becomes
+  const [advName, setAdvName] = useState(advAlloc?.bill || '');
 
   const against = Object.values(amounts).reduce((s, a) => s + a, 0);
   const rest = total - against;
@@ -37,8 +41,12 @@ export default function BillsModal({ book, plan, date, voucherId, onSave, onClos
     }
     if (rest < 0) { setErr(`That is ${money(-rest)} more than the entry (${money(total)}).`); return; }
     if (increasing && rest > 0 && !newName.trim()) { setErr('Give the new bill a name.'); return; }
+    if (!increasing && rest > 0 && restAs === 'adv' && !advName.trim()) { setErr('Give the advance a name (an order no., or "Advance" with the date).'); return; }
     const allocs = open.filter((b) => amounts[b.bill]).map((b) => ({ kind: 'agst', bill: b.bill, amount: amounts[b.bill] }));
-    if (rest > 0) allocs.push(increasing ? { kind: 'new', bill: newName.trim(), amount: rest, due: newDue } : { kind: 'onacc', bill: '', amount: rest });
+    if (rest > 0) {
+      allocs.push(increasing ? { kind: 'new', bill: newName.trim(), amount: rest, due: newDue }
+        : restAs === 'adv' ? { kind: 'adv', bill: advName.trim(), amount: rest } : { kind: 'onacc', bill: '', amount: rest });
+    }
     onSave(allocs);
   };
   useHotkeys({ 'Ctrl+s': save, 'Ctrl+a': save, Escape: onClose }, { block: true });
@@ -50,7 +58,7 @@ export default function BillsModal({ book, plan, date, voucherId, onSave, onClos
         <p className="muted small" style={{ marginTop: 0 }}>
           {increasing
             ? <>This entry adds <b>{money(total)}</b> to what {name} owes. It opens a new bill{open.length ? ', or settles an advance they paid earlier' : ''}.</>
-            : <>This entry settles <b>{money(total)}</b>. Put it against the bills it pays; anything left goes <b>On Account</b>.</>}
+            : <>This entry settles <b>{money(total)}</b>. Put it against the bills it pays; anything left goes <b>On Account</b>, or is kept as an <b>Advance</b> by name.</>}
         </p>
         {open.length > 0 && (
           <>
@@ -77,7 +85,7 @@ export default function BillsModal({ book, plan, date, voucherId, onSave, onClos
             </div>
           </>
         )}
-        {!open.length && !increasing && <p className="note small">{name} has no open bills on this date, so this goes On Account.</p>}
+        {!open.length && !increasing && <p className="note small">{name} has no open bills on this date: keep it On Account, or as an Advance.</p>}
         <div className="bills-rest">
           {increasing ? (
             rest > 0 ? (
@@ -86,10 +94,20 @@ export default function BillsModal({ book, plan, date, voucherId, onSave, onClos
                 <label>Due date (BS)<DateInput value={newDue} onChange={setNewDue} label="Due date" /></label>
               </div>
             ) : null
+          ) : rest > 0 ? (
+            <div className="row2">
+              <label>The rest ({money(rest)})
+                <span className="seg" role="group" aria-label="What the rest becomes">
+                  <button type="button" className={restAs === 'onacc' ? 'on' : ''} onClick={() => setRestAs('onacc')}>On Account</button>
+                  <button type="button" className={restAs === 'adv' ? 'on' : ''} onClick={() => setRestAs('adv')}>Advance</button>
+                </span>
+              </label>
+              {restAs === 'adv' && <label>Advance name<input value={advName} placeholder="e.g. Advance for SO-0012" onChange={(e) => { setErr(''); setAdvName(e.target.value); }} /></label>}
+            </div>
           ) : null}
           <div className="bills-sum">
             <span>Against bills <b>{money(against)}</b></span>
-            <span>{increasing ? 'New bill' : 'On Account'} <b className={rest < 0 ? 'neg' : ''}>{rest < 0 ? `−${money(-rest)}` : money(rest)}</b></span>
+            <span>{increasing ? 'New bill' : restAs === 'adv' ? 'Advance' : 'On Account'} <b className={rest < 0 ? 'neg' : ''}>{rest < 0 ? `−${money(-rest)}` : money(rest)}</b></span>
             <span>Entry <b>{money(total)}</b></span>
           </div>
         </div>

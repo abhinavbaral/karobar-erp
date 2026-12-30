@@ -116,6 +116,8 @@ export function GroupSelect({ book, value, onChange, id, exclude = [], autoFocus
   );
 }
 
+const PROVINCES = ['Koshi', 'Madhesh', 'Bagmati', 'Gandaki', 'Lumbini', 'Karnali', 'Sudurpashchim'];
+
 /** Create or alter a ledger. Used as a full screen and inside the Alt+C popup. */
 export function LedgerForm({ book, initial = {}, onSaved, onCancel, showToast }) {
   const [f, setF] = useState({
@@ -125,6 +127,7 @@ export function LedgerForm({ book, initial = {}, onSaved, onCancel, showToast })
     credit_days: initial.credit_days ? String(initial.credit_days) : '',
     check_credit: !!initial.check_credit,
     country: initial.country || HOME_COUNTRY,
+    province: initial.province || '', mailing_name: initial.mailing_name || '',
     active: initial.id ? initial.active !== 0 : true,
   });
   const nature = f.group_id ? book.group(f.group_id)?.nature : 'A';
@@ -211,6 +214,11 @@ export function LedgerForm({ book, initial = {}, onSaved, onCancel, showToast })
               <span className="muted small">Saved in Currencies &amp; rates from the first day of the books; add newer rates there any time.</span>
             </div>
           )}
+          <div className="row2">
+            <label>Mailing name<input value={f.mailing_name} placeholder={f.name || 'Name on letters and bills'} onChange={set('mailing_name')} /></label>
+            {abroad ? <span /> : <label>Province<select value={f.province} onChange={set('province')}>
+              <option value="">Not applicable</option>{PROVINCES.map((p) => <option key={p}>{p}</option>)}</select></label>}
+          </div>
           <div className="row2">
             <label>{abroad ? 'Tax ID (their country)' : 'PAN / VAT no.'}<input value={f.pan} onChange={set('pan')} /></label>
             <label>Phone<input value={f.phone} onChange={set('phone')} /></label>

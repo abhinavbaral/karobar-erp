@@ -893,6 +893,33 @@ test('bill-wise: new bills with due dates, receipts against bills, on account, n
   assert.deepEqual(bills(), ['SI-0002:1500', 'SI-0003:3000', 'SI-0004:500']);
 });
 
+test('bill-wise: an advance kept by name, set against a later sale; province and mailing name on a ledger', () => {
+  const { b, id } = setup();
+  const c = id.customer;
+  b.saveLedger({ ...b.ledger(c), province: 'Koshi', mailing_name: 'R K Traders' });
+  assert.equal(b.ledger(c).province, 'Koshi');
+  assert.equal(b.ledger(c).mailing_name, 'R K Traders');
+  // money before any sale, kept as an advance with a name
+  const r = b.saveVoucher({ type: 'receipt', date: d(2082, 5, 1), partyId: id.cash, lines: [{ ledgerId: c, amount: R(1000) }],
+    bills: { [c]: [{ kind: 'adv', bill: 'Advance SO-12', amount: R(1000) }] } });
+  let o = b.billsOf(c);
+  assert.deepEqual(o.bills.map((x) => `${x.bill}:${x.pending / 100}:${!!x.advance}`), ['Advance SO-12:-1000:true']);
+  assert.equal(o.onAccount, 0);
+  assert.equal(b.voucher(r).bills[0].kind, 'adv');
+  // a second advance can't take the same name
+  assert.throws(() => b.saveVoucher({ type: 'receipt', date: d(2082, 5, 2), partyId: id.cash, lines: [{ ledgerId: c, amount: R(10) }],
+    bills: { [c]: [{ kind: 'adv', bill: 'Advance SO-12', amount: R(10) }] } }), /already exists/);
+  // the sale settles the advance (Agst Ref on the sale); the rest is a new bill
+  b.saveVoucher({ type: 'sales', date: d(2082, 5, 5), partyId: c, lines: [{ ledgerId: id.sales, amount: R(1500) }],
+    bills: { [c]: [{ kind: 'agst', bill: 'Advance SO-12', amount: R(1000) }, { kind: 'new', bill: 'SI-0001', amount: R(500) }] } });
+  o = b.billsOf(c);
+  assert.deepEqual(o.bills.map((x) => `${x.bill}:${x.pending / 100}`), ['SI-0001:500']);
+  assert.equal(b.balanceOf(c, d(2083, 3, 31)), R(500));
+  // an "Advance" on a sale itself (some Tally data has it) is a new bill
+  b.saveVoucher({ type: 'sales', date: d(2082, 5, 6), partyId: c, lines: [{ ledgerId: id.sales, amount: R(200) }], bills: { [c]: [{ kind: 'adv', bill: 'X-1', amount: R(200) }] } });
+  assert.equal(b.billsOf(c).bills.find((x) => x.bill === 'X-1').pending, R(200));
+});
+
 test('bill-wise: switching on rebuilds bills from history (oldest first), switching off removes them, upgrade from v7', async () => {
   const { outstandings } = await import('../src/db/reports.js');
   const { b, id } = setup();
@@ -1497,7 +1524,7 @@ test('Double Entry payment / receipt / contra, and As Voucher sales / purchase',
   // a normal voucher has no mode
   const n = b.saveVoucher({ type: 'payment', date: d(2082, 6, 9), partyId: id.cash, lines: [{ ledgerId: id.rent, amount: R(10) }] });
   assert.equal(b.voucher(n).entry_mode, null);
-  assert.equal(SCHEMA_VERSION, 22);
+  assert.equal(SCHEMA_VERSION, 24);
 });
 
 test('Godown Summary: items, count and value per godown; a godown with stock cannot be deleted', () => {

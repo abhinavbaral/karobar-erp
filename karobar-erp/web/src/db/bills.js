@@ -16,7 +16,7 @@ import { BookError } from './errors.js';
 import { addDays } from '../lib/nepdate.js';
 
 export const OPENING_BILL = 'Opening balance';
-export const KINDS = { new: 'New Ref', agst: 'Agst Ref', onacc: 'On Account' };
+export const KINDS = { new: 'New Ref', agst: 'Agst Ref', onacc: 'On Account', adv: 'Advance' };
 
 const key = (s) => String(s || '').trim().toLowerCase();
 
@@ -73,8 +73,9 @@ export const BillMethods = {
       const amt = r.amount * sign;
       if (r.kind === 'onacc') { onAccount += amt; continue; }
       const b = touch(r.bill, r.date, r.due);
-      if (r.kind === 'new') {
+      if (r.kind === 'new' || r.kind === 'adv') { // an advance is a bill on the other side: paid ahead, settled by a later sale
         b.original += amt;
+        if (r.kind === 'adv') b.advance = true;
         if (!b.opened) { b.opened = true; b.date = r.date; b.due = r.due || r.date; } // a bill dates from its first New Ref
       }
       b.pending += amt;
@@ -171,9 +172,10 @@ export const BillMethods = {
         const left = b ? (increasing ? -b.pending : b.pending) : 0;
         if (left <= 0) throw new BookError(`${name}: there is no open ${increasing ? 'advance' : 'bill'} ${a.bill}.`);
         if (a.amount > left) throw new BookError(`${name}: ${a.bill} has only ${(left / 100).toFixed(2)} pending.`);
-      } else if (a.kind === 'new' && all.has(key(a.bill))) {
+      } else if ((a.kind === 'new' || a.kind === 'adv') && all.has(key(a.bill))) {
         throw new BookError(`${name}: a bill called ${a.bill} already exists. Use Agst Ref, or another name.`);
       }
+      if (a.kind === 'adv' && increasing) a.kind = 'new'; // an "advance" on a sale or purchase (some Tally data has it) is a new bill
       if (a.kind === 'new' && !a.due) a.due = addDays(date, this.ledger(ledgerId).credit_days || 0);
     }
     return allocs;

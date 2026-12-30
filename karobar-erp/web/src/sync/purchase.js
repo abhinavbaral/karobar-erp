@@ -4,7 +4,7 @@
 // and stock (numbers, locks after posting, L/C posts as real journals, stock in at landed rates, who may do what).
 import { sb } from './cloud.js';
 import { makeActions } from '@shared/store/store.jsx';
-import { journal, landed } from '@shared/store/calc.js';
+import { journal, landed, isClaim } from '@shared/store/calc.js';
 
 const must = ({ data, error }) => { if (error) throw new Error(error.message.replace(/^.*?ERROR:\s*/, '')); return data; };
 const Q = 1000;
@@ -58,7 +58,7 @@ export function injectPurchase(state, p, m) {
   const f = { item: m.item, partner: m.partner, godown: m.godown };
   const imports = p.imports.map((r) => ({ ...mapImport(r.data, f), id: r.id, no: r.no, cloud: true, _v: r.version }));
   const reqs = p.prs.map((r) => ({ ...mapRequest(r.data, f), id: r.id, no: r.no, cloud: true, _v: r.version, _kind: r.kind }));
-  const journals = p.jvs.filter((v) => v.meta && v.tag && !['entry', 'return'].includes(v.tag)).map((v) => ({
+  const journals = p.jvs.filter((v) => v.meta && v.tag && !['entry', 'return', 'claim'].includes(v.tag)).map((v) => ({
     id: 'cj-' + v.id, no: v.no, date: v.date, text: v.meta.text || '', lines: v.meta.lines || [], importId: v.source_id, kind: v.tag, cloud: true }));
   const localImports = state.imports.filter((i) => !i.cloud), maxNo = (rows, re) => Math.max(0, ...rows.map((r) => +(String(r.no).match(re)?.[1] || 0)));
   const returnNos = imports.flatMap((i) => (i.returns || []).map((r) => ({ no: r.no })));
@@ -68,7 +68,8 @@ export function injectPurchase(state, p, m) {
     purchaseRequests: reqs.filter((r) => r._kind === 'PRQ'),
     rfqs: reqs.filter((r) => r._kind === 'RFQ'),
     journals: [...(state.journals || []).filter((j) => !j.cloud && !(j.importId && localImports.some((i) => i.id === j.importId))), ...journals],
-    seq: { ...state.seq, IMP: maxNo(imports, /(\d+)/) + 1, PRQ: maxNo(reqs.filter((r) => r._kind === 'PRQ'), /(\d+)/) + 1, RFQ: maxNo(reqs.filter((r) => r._kind === 'RFQ'), /(\d+)/) + 1, PR: Math.max(state.seq.PR || 1, maxNo(returnNos, /PR-(\d+)/) + 1) },
+    seq: { ...state.seq, IMP: maxNo(imports, /(\d+)/) + 1, PRQ: maxNo(reqs.filter((r) => r._kind === 'PRQ'), /(\d+)/) + 1, RFQ: maxNo(reqs.filter((r) => r._kind === 'RFQ'), /(\d+)/) + 1, PR: Math.max(state.seq.PR || 1, maxNo(returnNos, /PR-(\d+)/) + 1),
+      CLM: Math.max(state.seq.CLM || 1, maxNo(returnNos, /CLM-(\d+)/) + 1) },
     purchaseCloud: true,
   };
 }
@@ -150,16 +151,20 @@ export function purchaseActions(cid, reload, ids) {
         }
         p.entry = { date: e.date, narration: `Purchase entry ${imp.no} · bill ${e.billNo}`, lines: paisaLines(row.lines, 'Inventory'), shown: row.lines, moves };
       }
-      const newRet = (imp.returns || []).filter((r) => !(before.returns || []).some((x) => x.no === r.no));
-      if (newRet.length) {
-        const r = newRet[0], row = journal(after).find((x) => x.ref === r.no), L = landed(s, before), gid = await ids.godownId(sx, imp.godown), moves = [];
-        for (const l of r.lines.filter((x) => x.reason !== 'Short received')) {
+      // a return (stock goes back, a debit note) and a shortage claim (no stock, a journal) post one by one
+      const rets = [];
+      for (const r of (imp.returns || []).filter((x) => !(before.returns || []).some((y) => y.no === x.no))) {
+        const row = journal(after).find((x) => x.ref === r.no), L = landed(s, before), gid = await ids.godownId(sx, imp.godown), moves = [], claim = isClaim(r);
+        if (!claim) for (const l of r.lines.filter((x) => x.reason !== 'Short received')) {
           const unit = L.rows.find((x) => x.itemId === l.itemId)?.unit || 0;
           moves.push({ item_id: await ids.itemId(sx, l.itemId), godown_id: gid, qty: -Math.round(l.qty * Q), rate: Math.round(unit * 100), amount: Math.round(l.qty * unit * 100) });
         }
-        p.ret = { ref: r.no, narration: `Purchase return ${r.no} against ${imp.no}${r.note ? ' · ' + r.note : ''}`, lines: paisaLines(row.lines, 'Inventory'), shown: row.lines, moves };
+        rets.push({ kind: claim ? 'claim' : 'return', ref: r.no, narration: `${claim ? 'Shortage claim' : 'Purchase return'} ${r.no} against ${imp.no}${r.note ? ' · ' + r.note : ''}`,
+          lines: paisaLines(row.lines, claim ? 'Shortage claim (supplier)' : 'Inventory'), shown: row.lines, moves });
       }
-      const res = await rpc('import_save', { p });
+      if (rets.length) p.ret = rets[0];
+      let res = await rpc('import_save', { p });
+      for (const ret of rets.slice(1)) res = await rpc('import_save', { p: { company: cid, id: imp.id, version: res.version, data: p.data, ret } });
       if (j && res.journal_no) message = (msg || '').replace(/JV-\d+/, res.journal_no);
     }
     // a journal reversed on an import that otherwise didn't change

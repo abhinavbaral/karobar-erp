@@ -5,7 +5,7 @@ import { VOUCHER_TYPES, isTrade } from './schema.js';
 import { addDays } from '../lib/nepdate.js';
 
 // Tally's bill types -> ours (an Advance is a bill of its own, settled later Agst Ref)
-const BILL_KIND = { 'new ref': 'new', advance: 'new', 'agst ref': 'agst', 'on account': 'onacc' };
+const BILL_KIND = { 'new ref': 'new', advance: 'adv', 'agst ref': 'agst', 'on account': 'onacc' };
 
 const key = (s) => String(s || '').trim().toLowerCase();
 

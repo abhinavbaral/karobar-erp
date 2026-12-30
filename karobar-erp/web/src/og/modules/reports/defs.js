@@ -1,6 +1,6 @@
 // Report catalogue in Zoho's categories. Each report: run(state, range) → { cols, rows, chart?, note?, total? }
 // or { na } when the demo has no data behind it. Columns: [label, key, type]; types: text, money, num, pct, date, days.
-import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, accType, isGross, settle, stockValue } from '@shared/store/calc.js'
+import { docTotals, lineNet, partnerMap, itemMap, aging, customerBalance, supplierBalance, landed, totalStock, journal, trialBalance, ACCOUNT_TYPE, accType, isGross, settle, stockValue, returnValue, isClaim } from '@shared/store/calc.js'
 import { sum, daysBetween, todayISO, addDays, fmtDate } from '@shared/lib/format.js'
 import { TOWNS } from '@shared/store/seed.js'
 import { godownList } from '@shared/store/stock.js'
@@ -216,7 +216,45 @@ const apOpen = s => s.imports.filter(i => i.stage === 'Received').map(i => ({ i,
 add('payables', 'AP Aging Summary', s => { const P = partnerMap(s), t = todayISO(); return { cols: [['Vendor', 'key'], ...BK.map(b => [b + ' days', b, 'money']), ['Total', 'tot', 'money']], rows: group(apOpen(s), x => P[x.i.supplierId].name, xs => { const o = Object.fromEntries(BK.map(b => [b, 0])); xs.forEach(x => { o[bucket(daysBetween(x.i.receivedOn, t))] += x.amt - x.paid }); return { ...o, tot: sum(xs, x => x.amt - x.paid) } }), total: true } })
 add('payables', 'AP Aging Details', s => { const P = partnerMap(s), t = todayISO(); return { cols: [['Import', 'no'], ['Vendor', 's'], ['Received', 'd', 'date'], ['Age', 'age', 'days'], ['Open', 'o', 'money']], rows: apOpen(s).map(x => ({ no: x.i.no, s: P[x.i.supplierId].name, d: x.i.receivedOn, age: daysBetween(x.i.receivedOn, t), o: x.amt - x.paid })), total: true } })
 add('payables', 'Bill Details', (s, r) => { const P = partnerMap(s); return { cols: [['Import', 'no'], ['Vendor', 's'], ['Received', 'd', 'date'], ['Goods', 'g', 'money'], ['Clearing costs', 'c', 'money'], ['Input VAT', 'v', 'money'], ['Landed total', 't', 'money']], rows: s.imports.filter(i => i.stage === 'Received' && inR(i.receivedOn, r)).map(i => { const L = landed(s, i); return { no: i.no, s: P[i.supplierId].name, d: i.receivedOn, g: L.goods, c: L.capitalised, v: L.vatPaid, t: L.total } }), total: true } })
-add('payables', 'Vendor Credit Details', na('No vendor credit notes recorded. Short-shipments and damaged-in-transit claims would go here.'))
+add('payables', 'Vendor Credit Details', s => { const P = partnerMap(s); return { cols: [['No.', 'no'], ['Type', 'type'], ['Vendor', 'v'], ['PO', 'po'], ['Date', 'd', 'date'], ['Pcs', 'pcs', 'num'], ['Value', 'val', 'money'], ['Status', 'st']], filterBy: 'type',
+  rows: s.imports.flatMap(i => (i.returns || []).map(r => ({ no: r.no, type: isClaim(r) ? 'Shortage claim' : 'Purchase return', v: P[i.supplierId]?.name, po: i.no, d: r.date, pcs: sum(r.lines, l => l.qty), val: returnValue(s, i, r), st: r.status, warn: r.status === 'Claimed' && daysBetween(r.date, todayISO()) > 30 }))).sort((a, b) => b.d.localeCompare(a.d)), total: true,
+  note: 'Purchase returns (goods sent back, stock out) and shortage claims (goods never received, no stock) are kept apart.' } })
+
+// ---------- bill by bill (Tally's bill-wise details): open bills, advances and on-account money ----------
+// In the cloud every invoice and purchase is a bill and every receipt, payment, credit note or claim is set against bills;
+// without the cloud the board matches receipts to invoices oldest first.
+function billRows(s) {
+  const P = partnerMap(s), t = todayISO()
+  if (s.cloudBills) return s.cloudBills.bills.map(b => ({ ...b, partner: P[b.partnerId]?.name || b.party }))
+  return custs(s).flatMap(c => settle(s, c.id).filter(x => x.open > 0.5).map(x => ({ partnerId: c.id, partner: c.name, type: 'Customer', bill: x.d.no, date: x.d.date, due: addDays(x.d.date, c.terms ?? 45), original: x.amt, open: x.open, advance: false })))
+    .concat(custs(s).map(c => ({ c, bal: customerBalance(s, c.id) })).filter(x => x.bal < -0.5).map(x => ({ partnerId: x.c.id, partner: x.c.name, type: 'Customer', bill: 'On Account', date: t, original: 0, open: x.bal, advance: true, onacc: true })))
+}
+add('receivables', 'Outstanding Bills (bill-wise)', s => {
+  const t = todayISO()
+  const rows = billRows(s).filter(b => !b.advance).map(b => { const od = b.due ? daysBetween(b.due, t) : 0; return { p: b.partner, type: b.type, bill: b.bill, date: b.date, due: b.due, od: od > 0 ? od : 0, amt: b.original, open: b.open, warn: od > 0 } })
+    .sort((a, b) => a.p.localeCompare(b.p) || String(a.date).localeCompare(String(b.date)))
+  return { cols: [['Party', 'p'], ['Type', 'type'], ['Bill', 'bill'], ['Bill date', 'date', 'date'], ['Due', 'due', 'date'], ['Overdue', 'od', 'days'], ['Bill amount', 'amt', 'money'], ['Pending', 'open', 'money']], rows, total: true, filterBy: 'type',
+    note: s.cloudBills ? 'Every sale and purchase is a bill; receipts, payments, credit notes and claims are set against them. Due = bill date + the party\'s credit days. Red rows are past due.' : 'Receipts are matched to invoices oldest first. Due = invoice date + the customer\'s payment terms.' }
+})
+add('receivables', 'Advances & On Account (not set against a bill)', s => {
+  const t = todayISO(), list = billRows(s).filter(b => b.advance).map(b => ({ p: b.partner, type: b.type, ref: b.onacc ? 'On Account' : b.bill, date: b.date, age: daysBetween(b.date, t), amt: -b.open }))
+  const oa = (s.cloudBills?.onAccount || []).map(o => ({ p: partnerMap(s)[o.partnerId]?.name || o.party, type: o.type, ref: 'On Account', date: o.lastDate, age: daysBetween(o.lastDate, t), amt: o.amount }))
+  const rows = [...list, ...oa].filter(x => x.amt > 0.5).map(x => ({ ...x, warn: x.age > 60 })).sort((a, b) => b.amt - a.amt)
+  return { cols: [['Party', 'p'], ['Type', 'type'], ['Advance / reference', 'ref'], ['Last date', 'date', 'date'], ['Age', 'age', 'days'], ['Not adjusted', 'amt', 'money']], rows, total: true, filterBy: 'type',
+    note: 'Money received from a customer (or paid to a vendor) that is not set against any bill yet: a named advance, or a receipt left On Account. Set it against a bill from Customers → bills, so the bill-wise outstanding is right.' }
+})
+// ordered vs received, per import and part: what is short, what is claimed from the vendor, what is not claimed yet
+add('payables', 'Short Supply Report', s => {
+  const P = partnerMap(s), I = itemMap(s)
+  const rows = s.imports.filter(i => i.entry).flatMap(i => i.lines.map(l => {
+    const got = i.entry.received?.[l.itemId] ?? l.qty, short = Math.max(0, l.qty - got)
+    const claimed = sum((i.returns || []).flatMap(r => r.lines).filter(x => x.itemId === l.itemId && x.reason === 'Short received'), x => x.qty)
+    const rate = l.inrRate * (+i.inrRate || s.company.inrRate)
+    return { po: i.no, v: P[i.supplierId]?.name, d: i.entry.date, part: I[l.itemId]?.code, name: I[l.itemId]?.name, ord: l.qty, got, short, claimed, un: Math.max(0, short - claimed), unv: Math.max(0, short - claimed) * rate, warn: short - claimed > 0 }
+  })).filter(x => x.short > 0).sort((a, b) => b.unv - a.unv)
+  return { cols: [['PO', 'po'], ['Vendor', 'v'], ['Received on', 'd', 'date'], ['Part no.', 'part'], ['Description', 'name'], ['Ordered', 'ord', 'num'], ['Received', 'got', 'num'], ['Short', 'short', 'num'], ['Claimed', 'claimed', 'num'], ['Not claimed', 'un', 'num'], ['Not claimed (Rs)', 'unv', 'money']], rows, total: true, filterBy: 'v',
+    note: 'Ordered is the purchase order quantity; received is what the purchase entry took into stock. Red rows still have short parts not claimed from the vendor — raise a shortage claim in step 8 of the purchase order.' }
+})
 add('payables', 'Payments Made', (s, r) => { const P = partnerMap(s); return { cols: [['Voucher', 'no'], ['Date', 'date', 'date'], ['Vendor', 's'], ['Mode', 'm'], ['Reference', 'ref'], ['Amount', 'a', 'money']], rows: s.payments.filter(p => p.kind === 'out' && inR(p.date, r)).map(p => ({ no: p.no, date: p.date, s: P[p.partnerId]?.name, m: p.mode, ref: p.ref, a: p.amount })), total: true } })
 add('payables', 'Refund History', na('No vendor refunds recorded.'))
 add('payables', 'Purchase Order Details', (s, r) => { const P = partnerMap(s); return { cols: [['Import', 'no'], ['Date', 'date', 'date'], ['Vendor', 's'], ['Stage', 'st'], ['LC', 'lc'], ['₹ value', 'inr', 'num'], ['NPR value', 'npr', 'money']], rows: s.imports.filter(i => inR(i.date, r)).map(i => ({ no: i.no, date: i.date, s: P[i.supplierId].name, st: i.stage, lc: i.lc.status, inr: i.lc.amountInr, npr: i.lc.amountInr * s.company.inrRate })), total: true } })

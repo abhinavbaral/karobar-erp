@@ -38,8 +38,29 @@ export async function loadSales(cid) {
     // the stock view has no id column: it pages by item, then godown (a failed read here showed every part as 0 on the board)
     all('stock_on_hand', 'item_id,godown_id,qty', cid, (q) => q.neq('qty', 0).order('item_id'), 'godown_id'),
   ]);
-  const [purchase, money] = await Promise.all([loadPurchase(cid), loadMoney(cid)]);
-  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase, money };
+  const [purchase, money, bills] = await Promise.all([loadPurchase(cid), loadMoney(cid), loadBills(cid)]);
+  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase, money, bills };
+}
+
+// bill by bill (0017): open bills and advances, and money left On Account. null before 0017 is run.
+async function loadBills(cid) {
+  try {
+    const [bills, onAcc] = await Promise.all([
+      all('bill_outstanding', 'ledger_id,ledger,party_kind,bill,bill_date,due,voucher_no,original,pending,advance', cid, (q) => q.order('ledger_id'), 'bill'),
+      all('bill_on_account', 'ledger_id,ledger,party_kind,amount,last_date', cid, (q) => q, 'ledger_id'),
+    ]);
+    return { bills, onAcc };
+  } catch { return null; }
+}
+/** cloud bills in the board's terms: rupees; open > 0 is still to be paid (by them or by us), < 0 is paid ahead */
+function mapBills(c, m) {
+  if (!c) return null;
+  const side = (k) => (k === 'vendor' ? -1 : 1), type = (k) => (k === 'vendor' ? 'Vendor' : 'Customer');
+  return {
+    bills: c.bills.map((b) => ({ partnerId: m.partner(b.ledger_id), ledgerId: b.ledger_id, party: b.ledger, type: type(b.party_kind), bill: b.bill, date: b.bill_date, due: b.due || null,
+      no: b.voucher_no, original: side(b.party_kind) * Number(b.original) / 100, open: side(b.party_kind) * Number(b.pending) / 100, advance: !!b.advance })),
+    onAccount: c.onAcc.map((o) => ({ partnerId: m.partner(o.ledger_id), ledgerId: o.ledger_id, party: o.ledger, type: type(o.party_kind), amount: -side(o.party_kind) * Number(o.amount) / 100, lastDate: o.last_date })),
+  };
 }
 
 /** id maps between the board's data and the cloud's, both ways */
@@ -138,6 +159,7 @@ export function inject(state, c, userId) {
     notifyOn: s.notify_on || state.notifyOn,
     company: { ...state.company, ownerDiscount: s.discount_limit != null ? Number(s.discount_limit) : state.company.ownerDiscount },
     salesCloud: true,
+    cloudBills: mapBills(c.bills, m) || undefined,
     ...purch,
     ...money,
     seq: { ...state.seq, ...(purch.seq || {}), ...(money.seq || {}) },
@@ -149,6 +171,8 @@ export function inject(state, c, userId) {
 export function stripCloud(state) {
   if (!state?.salesCloud) return state;
   // the same every time for the same business data, so a refresh of the sales never counts as a change to save
+  const { cloudBills, ...rest } = state;
+  state = rest;
   return { ...state, docs: state.docs.filter((d) => !d.cloud), stockReqs: (state.stockReqs || []).filter((q) => !q.cloud),
     notifications: (state.notifications || []).filter((n) => !n.cloud), payments: (state.payments || []).filter((x) => !x.cloud),
     items: state.items.filter((i) => !i.cloudMade).map((i) => ({ ...i, stock: {} })),
@@ -207,6 +231,11 @@ export function cloudActions(cid, reload) {
   return {
     ...purchaseActions(cid, reload, { itemId, ledgerId, godownId }),
     ...moneyActions(cid, reload, { ledgerId, salesmanCloudId: salesmanId }),
+    // set an advance (from: its name) or money On Account (from: '') against an open bill
+    adjustBills: async ({ state: s }, { partnerId, from, to, amount }) => {
+      const r = await rpc('adjust_bills', { p: { company: cid, ledger: await ledgerId(s, partnerId), from: from || '', to, amount: +amount } });
+      return done(`${r.no}: ${from || 'On Account'} set against ${to}`);
+    },
     saveDoc: async ({ state: s }, doc) => {
       if (!doc.partnerId) throw new Error('Pick a customer first');
       if (!doc.lines.length) throw new Error('Add at least one item');

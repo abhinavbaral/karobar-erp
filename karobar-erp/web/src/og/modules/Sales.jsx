@@ -6,7 +6,7 @@ import { sendTarget } from '@shared/store/route.js'
 import { StockReqCard } from './StockFlow.jsx'
 import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '@shared/store/store.jsx'
-import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging } from '@shared/store/calc.js'
+import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging, overdueBills } from '@shared/store/calc.js'
 import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '@shared/lib/format.js'
 import { Btn, Badge, Drawer, Field, Search, Steps, Empty, Tabs } from '../components/ui.jsx'
 import { godownList, mainGodown, godownName, unitOf } from '@shared/store/stock.js'
@@ -394,6 +394,7 @@ function DocEditor({ doc: init, onClose }) {
         <div className="seg" role="group" aria-label="Credit or cash sale">{[['credit', 'Credit'], ['cash', 'Cash']].map(([k, l]) => <button key={k} type="button" className={(doc.payMode || 'credit') === k ? 'on' : ''} onClick={() => set({ payMode: k })}>{l}</button>)}</div>
       </Field>}
     </div>
+    {cust?.creditCheck && doc.payMode !== 'cash' && (() => { const od = overdueBills(s, cust); return od.length > 0 && <p className="notice small">{cust.name} has {od.length} bill{od.length === 1 ? '' : 's'} past {cust.terms ?? 45} credit days ({od.slice(0, 3).map(b => `${b.bill} ${b.late} d`).join(', ')}{od.length > 3 ? '…' : ''}) — this order goes to the owner.</p> })()}
     {cust && !cust.creditLimit && <div className="credit"><span>Balance <b>{rs(bal)}</b></span><span className="muted">No credit limit set for this customer</span></div>}
     {cust && cust.creditLimit > 0 && doc.payMode !== 'cash' && <div className="credit">
       <span>Balance <b>{rs(bal)}</b></span><span>Limit <b>{rs(cust.creditLimit)}</b></span>

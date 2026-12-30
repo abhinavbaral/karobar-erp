@@ -515,7 +515,7 @@ export class Book {
    * billwise / credit_days / check_credit: Tally's "maintain balances bill-by-bill", "default credit period"
    * and "check for credit days during voucher entry". A new party ledger keeps bills by default.
    */
-  saveLedger({ id, name, group_id, opening = 0, pan = '', address = '', phone = '', billwise, credit_days, check_credit, country, active }) {
+  saveLedger({ id, name, group_id, opening = 0, pan = '', address = '', phone = '', billwise, credit_days, check_credit, country, active, province, mailing_name }) {
     this.require(id ? 'ledger.alter' : 'ledger.create');
     name = String(name || '').trim();
     if (!name) throw new BookError('Ledger name is required.');
@@ -539,12 +539,14 @@ export class Book {
       const bal = this.balanceOf(id, '9999-12-31') - before.opening + opening;
       if (bal) throw new BookError(`${name} still has a balance of ${money(Math.abs(bal))} ${bal > 0 ? 'Dr' : 'Cr'}. Clear it first, then mark it not in use.`);
     }
-    const row = { name, group_id: Number(group_id), opening, pan, address, phone, billwise: bw ? 1 : 0, credit_days: days, check_credit: check ? 1 : 0, country: ctry, active: inUse ? 1 : 0 };
+    const prov = String(province ?? before?.province ?? '').trim().slice(0, 60);
+    const mail = String(mailing_name ?? before?.mailing_name ?? '').trim().slice(0, 120);
+    const row = { name, group_id: Number(group_id), opening, pan, address, phone, billwise: bw ? 1 : 0, credit_days: days, check_credit: check ? 1 : 0, country: ctry, active: inUse ? 1 : 0, province: prov, mailing_name: mail };
     return this.tx(() => {
       if (id) {
         if (before.system && before.group_id !== row.group_id) throw new BookError('Built-in ledgers cannot move to another group.');
-        this.run('UPDATE ledgers SET name=?, group_id=?, opening=?, pan=?, address=?, phone=?, billwise=?, credit_days=?, check_credit=?, country=?, active=? WHERE id=?', [
-          name, row.group_id, opening, pan, address, phone, row.billwise, days, row.check_credit, ctry, row.active, id,
+        this.run('UPDATE ledgers SET name=?, group_id=?, opening=?, pan=?, address=?, phone=?, billwise=?, credit_days=?, check_credit=?, country=?, active=?, province=?, mailing_name=? WHERE id=?', [
+          name, row.group_id, opening, pan, address, phone, row.billwise, days, row.check_credit, ctry, row.active, prov, mail, id,
         ]);
         // switched on: rebuild its bills from history; switched off: its bills go
         if (row.billwise && !before.billwise) this.rebuildBills(id);
@@ -552,8 +554,8 @@ export class Book {
         this.audit('update', 'ledger', id, before, row);
         return id;
       }
-      const nid = this.run('INSERT INTO ledgers (name, group_id, opening, pan, address, phone, billwise, credit_days, check_credit, country) VALUES (?,?,?,?,?,?,?,?,?,?)', [
-        name, row.group_id, opening, pan, address, phone, row.billwise, days, row.check_credit, ctry,
+      const nid = this.run('INSERT INTO ledgers (name, group_id, opening, pan, address, phone, billwise, credit_days, check_credit, country, province, mailing_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', [
+        name, row.group_id, opening, pan, address, phone, row.billwise, days, row.check_credit, ctry, prov, mail,
       ]);
       this.audit('create', 'ledger', nid, null, row);
       return nid;
@@ -1126,7 +1128,7 @@ export class Book {
     const settled = this.get(
       `SELECT COUNT(DISTINCT o.voucher_id) AS n FROM bill_allocs mine JOIN bill_allocs o
        ON o.ledger_id = mine.ledger_id AND lower(o.bill) = lower(mine.bill) AND o.voucher_id != mine.voucher_id AND o.kind = 'agst'
-       WHERE mine.voucher_id = ? AND mine.kind = 'new'`, [id]).n;
+       WHERE mine.voucher_id = ? AND mine.kind IN ('new','adv')`, [id]).n;
     if (settled) return `Its bill is settled by ${settled} other voucher${settled === 1 ? '' : 's'}. Cancel it instead, or delete ${settled === 1 ? 'that' : 'those'} first.`;
     return null;
   }

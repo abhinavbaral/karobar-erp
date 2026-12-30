@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '@shared/store/store.jsx'
-import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, withCustomsDuty, CUSTOMS_VAT, CUSTOMS_DUTY, isInputVat, isFixedCost, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, receivedValue, supplierBalance } from '@shared/store/calc.js'
+import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, withCustomsDuty, CUSTOMS_VAT, CUSTOMS_DUTY, isInputVat, isFixedCost, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, isClaim, receivedValue, supplierBalance } from '@shared/store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '@shared/lib/format.js'
 import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
 import { godownList, godownName, mainGodown } from '@shared/store/stock.js'
@@ -59,7 +59,8 @@ export default function Purchasing() {
   const exposure = sum(active.filter(i => ['Opened', 'Amended'].includes(i.lc.status)), i => i.lc.amountInr * (i.inrRate || s.company.inrRate))
   const loans = s.imports.filter(i => i.lc.loanAmt && i.lc.status !== 'Retired')
   const soon = active.filter(i => i.lc.expiry && i.lc.mode !== 'TT' && daysBetween(today, i.lc.expiry) < 30)
-  const openClaims = s.imports.flatMap(i => (i.returns || []).filter(r => r.status === 'Claimed').map(r => returnValue(s, i, r)))
+  const openRets = s.imports.flatMap(i => (i.returns || []).filter(r => r.status === 'Claimed').map(r => ({ v: returnValue(s, i, r), claim: isClaim(r) })))
+  const openClaims = openRets.map(x => x.v), nClaim = openRets.filter(x => x.claim).length
 
   return <div className="page">
     <div className="ph">
@@ -70,7 +71,7 @@ export default function Purchasing() {
       <Stat label="Open purchase orders" value={active.length} sub={short(sum(active, i => landed(s, i).goods)) + ' goods value · details'} onClick={() => setDetail('po')} />
       <Stat label="Open L/C exposure" value={short(exposure)} sub={(soon.length ? `${soon.length} expiring within 30 days` : 'none expiring soon') + ' · details'} tone={soon.length ? 'down' : ''} onClick={() => setDetail('lc')} />
       <Stat label="TR / import loans" value={short(sum(loans, i => i.lc.loanAmt))} sub={`≈ ${short(sum(loans, i => i.lc.loanAmt * i.lc.interest / 1200))} interest a month · details`} onClick={() => setDetail('loan')} />
-      <Stat label="Open vendor claims" value={short(sum(openClaims))} sub={`${openClaims.length} return${openClaims.length === 1 ? '' : 's'} not yet settled · details`} onClick={() => setClaims(true)} />
+      <Stat label="Open vendor claims" value={short(sum(openClaims))} sub={`${nClaim} shortage claim${nClaim === 1 ? '' : 's'}, ${openClaims.length - nClaim} return${openClaims.length - nClaim === 1 ? '' : 's'} not settled · details`} onClick={() => setClaims(true)} />
     </div>
     <div className="filters"><Search value={q} onChange={setQ} placeholder="PO, vendor, PI or L/C number" /></div>
     <Tabs value={tab} onChange={setTab} tabs={[['active', 'Active', active.length], ['done', 'Received', s.imports.length - active.length], ['all', 'All']]} />
@@ -905,7 +906,7 @@ function StepClose({ imp, next }) {
   </Card>
 }
 
-// 8 · Purchase return / vendor claim
+// 8 · Purchase return (goods sent back: PR, stock out) / shortage claim (goods never came: CLM, no stock)
 function StepReturn({ imp }) {
   const { state: s, actions } = useStore(), can = useCan('ret')
   const L = landed(s, imp), I = itemMap(s), rate = L.rate
@@ -914,16 +915,18 @@ function StepReturn({ imp }) {
   const done = (id, short) => sum(imp.returns.flatMap(x => x.lines).filter(x => x.itemId === id && (short ? x.reason === 'Short received' : x.reason !== 'Short received')), x => x.qty)
   const avail = l => { if (l.reason === 'None') return 0; const ord = imp.lines.find(x => x.itemId === l.itemId).qty, got = imp.entry.received[l.itemId] ?? ord; return l.reason === 'Short received' ? ord - got - done(l.itemId, true) : got - done(l.itemId, false) }
   const value = sum(r.lines, l => l.qty * imp.lines.find(x => x.itemId === l.itemId).inrRate * rate)
-  return <Card title="8 · Purchase return" action={<Badge tone={imp.returns.length ? 'info' : 'mute'}>{imp.returns.length ? imp.returns.length + ' posted' : 'None'}</Badge>}>
+  const nShort = r.lines.filter(l => l.qty > 0 && l.reason === 'Short received').length, nBack = r.lines.filter(l => l.qty > 0 && l.reason !== 'Short received').length
+  return <Card title="8 · Purchase return / shortage claim" action={<Badge tone={imp.returns.length ? 'info' : 'mute'}>{imp.returns.length ? imp.returns.length + ' posted' : 'None'}</Badge>}>
     {imp.returns.length > 0 && <div className="scroll"><table className="tbl">
-      <thead><tr><th>Debit note</th><th>Date</th><th>Parts</th><th className="r">Claim value</th><th>Status</th><th></th></tr></thead>
-      <tbody>{imp.returns.map(x => <tr key={x.no}><td><b>{x.no}</b></td><td>{fmtDate(x.date)}</td>
+      <thead><tr><th>No.</th><th>Type</th><th>Date</th><th>Parts</th><th className="r">Value</th><th>Status</th><th></th></tr></thead>
+      <tbody>{imp.returns.map(x => <tr key={x.no}><td><b>{x.no}</b></td><td>{isClaim(x) ? <Badge tone="info">Shortage claim</Badge> : <Badge tone="mute">Return</Badge>}</td><td>{fmtDate(x.date)}</td>
         <td>{x.lines.map(l => `${l.qty} × ${I[l.itemId]?.code} (${l.reason.toLowerCase()})`).join(', ')}{x.note && <><br /><small className="muted">{x.note}</small></>}</td>
         <td className="r">{rs(returnValue(s, imp, x))}</td><td><Badge tone={x.status === 'Settled' ? 'ok' : 'warn'}>{x.status}</Badge></td>
         <td>{x.status === 'Claimed' && can && <Btn className="sm" onClick={() => actions.settleReturn(imp.id, x.no)}>Mark settled</Btn>}</td></tr>)}</tbody>
     </table></div>}
     {can ? <>
       <h4>New return or claim</h4>
+      <p className="muted small">Goods sent back post a <b>purchase return</b> (PR: stock goes out, a debit note). Parts marked <b>Short received</b> never came, so they post a separate <b>shortage claim</b> (CLM: no stock moves).</p>
       <div className="scroll"><table className="tbl lines">
         <thead><tr><th>Part</th><th>Reason</th><th className="r">Can return</th><th className="r">Qty</th><th className="r">Claim value</th></tr></thead>
         <tbody>{r.lines.map((l, k) => { const a = Math.max(0, avail(l)), it = I[l.itemId]; return <tr key={l.itemId}>
@@ -934,7 +937,7 @@ function StepReturn({ imp }) {
           <td className="r">{rs(l.qty * imp.lines.find(x => x.itemId === l.itemId).inrRate * rate)}</td></tr> })}</tbody>
       </table></div>
       <Field label="Note to vendor"><input value={r.note} onChange={e => setR({ ...r, note: e.target.value })} placeholder="Photos sent on WhatsApp, LR no. of return lorry…" /></Field>
-      <div className="endbar"><span className="tot">Vendor bill reduced by <b>{rs(value)}</b></span><Btn kind="primary" disabled={!value} onClick={() => { if (actions.postReturn(imp.id, r)) setR(blank()) }}>Post return</Btn></div>
+      <div className="endbar"><span className="tot">Vendor bill reduced by <b>{rs(value)}</b></span><Btn kind="primary" disabled={!value} onClick={() => { if (actions.postReturn(imp.id, r)) setR(blank()) }}>{nShort && nBack ? 'Post return and claim' : nShort ? 'Post shortage claim' : 'Post return'}</Btn></div>
     </> : !imp.returns.length && <Empty>No returns on this purchase order.</Empty>}
   </Card>
 }
@@ -942,10 +945,12 @@ function StepReturn({ imp }) {
 // Open vendor claims tile → every purchase return / debit note, by vendor
 function SupplierClaims({ onClose, onOpen }) {
   const { state: s, actions } = useStore(), can = useCan('ret')
-  const [show, setShow] = useState('Claimed'), [adding, setAdding] = useState(null)
+  const [show, setShow] = useState('Claimed'), [adding, setAdding] = useState(null), [type, setType] = useState('all')
   const P = partnerMap(s), I = itemMap(s), today = todayISO()
-  const all = s.imports.flatMap(imp => (imp.returns || []).map(r => ({ imp, r, value: returnValue(s, imp, r), days: daysBetween(r.date, r.settledOn || today), pcs: sum(r.lines, l => l.qty) })))
+  const every = s.imports.flatMap(imp => (imp.returns || []).map(r => ({ imp, r, claim: isClaim(r), value: returnValue(s, imp, r), days: daysBetween(r.date, r.settledOn || today), pcs: sum(r.lines, l => l.qty) })))
+  const all = every.filter(x => type === 'all' || (type === 'claim') === x.claim)
   const rows = all.filter(x => show === 'all' || x.r.status === show)
+  const openOf = c => every.filter(x => x.r.status === 'Claimed' && x.claim === c)
   const groups = [...new Set(rows.map(x => x.imp.supplierId))].map(id => ({ id, rs: rows.filter(x => x.imp.supplierId === id).sort((a, b) => b.days - a.days) }))
     .sort((a, b) => sum(b.rs, x => x.value) - sum(a.rs, x => x.value))
   const open = all.filter(x => x.r.status === 'Claimed'), old = open.filter(x => x.days > 30)
@@ -953,7 +958,7 @@ function SupplierClaims({ onClose, onOpen }) {
 
   const received = s.imports.filter(i => i.entry).sort((a, b) => (b.entry.date || '').localeCompare(a.entry.date || ''))
   const addImp = adding && s.imports.find(i => i.id === adding)
-  return <Drawer wide title={`Vendor claims · ${open.length} open`} sub={`${rs2(sum(open, x => x.value))} to recover from vendors`} onClose={onClose}>
+  return <Drawer wide title={`Vendor claims & returns · ${open.length} open`} sub={`${rs2(sum(open, x => x.value))} to recover from vendors`} onClose={onClose}>
     {can && <div className="sendto"><b>New claim</b>
       <select value={adding || ''} onChange={e => setAdding(e.target.value || null)} aria-label="Claim against purchase order">
         <option value="">Choose the purchase order…</option>
@@ -963,18 +968,20 @@ function SupplierClaims({ onClose, onOpen }) {
     </div>}
     {addImp && <StepReturn imp={addImp} />}
     <div className="stats">
-      <div className="stat"><span className="lab">Open claims</span><b>{rs(sum(open, x => x.value))}</b><small>{open.length} debit notes · {sum(open, x => x.pcs)} pcs</small></div>
+      <div className="stat"><span className="lab">Open shortage claims</span><b>{rs(sum(openOf(true), x => x.value))}</b><small>{openOf(true).length} claims · {sum(openOf(true), x => x.pcs)} pcs never received</small></div>
+      <div className="stat"><span className="lab">Open purchase returns</span><b>{rs(sum(openOf(false), x => x.value))}</b><small>{openOf(false).length} debit notes · {sum(openOf(false), x => x.pcs)} pcs sent back</small></div>
       <div className="stat"><span className="lab">Open over 30 days</span><b>{old.length}</b><small>{rs(sum(old, x => x.value))}</small></div>
       <div className="stat"><span className="lab">Settled so far</span><b>{rs(sum(all.filter(x => x.r.status === 'Settled'), x => x.value))}</b><small>{all.filter(x => x.r.status === 'Settled').length} debit notes</small></div>
     </div>
     {reasons.length > 0 && <p className="small"><b>Open by reason:</b> {reasons.map(([k, v]) => `${k} ${rs(v)}`).join(' · ')}</p>}
+    <div className="chips">{[['all', 'Returns and claims'], ['claim', 'Shortage claims'], ['return', 'Purchase returns']].map(([k, l]) => <button key={k} className={type === k ? 'on' : ''} onClick={() => setType(k)}>{l}</button>)}</div>
     <div className="chips">{[['Claimed', 'Open'], ['Settled', 'Settled'], ['all', 'All']].map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>{l}</button>)}</div>
     <div className="scroll"><table className="tbl">
-      <thead><tr><th>Debit note</th><th>PO</th><th>Date</th><th>Parts returned / short</th><th className="r">Days</th><th>Status</th><th className="r">Claim value</th><th></th></tr></thead>
+      <thead><tr><th>No.</th><th>PO</th><th>Date</th><th>Parts returned / short</th><th className="r">Days</th><th>Status</th><th className="r">Claim value</th><th></th></tr></thead>
       {groups.map(g => <tbody key={g.id}>
         <tr className="strong"><td colSpan="6">{P[g.id]?.name || 'Vendor'} <span className="muted">· {g.rs.length}</span></td><td className="r">{rs2(sum(g.rs, x => x.value))}</td><td /></tr>
-        {g.rs.map(({ imp, r, value, days }) => <tr key={imp.id + r.no}>
-          <td><b>{r.no}</b></td>
+        {g.rs.map(({ imp, r, value, days, claim }) => <tr key={imp.id + r.no}>
+          <td><b>{r.no}</b><br /><small className="muted">{claim ? 'Shortage claim' : 'Purchase return'}</small></td>
           <td className="nowrap"><button className="link" onClick={() => onOpen(imp.id)}>{impTitle(imp)}</button>{byLC(imp) && <small className="muted"> {imp.no}</small>}</td>
           <td className="nowrap">{fmtDate(r.date)}</td>
           <td>{r.lines.map(l => <div key={l.itemId + l.reason}>{l.qty} × <b>{I[l.itemId]?.code}</b> {I[l.itemId]?.name} <small className="muted">· {l.reason.toLowerCase()}</small></div>)}{r.note && <small className="muted">{r.note}</small>}</td>

@@ -8,7 +8,11 @@ import { rs, short, fmtDate, sum, todayISO } from '@shared/lib/format.js'
 import { Btn, Drawer, Search, Stat, Badge, Bars, Empty, Tabs } from '../components/ui.jsx'
 import { WhatsAppPanel, lastReminder, ago } from '../components/WhatsApp.jsx'
 import { takeKept } from '../lib/intent.js'
+
 import { parseLatLng, gmapsPlace, latLngOf } from '../lib/geo.js'
+import { PartyBills } from '../components/Bills.jsx'
+
+const PROVINCES = ['Koshi', 'Madhesh', 'Bagmati', 'Gandaki', 'Lumbini', 'Karnali', 'Sudurpashchim']
 
 // area = the sales region whose towns include the customer's town
 export const areaOf = (s, p) => (s.regions || []).find(r => r.towns.includes(p.town))
@@ -76,6 +80,7 @@ function Statement({ id, onClose, onEdit }) {
     <p className="row">{onEdit && <Btn onClick={() => onEdit(p)}>Edit customer</Btn>}<a className="maplink" href={gmapsPlace(latLngOf(s, p), p.name + ' ' + p.town)} target="_blank" rel="noreferrer">Open in Google Maps ↗</a></p>
     <div className="stats"><Stat label="Outstanding" value={rs(run)} /><Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'Not set'} /><Stat label="Over 60 days" value={rs(ag['61-90'] + ag['90+'])} tone={ag['61-90'] + ag['90+'] ? 'down' : ''} /></div>
     <Bars rows={B.map(k => ({ label: BL[k], value: ag[k] }))} fmt={rs} accent />
+    <PartyBills partnerId={id} />
     {orders.length > 0 && <p>Open orders: {orders.map(o => <span key={o.id}> <b>{o.no}</b> <Badge>{o.status}</Badge></span>)}</p>}
     <h4>WhatsApp</h4>
     <WhatsAppPanel partner={p} />
@@ -150,7 +155,9 @@ export function CustomerForm({ cust, onDone, backLabel = 'Customers' }) {
       <Row label="Station"><select value={f.stationPinned ? f.stationId || '' : ''} onChange={e => setF(x => ({ ...x, stationId: e.target.value, stationPinned: !!e.target.value }))} aria-label="Station"><option value="">{'From the town' + (stationOf(s, { town: f.billing.city }) ? ' — ' + stationOf(s, { town: f.billing.city }).name : '')}</option>{(s.stations || []).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Row>
       <Row label="Salesman"><select value={f.salesmanId} onChange={e => set('salesmanId', e.target.value)} aria-label="Salesman"><option value="">Unassigned</option>{salesmen(s).map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Row>
       <Row label="Credit limit"><div className="prefix"><span>NPR</span><input type="number" min="0" value={f.creditLimit} onChange={e => set('creditLimit', e.target.value)} aria-label="Credit limit" placeholder="Orders above this need owner approval" /></div></Row>
-      <Row label="Credit days"><input type="number" min="0" value={f.terms} onChange={e => set('terms', e.target.value)} aria-label="Credit days" /></Row>
+      <Row label="Credit days"><input type="number" min="0" value={f.terms} onChange={e => set('terms', e.target.value)} aria-label="Credit days" />
+        <label className="tog"><input type="checkbox" checked={!!f.creditCheck} onChange={e => set('creditCheck', e.target.checked)} />Send new orders to the owner when bills are past these credit days</label></Row>
+      <Row label="Province"><select value={f.province || ''} onChange={e => set('province', e.target.value)} aria-label="Province"><option value="">—</option>{PROVINCES.map(x => <option key={x}>{x}</option>)}</select></Row>
       <Row label="Opening balance"><div className="prefix"><span>NPR</span><input type="number" min="0" value={f.opening} onChange={e => set('opening', e.target.value)} aria-label="Opening balance" placeholder="What they already owe you" /></div></Row>
       {cust && <Row label="Status"><label className="tog"><input type="checkbox" checked={f.active !== false} onChange={e => set('active', e.target.checked)} />Active customer</label></Row>}
     </section>}

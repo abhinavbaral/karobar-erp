@@ -630,3 +630,8 @@ table.copy-list tr.edited { background: #fbf8ec; }
 .hit-table .hit-change.dr { color: #17643b; }
 .hit-table .hit-change.cr { color: #8a2b1c; }
 .err-text { color: var(--bad, #b42318); }
+/* a two- or three-way choice (On Account / Advance) */
+.seg { display: inline-flex; border: 1px solid var(--line, #d0d5dd); border-radius: 8px; overflow: hidden; margin-top: 4px; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; font: inherit; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line, #d0d5dd); }
+.seg button.on { background: var(--accent, #0b2d6b); color: #fff; }

@@ -90,7 +90,7 @@ export const MirrorMethods = {
       };
 
       const byV = (rows) => { const out = new Map(); rows.forEach((r) => { if (!out.has(r.voucher_id)) out.set(r.voucher_id, []); out.get(r.voucher_id).push(r); }); return out; };
-      const E = byV(c.entries), M = byV(c.moves);
+      const E = byV(c.entries), M = byV(c.moves), B = byV(c.bills || []);
       let n = 0;
       for (const v of c.vouchers) {
         const types = this.get('SELECT 1 FROM voucher_types WHERE base = ? LIMIT 1', [v.base]);
@@ -108,6 +108,10 @@ export const MirrorMethods = {
             [v.narration, v.ref && !String(v.narration || '').includes(v.ref) ? v.ref : ''].filter(Boolean).join(' · '),
             v.party_ledger_id ? ledgerId(v.party_ledger_id) : null, v.no, taxable, vat, total, v.cancelled ? 1 : 0, CLOUD_KEY + v.id]);
         es.forEach((e, k) => { const lid = ledgerId(e.ledger_id); if (lid) this.db.run('INSERT INTO entries (voucher_id, ledger_id, amount, line, role) VALUES (?,?,?,?,?)', [vid, lid, +e.amount, k, e.role === 'party' ? 'party' : e.role === 'vat' ? 'vat' : 'line']); });
+        // the cloud's bill-wise details; a cloud settlement of its "Opening balance" shows here On Account,
+        // because the books keep their own opening bills under their own names
+        (B.get(v.id) || []).forEach((b) => { const lid = ledgerId(b.ledger_id); if (lid && +b.amount) this.db.run('INSERT INTO bill_allocs (voucher_id, ledger_id, kind, bill, amount, due) VALUES (?,?,?,?,?,?)',
+          b.kind === 'agst' && b.bill === 'Opening balance' ? [vid, lid, 'onacc', '', +b.amount, null] : [vid, lid, b.kind, b.bill, +b.amount, b.kind === 'new' ? b.due : null]); });
         ms.forEach((x, k) => { const iid = itemId(x.item_id); if (iid) this.db.run('INSERT INTO stock_moves (voucher_id, item_id, godown_id, qty, rate, amount, line) VALUES (?,?,?,?,?,?,?)', [vid, iid, godownId(x.godown_id), +x.qty, +x.rate, +x.amount, k]); });
         n++;
       }

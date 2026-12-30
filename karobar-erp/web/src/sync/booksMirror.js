@@ -23,6 +23,8 @@ export async function loadCloudBooks(cid) {
     all('units', 'id,symbol', cid),
     all('godowns', 'id,name,is_main', cid),
   ]);
+  // bills set on each voucher (0017); none before that is run
+  const bills = await all('bill_allocs', 'voucher_id,ledger_id,kind,bill,amount,due', cid).catch(() => []);
   const ids = new Set(vouchers.map((v) => v.id));
-  return { vouchers, entries: entries.filter((e) => ids.has(e.voucher_id)), moves: moves.filter((x) => ids.has(x.voucher_id)), ledgers, groups, items, units, godowns };
+  return { vouchers, entries: entries.filter((e) => ids.has(e.voucher_id)), moves: moves.filter((x) => ids.has(x.voucher_id)), bills: bills.filter((b) => ids.has(b.voucher_id)), ledgers, groups, items, units, godowns };
 }

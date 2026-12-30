@@ -260,7 +260,7 @@ export function Outstandings({ params }) {
                     <tr key={`${r.id}:${b.bill}`} className="bill-sub">
                       <td>{b.bill}</td>
                       <td className="nowrap">{toBS(b.date)}</td>
-                      <td colSpan={AGE_BUCKETS.length} className={b.late ? 'neg' : ''}>due {toBS(b.due)}{b.late ? ` · ${b.late} days overdue` : ''}{b.pending < 0 ? ' · advance' : ''}</td>
+                      <td colSpan={AGE_BUCKETS.length} className={b.late ? 'neg' : ''}>{b.advance ? 'Advance' : <>due {toBS(b.due)}</>}{b.late ? ` · ${b.late} days overdue` : ''}{b.pending < 0 && !b.advance ? ' · advance' : ''}</td>
                       <td className="num">{b.late ? money(b.pending) : ''}</td>
                       <td className="num">{b.pending < 0 ? `(${money(-b.pending)})` : money(b.pending)}</td>
                     </tr>

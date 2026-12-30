@@ -906,14 +906,25 @@ export function makeActions(run, user) {
           if ((it.stock[imp.godown] || 0) < l.qty) throw new Error(`${it.code}: only ${it.stock[imp.godown] || 0} in ${imp.godown} now`)
         }
       }
-      s.seq.PR = s.seq.PR || 1
-      const no = nextNo(s, 'PR')
-      lines.filter(l => l.reason !== 'Short received').forEach(l => {
-        const it = s.items.find(i => i.id === l.itemId); it.stock[imp.godown] -= l.qty
-        s.moves.push({ date: todayISO(), itemId: it.id, godown: imp.godown, qty: -l.qty, ref: no })
-      })
-      imp.returns.push({ no, date: todayISO(), lines, note: r.note || '', status: 'Claimed' })
-      return `${no} posted against ${imp.no} — vendor payable reduced`
+      // goods sent back are a purchase return (PR, stock goes out); goods that never came are a shortage claim (CLM, no stock)
+      const back = lines.filter(l => l.reason !== 'Short received'), short = lines.filter(l => l.reason === 'Short received'), made = []
+      if (back.length) {
+        s.seq.PR = s.seq.PR || 1
+        const no = nextNo(s, 'PR')
+        back.forEach(l => {
+          const it = s.items.find(i => i.id === l.itemId); it.stock[imp.godown] -= l.qty
+          s.moves.push({ date: todayISO(), itemId: it.id, godown: imp.godown, qty: -l.qty, ref: no })
+        })
+        imp.returns.push({ no, type: 'return', date: todayISO(), lines: back, note: r.note || '', status: 'Claimed' })
+        made.push(no + ' (return)')
+      }
+      if (short.length) {
+        s.seq.CLM = s.seq.CLM || 1
+        const no = nextNo(s, 'CLM')
+        imp.returns.push({ no, type: 'claim', date: todayISO(), lines: short, note: r.note || '', status: 'Claimed' })
+        made.push(no + ' (shortage claim)')
+      }
+      return `${made.join(' and ')} posted against ${imp.no} — vendor payable reduced`
     }),
     settleReturn: (id, no) => run('Claim settled', s => { const r = s.imports.find(x => x.id === id).returns.find(x => x.no === no); r.status = 'Settled'; r.settledOn = todayISO(); return no + ' marked settled' }),
     transfer: (itemId, from, to, qty) => run('Transfer', s => {
