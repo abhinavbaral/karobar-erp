@@ -20,6 +20,7 @@ import { InventoryMasters, StockSummary, ItemVouchers, GodownSummary } from './s
 import Currencies from './screens/Currencies.jsx';
 import { VOUCHER_TYPES } from './db/schema.js';
 import { SCREEN_NEEDS, ROLES } from './db/security.js';
+import { useStore } from '@shared/store/store.jsx';
 import { fyOf, fyRange, todayIso, toBS, toBSLong, toBSDay, bsMonthRange, addDays } from './lib/nepdate.js';
 
 const SCREENS = {
@@ -36,11 +37,14 @@ const NAV = [
   { key: 'home', id: 'home', label: 'Cockpit', hotkey: 'Alt+H' },
   { key: 'purchase', label: 'Purchase', children: [
     { key: 'og-vendors', id: 'og-purchase', params: { start: 'suppliers' }, label: 'Vendors' },
-    { key: 'og-expenses', id: 'og-purchase', params: { start: 'expenses' }, label: 'Expenses' },
-    { key: 'og-recurring', id: 'og-purchase', params: { start: 'recurring' }, label: 'Recurring Expenses' },
     { key: 'og-requests', id: 'og-purchase', params: { start: 'requests' }, label: 'Purchase Request' },
     { key: 'og-rfq', id: 'og-purchase', params: { start: 'rfq' }, label: 'Request for Quotes' },
     { key: 'og-orders', id: 'og-purchase', params: { start: 'orders' }, label: 'Purchase Orders' },
+  ] },
+  // expenses are their own thing, not part of buying stock
+  { key: 'expenses', label: 'Expenses', children: [
+    { key: 'og-expenses', id: 'og-purchase', params: { start: 'expenses' }, label: 'Expenses' },
+    { key: 'og-recurring', id: 'og-purchase', params: { start: 'recurring' }, label: 'Recurring Expenses' },
   ] },
   { key: 'sales', label: 'Sales', children: [
     { key: 'og-customers', id: 'og-sales', params: { start: 'customers' }, label: 'Customers' },
@@ -154,12 +158,18 @@ function gwLabel(n, atHome) {
   return <>{n.label.slice(0, i)}<u className="gw">{n.label[i]}</u>{n.label.slice(i + 1)}</>;
 }
 
+const ACCOUNTS_SCREENS = new Set(['voucher', 'daybook', 'ledger', 'tb', 'pl', 'bs', 'ledgers', 'ledger-edit', 'groups', 'cashbank', 'monthly', 'ratios',
+  'registers', 'outstandings', 'multiprint', 'vtypes', 'multiledgers', 'multigroups', 'currencies', 'og-money']);
 const NAV_OPEN_KEY = 'kk.navOpen';
 const DEFAULT_OPEN = ['purchase', 'sales', 'transactions', 'reports'];
 
 function Shell() {
   const { book, current, stack, nav, period, toast, closeCompany, error, setError, workDate, lock, secured, periodAuto, dateAuto, showToast, setMastersMode } = useApp();
-  const allowed = (screen) => !SCREEN_NEEDS[screen] || book.can(SCREEN_NEEDS[screen]);
+  // the accounts (vouchers, day book, ledgers, books) are for the owner, supervisor and accountant; billing, store and
+  // salesmen work on the business screens. Cash sales' receipts, purchase entries and the rest show there for them.
+  const { user: ogUser } = useStore();
+  const accountsOk = !ogUser || ['Owner', 'Supervisor', 'Accountant'].includes(ogUser.role);
+  const allowed = (screen) => (accountsOk || !ACCOUNTS_SCREENS.has(screen)) && (!SCREEN_NEEDS[screen] || book.can(SCREEN_NEEDS[screen]));
   const [palette, setPalette] = useState(false);
   // Gateway-style menu: folders open and close; on the dashboard, arrows walk what is open,
   // → / ← open and close a folder, Enter opens a screen or toggles a folder.
@@ -182,6 +192,16 @@ function Shell() {
     setMenuId(p[p.length - 1]);
   }, [current.screen, JSON.stringify(current.params || {})]); // eslint-disable-line react-hooks/exhaustive-deps
   const atHome = current.screen === 'home';
+  // the side menu stays out of the way: shown on the home page, elsewhere it pops out from the arrow at the left edge
+  const [navPop, setNavPop] = useState(false);
+  useEffect(() => { setNavPop(false); }, [current.screen, JSON.stringify(current.params || {})]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!navPop) return;
+    const out = (e) => { if (!e.target.closest?.('.sidebar, .nav-tab')) setNavPop(false); };
+    addEventListener('pointerdown', out);
+    return () => removeEventListener('pointerdown', out);
+  }, [navPop]);
+  const navShown = atHome || navPop;
   const openMenu = (n) => (n.id === 'home' ? nav.home() : nav.go(n.id, n.params || {}));
   const scrollTo = (key) => document.querySelector(`.nav-item[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' });
   const stepMenu = (dir) => (e) => {
@@ -274,8 +294,9 @@ function Shell() {
   const company = book.company();
 
   return (
-    <div className="shell">
-      <aside className="sidebar">
+    <div className={'shell' + (atHome ? '' : navPop ? ' nav-pop' : ' nav-shut')}>
+      {!atHome && <button className="nav-tab no-print" onClick={() => setNavPop((x) => !x)} aria-expanded={navShown} aria-label={navPop ? 'Hide the menu' : 'Show the menu'} title="Menu">{navPop ? '‹' : '›'}</button>}
+      <aside className="sidebar" aria-hidden={!navShown}>
         <div className="brand"><Logo variant="onDark" size={28} /> Karobar Khata</div>
         <div className="company-card">
           <span className="ellipsis" title={company.name}>{company.name}</span>

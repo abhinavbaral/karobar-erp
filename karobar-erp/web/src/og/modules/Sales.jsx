@@ -15,6 +15,7 @@ import { totalStock, lastSoldTo } from '@shared/store/calc.js'
 import { takeIntent, peekIntent, takeAndKeep, takeOrderFor, takeIntentPrefix } from '../lib/intent.js'
 import Customers from './Customers.jsx'
 import { Receipt } from './Transactions.jsx'
+import { usePost } from '../components/PostConfirm.jsx'
 import { buildSales, SALE_STEPS, saleTitle, saleSub, isActive, salePath } from '@shared/store/sales.js'
 
 const TABS = [['QT', 'Quotation / Estimate'], ['SO', 'Sales order'], ['DC', 'Sales challan'], ['INV', 'Sales invoice'], ['SR', 'Sales return']]
@@ -103,9 +104,9 @@ export default function Sales({ go, start }) {
 // ── Sales board: one card per sale, the same way Purchase orders shows imports ──
 const SALE_FILTERS = { deliver: 'Orders not delivered', approve: 'Waiting for approval', pack: 'To pack', bill: 'Challans not billed', unpaid: 'Unpaid invoices', late: 'Overdue invoices' }
 const pillOf = x => x.stage === 'approve' ? ['Waiting approval', 'warn'] : x.stage === 'pack' ? ['Approved', 'info'] : x.stage === 'bill' ? ['Delivered', 'ok']
-  : x.stage === 'unpaid' ? (x.late ? [`Overdue ${x.late} day${x.late > 1 ? 's' : ''}`, 'alert'] : ['Invoiced', 'info']) : x.stage === 'done' ? ['Paid', 'ok'] : ['Rejected', 'alert']
-const nextOf = x => x.stage === 'unpaid' ? (x.late ? 'Collect ' + rs(x.left) : 'Payment due ' + fmtDate(x.due)) : x.next
-const inSaleFilter = (x, f) => !f || (f === 'deliver' ? ['approve', 'pack'].includes(x.stage) : f === 'late' ? x.stage === 'unpaid' && x.late > 0 : x.stage === f)
+  : x.stage === 'done' ? ['Invoiced', 'ok'] : ['Rejected', 'alert']
+const nextOf = x => x.next
+const inSaleFilter = (x, f) => !f || (f === 'deliver' ? ['approve', 'pack'].includes(x.stage) : x.stage === f)
 
 function Panel({ title, sub, foot, children }) {
   return <section className="salepanel">
@@ -143,16 +144,17 @@ function SalesBoard({ go }) {
     || [x.so?.no, x.dc?.no, x.inv?.no, x.qt?.no, P[x.partnerId]?.name, P[x.partnerId]?.town, userName(s, x.salesmanId)].join(' ').toLowerCase().includes(ql)
     || (x.inv || x.so).lines.some(l => I[l.itemId]?.code?.toLowerCase().includes(ql)))
   const active = base.filter(isActive), done = base.filter(x => !isActive(x))
-  const rank = x => x.stage === 'unpaid' && x.late ? 0 : x.stage === 'unpaid' ? 2 : 1
+  const rank = () => 1
   const list = (tab === 'active' ? active : tab === 'done' ? done : base).filter(match).filter(x => inSaleFilter(x, filter))
     .sort(tab === 'active' ? (a, b) => rank(a) - rank(b) || (rank(a) === 0 ? b.late - a.late : b.date.localeCompare(a.date)) : (a, b) => b.date.localeCompare(a.date))
   const of = f => active.filter(x => inSaleFilter(x, f))
-  const appr = of('approve'), bill = of('bill'), unpaid = of('unpaid'), late = of('late')
+  const appr = of('approve'), bill = of('bill')
+  const month = todayISO().slice(0, 7), billed = base.filter(x => x.inv && String(x.inv.date).startsWith(month))
   const tiles = [
     ['deliver', 'Orders not delivered', of('deliver').length, rs(sum(of('deliver'), x => x.total)) + ' to deliver'],
     ['approve', 'Waiting for approval', appr.length, `${appr.filter(x => x.st?.role !== 'Owner').length} supervisor · ${appr.filter(x => x.st?.role === 'Owner').length} owner`, appr.length ? 'warn' : ''],
     ['bill', 'Challans not billed', rs(sum(bill, x => x.total)), bill.length ? `${bill.length} challan${bill.length > 1 ? 's' : ''} · oldest ${Math.max(...bill.map(x => x.days))} days` : 'none waiting'],
-    ['unpaid', 'Unpaid invoices', rs(sum(unpaid, x => x.left)), late.length ? `${rs(sum(late, x => x.left))} overdue · ${late.length} bills` : 'none overdue', '', late.length ? 'down' : ''],
+    [null, 'Invoiced this month', rs(sum(billed, x => x.total)), `${billed.length} invoice${billed.length === 1 ? '' : 's'} · what's owed is in Outstanding Bills`],
   ]
   const salesmen = [...new Set(base.map(x => x.salesmanId).filter(Boolean))].map(id => [id, userName(s, id)]).filter(x => x[1]).sort((a, b) => a[1].localeCompare(b[1]))
   const canCreate = ['Owner', 'Supervisor', 'Salesman', 'Billing'].includes(user.role)
@@ -179,7 +181,7 @@ function SalesBoard({ go }) {
         {canCreate && <Btn kind="primary" onClick={() => setEdit(blank('SO'))}>New sales order</Btn>}
       </div>
     </div>
-    <div className="stats">{tiles.map(([k, l, n, sub, tone, subTone]) => <button key={k} className={'stat click' + (filter === k ? ' sel' : '') + (subTone ? ' ' + subTone : '')} aria-pressed={filter === k} onClick={() => { setFilter(filter === k ? '' : k); pickTab('active') }}>
+    <div className="stats">{tiles.map(([k, l, n, sub, tone, subTone]) => <button key={k || l} className={'stat' + (k ? ' click' : '') + (k && filter === k ? ' sel' : '') + (subTone ? ' ' + subTone : '')} aria-pressed={k ? filter === k : undefined} onClick={() => { if (!k) return; setFilter(filter === k ? '' : k); pickTab('active') }}>
       <span className="lab">{l}</span><b style={tone ? { color: 'var(--warn)' } : undefined}>{n}</b><small>{sub} · details</small></button>)}</div>
     <div className="filters salefilters">
       <div className="sugwrap" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setSug(false) }} onFocus={() => setSug(true)}>
@@ -241,7 +243,7 @@ function SalesBoard({ go }) {
 function SaleView({ id, go, onClose, onEdit, onReturn }) {
   const { state: s } = useStore()
   const x = useMemo(() => buildSales(s).find(y => y.id === id || y.so?.id === id || y.dc?.id === id || y.inv?.id === id || y.returns.some(r => r.id === id)), [s, id])
-  const defStep = y => !y ? 0 : y.stage === 'bill' ? 1 : y.stage === 'approve' ? 0 : y.stage === 'unpaid' ? 3 : y.stage === 'done' ? 2 : y.direct ? 2 : 0
+  const defStep = y => !y ? 0 : y.stage === 'bill' ? 1 : y.stage === 'approve' ? 0 : y.stage === 'done' ? 2 : y.direct ? 2 : 0
   const [step, setStep] = useState(() => !x ? 0 : x.dc?.id === id ? 1 : x.inv?.id === id ? 2 : x.returns.some(r => r.id === id) ? 'r:' + id : defStep(x))
   const [seen, setSeen] = useState(x?.stage)
   if (x && x.stage !== seen) { setSeen(x.stage); setStep(defStep(x)) } // moved on: follow it to the next step
@@ -251,7 +253,6 @@ function SaleView({ id, go, onClose, onEdit, onReturn }) {
     [x.so, x.so ? `${x.so.no} · ${fmtDate(x.so.date)}${x.cur === 0 ? ' · ' + x.sub.toLowerCase() : ''}` : 'Counter sale, no order'],
     [x.dc, x.dc ? `${x.dc.no}${x.dc.vehicle ? ' · ' + x.dc.vehicle : ''}` : x.skip.includes(1) ? 'No challan' : x.direct ? 'Not needed' : 'Made when the store packs'],
     [x.inv, x.inv ? `${x.inv.no} · ${fmtDate(x.inv.date)}` : 'Raised from the challan'],
-    [x.inv, x.inv ? (x.left ? `${rs(x.left)} left${x.late ? ` · ${x.late} days late` : ''}` : 'Paid in full') : 'After the invoice'],
   ]
   const docOf = { 0: x.so, 1: x.dc, 2: x.inv }
   const retId = typeof step === 'string' ? step.slice(2) : null
@@ -261,44 +262,22 @@ function SaleView({ id, go, onClose, onEdit, onReturn }) {
       <nav className="salenav" aria-label="Steps of this sale">
         {SALE_STEPS.map((l, i) => { const [has, note] = nav[i], st = x.skip.includes(i) ? 'skip' : x.cur < 0 ? '' : i < x.cur ? 'done' : i === x.cur ? 'now' : ''
           return <button key={l} type="button" className={(step === i ? 'on ' : '') + st} disabled={!has} aria-current={step === i ? 'step' : undefined} onClick={() => setStep(i)}>
-            <span className="n">{st === 'done' ? '✓' : i + 1}</span><span><b>{i === 3 ? 'Payment' : l}</b><small>{note}</small></span></button> })}
+            <span className="n">{st === 'done' ? '✓' : i + 1}</span><span><b>{l}</b><small>{note}</small></span></button> })}
         {x.returns.map(r => <button key={r.id} type="button" className={'ret' + (step === 'r:' + r.id ? ' on' : '')} onClick={() => setStep('r:' + r.id)}>
           <span className="n">↩</span><span><b>Return {r.no}</b><small>{fmtDate(r.date)} · {rs(docTotals(r, v).total)}</small></span></button>)}
         {x.inv && !x.returns.length && <p className="muted small">A return isn't a step. If goods come back, it shows here as a red ↩ box and in Sales Returns.</p>}
       </nav>
       {retId ? <DocView embed id={retId} onClose={onClose} onEdit={onEdit} onReturn={onReturn} />
-        : step === 3 ? <PaymentPanel x={x} go={go} />
         : docOf[step] ? <DocView embed id={docOf[step].id} onClose={onClose} onEdit={onEdit} onReturn={onReturn} />
         : <Panel title={SALE_STEPS[step]}><p className="muted">Not reached yet.</p></Panel>}
     </div>
   </Drawer>
 }
 
-function PaymentPanel({ x }) {
-  const { state: s, user } = useStore()
-  const [rec, setRec] = useState(false)
-  const c = s.partners.find(p => p.id === x.partnerId), v = s.company.vat
-  const rv = sum(x.returns, d => docTotals(d, v).total)
-  const recent = s.payments.filter(p => p.kind === 'in' && p.partnerId === x.partnerId).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 6)
-  const toGo = x.due ? daysBetween(todayISO(), x.due) : 0
-  return <Panel title="4 · Payment" sub={`${c?.terms ?? 45}-day credit · due ${fmtDate(x.due)}`}
-    foot={['Owner', 'Accountant', 'Billing', 'Supervisor', 'Salesman'].includes(user.role) && x.left > 0 ? <Btn kind="primary" onClick={() => setRec(true)}>Record a receipt</Btn> : null}>
-    {rec && <Receipt from={x.inv?.no || saleTitle(x)} init={{ partnerId: x.partnerId, amount: Math.round(x.left), ref: x.inv?.no || '' }} onClose={() => setRec(false)} />}
-    <div className="stats">
-      <div className="stat"><span className="lab">Invoice</span><b>{rs(x.total)}</b><small>{x.inv?.no}</small></div>
-      <div className="stat"><span className="lab">Settled</span><b>{rs(x.paid)}</b><small>{rv ? `incl. returns ${rs(rv)}` : 'receipts'}</small></div>
-      <div className={'stat' + (x.late ? ' down' : '')}><span className="lab">Left</span><b>{rs(x.left)}</b><small>{!x.left ? 'paid in full' : x.late ? `${x.late} days late` : toGo ? `due in ${toGo} days` : 'due today'}</small></div>
-    </div>
-    <p className="muted small">Receipts are recorded against the customer, not one bill. They settle the oldest bills first (the same rule as ageing), so this is how much of this bill is covered.</p>
-    <h4>Recent receipts from {c?.name}</h4>
-    <div className="scroll"><table className="tbl"><thead><tr><th>No.</th><th>Date</th><th>Mode</th><th className="r">Amount</th></tr></thead>
-      <tbody>{recent.map(p => <tr key={p.id}><td>{p.no || p.id}</td><td>{fmtDate(p.date)}</td><td>{p.mode || '—'}{p.cheque?.status === 'Bounced' ? ' · bounced' : ''}</td><td className="r">{rs(p.amount)}</td></tr>)}</tbody></table></div>
-    {!recent.length && <Empty>No receipts from this customer yet.</Empty>}
-  </Panel>
-}
 
 function SalesDocs({ tab, setTab }) {
   const { state: s, user, actions } = useStore()
+  const { post, modal } = usePost()
   const [init] = useState(() => ['new-qt', 'new-sr'].find(k => takeIntent(k)) || null)
   const def = { Store: 'To Pick', Billing: 'To Bill', Supervisor: 'Pending Supervisor' }[user.role] || 'all'
   const blank = kind => ({ kind, partnerId: '', salesmanId: user.role === 'Salesman' ? user.id : '', godown: mainGodown(s).id, lines: [], note: '', ...(kind === 'QT' ? { validTill: addDays(todayISO(), 15) } : {}) })
@@ -327,7 +306,7 @@ function SalesDocs({ tab, setTab }) {
   ]
   const canCreate = ['Owner', 'Supervisor', 'Salesman', 'Billing'].includes(user.role)
 
-  return <div className="page">
+  return <div className="page">{modal}
     <div className="ph">
       <div><h1>{HEAD[tab][0]}</h1></div>
       <div className="row">
@@ -355,7 +334,7 @@ function SalesDocs({ tab, setTab }) {
             if (!canActStep(user, st, d)) return null
             return st.kind === 'review' ? <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); actions.approve(d.id) }}>{actLabel(st)}</Btn>
               : <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); setView(d.id) }}>{st.kind === 'pack' ? 'Pack…' : 'Invoice…'}</Btn> })()}
-          {tab === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); actions.invoiceChallan(d.id) }}>Raise invoice</Btn>}</td>
+          {tab === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" className="sm" onClick={e => { e.stopPropagation(); post('invoiceChallan', [d.id]) }}>Raise invoice</Btn>}</td>
       </tr>)}</tbody>
     </table></div>
     {!docs.length && <Empty>No {NAME[tab]}s {q ? 'match' : user.role === 'Salesman' ? 'for your customers' : 'here'}.</Empty>}
@@ -370,6 +349,7 @@ function SalesDocs({ tab, setTab }) {
 
 function DocEditor({ doc: init, onClose }) {
   const { state: s, user, actions } = useStore()
+  const { post, modal } = usePost()
   const [doc, setDoc] = useState(structuredClone(init)), [q, setQ] = useState('')
   const I = itemMap(s), v = s.company.vat
   const customers = visibleCustomers(s, user)
@@ -383,7 +363,7 @@ function DocEditor({ doc: init, onClose }) {
   const verb = { QT: 'Save quotation', SO: user.role === 'Owner' ? 'Save order' : 'Submit for approval', INV: 'Raise invoice' }[doc.kind]
 
   return <Drawer wide title={(doc.id ? 'Edit ' : 'New ') + NAME[doc.kind]} sub={doc.kind === 'INV' ? 'Direct invoice — stock leaves the godown now, no order or challan' : doc.no} onClose={onClose}
-    foot={<><span className="tot">Total incl. VAT <b>{rs2(t.total)}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.saveDoc(doc) && onClose()}>{verb}</Btn></>}>
+    foot={<><span className="tot">Total incl. VAT <b>{rs2(t.total)}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => post('saveDoc', [doc], { done: onClose })}>{verb}</Btn></>}>{modal}
     <div className="form2">
       <Field label="Customer">
         <CustomerSelect value={doc.partnerId} customers={user.role === 'Salesman' ? customers : undefined} onChange={id => setDoc(d => withCustomer(s, d, id))} />
@@ -430,6 +410,7 @@ function DocEditor({ doc: init, onClose }) {
 
 function DocView({ id, onClose, onEdit, onReturn, embed }) {
   const { state: s, user, actions } = useStore()
+  const { post, modal } = usePost()
   const [reason, setReason] = useState(''), [veh, setVeh] = useState({ vehicle: '', driver: '' }), [qty, setQty] = useState({}), [send, setSend] = useState({ to: '', why: '' })
   const d = s.docs.find(x => x.id === id); if (!d) return null
   const I = itemMap(s), P = partnerMap(s), t = docTotals(d, s.company.vat), c = P[d.partnerId]
@@ -450,7 +431,7 @@ function DocView({ id, onClose, onEdit, onReturn, embed }) {
   const done = () => { setQty({}) }
 
   const Wrap = embed ? Panel : Drawer
-  return <Wrap wide title={`${label} ${d.no}`} sub={`${c?.name} · ${fmtDate(d.date)} · ${godownName(s, d.godown)}${d.payMode === 'cash' ? ' · Cash sale' : ''}`} onClose={onClose}
+  return <>{modal}<Wrap wide title={`${label} ${d.no}`} sub={`${c?.name} · ${fmtDate(d.date)} · ${godownName(s, d.godown)}${d.payMode === 'cash' ? ' · Cash sale' : ''}`} onClose={onClose}
     foot={<>
       {d.kind === 'QT' && d.status === 'Open' && <><Btn onClick={() => onEdit(d)}>Edit</Btn><Btn kind="primary" onClick={() => actions.quoteToOrder(d.id)}>Convert to sales order</Btn></>}
       {d.kind === 'SO' && sreq && <span className="muted">{sreq.no} — packed by {sreq.by}, waiting for {sreq.status === 'Pending Owner' ? 'the owner' : 'the supervisor'} before stock leaves</span>}
@@ -461,11 +442,11 @@ function DocView({ id, onClose, onEdit, onReturn, embed }) {
         {edited.length > 0 && <Btn onClick={() => actions.saveOrderQty(d.id, qty) && done()}>Save qty only</Btn>}
         {supChoice ? <>
           <Btn onClick={() => actions.approve(d.id, { qty, to: 'owner' }) && done()}>Ask owner</Btn>
-          {target != null && <Btn kind="primary" disabled={flags.length > 0 && !ownerOk} title={flags.length && !ownerOk ? 'Over a limit — the owner has to approve' : ''} onClick={() => actions.approve(d.id, { qty }) && done()}>Approve → {stepTitle(R[target]).replace(/ (approves|packs|invoices)$/, '')}{R[target].kind === 'pack' ? ' (pack)' : R[target].kind === 'bill' ? ' (bill)' : ''}{edited.length ? ` · ${edited.length} change${edited.length > 1 ? 's' : ''}` : ''}</Btn>}
-        </> : <Btn kind="primary" onClick={() => actions.approve(d.id, { ...veh, qty }) && done()}>{actLabel(st)}{edited.length ? ` with ${edited.length} change${edited.length > 1 ? 's' : ''}` : ''}</Btn>}
+          {target != null && <Btn kind="primary" disabled={flags.length > 0 && !ownerOk} title={flags.length && !ownerOk ? 'Over a limit — the owner has to approve' : ''} onClick={() => post('approve', [d.id, { qty }], { done })}>Approve → {stepTitle(R[target]).replace(/ (approves|packs|invoices)$/, '')}{R[target].kind === 'pack' ? ' (pack)' : R[target].kind === 'bill' ? ' (bill)' : ''}{edited.length ? ` · ${edited.length} change${edited.length > 1 ? 's' : ''}` : ''}</Btn>}
+        </> : <Btn kind="primary" onClick={() => post('approve', [d.id, { ...veh, qty }], { done })}>{actLabel(st)}{edited.length ? ` with ${edited.length} change${edited.length > 1 ? 's' : ''}` : ''}</Btn>}
       </>}
       {d.kind === 'SO' && st && !mayAct && !sreq && <span className="muted">{d.askOwner && user.role === 'Supervisor' ? 'You asked the owner — waiting for the owner.' : `Waiting for ${stepTitle(st).replace(/ (approves|packs|invoices)$/, '')}. Switch role in the sidebar to act.`}</span>}
-      {d.kind === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" onClick={() => actions.invoiceChallan(d.id)}>Raise invoice</Btn>}
+      {d.kind === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" onClick={() => post('invoiceChallan', [d.id])}>Raise invoice</Btn>}
       {d.kind === 'INV' && ['Owner', 'Supervisor', 'Store'].includes(user.role) && returned < sum(d.lines, l => l.qty) && <Btn onClick={() => onReturn(d.id)}>Sales return…</Btn>}
     </>}>
     {sreq && <StockReqCard q={sreq} compact />}
@@ -508,12 +489,13 @@ function DocView({ id, onClose, onEdit, onReturn, embed }) {
     {(base || children.length > 0) && <p className="muted small">Linked: {base && <>from <b>{base.no}</b> </>}{children.map(x => <b key={x.id}> → {x.no}</b>)}</p>}
     {d.approvals.length > 0 && <><h4>Approval trail</h4><ul className="trail">{d.approvals.map((a, i) =>
       <li key={i} className={a.action === 'Rejected' ? 'bad' : ''}><b>{a.step}</b> {a.action.toLowerCase()} by {a.by}<small className="muted"> · {a.at}{a.note ? ' · ' + a.note : ''}</small></li>)}</ul></>}
-  </Wrap>
+  </Wrap></>
 }
 
 // sales return = credit note against one invoice
 function ReturnForm({ preset, onClose }) {
   const { state: s, user, actions } = useStore()
+  const { post, modal } = usePost()
   const P = partnerMap(s), I = itemMap(s), v = s.company.vat
   const invoices = s.docs.filter(d => d.kind === 'INV' && d.opening == null && d.lines.length && (user.role !== 'Salesman' || d.salesmanId === user.id)).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 200)
   const [invId, setInvId] = useState(preset || ''), [reason, setReason] = useState('')
@@ -526,8 +508,8 @@ function ReturnForm({ preset, onClose }) {
   const preview = { lines: rows.map(r => ({ ...r, qty: r.qty })), opening: undefined }
   const credit = docTotals({ lines: rows.map(r => ({ qty: lines[r.itemId]?.qty || 0, price: r.price, disc: r.disc })) }, v).total
   const set = (id, p) => setLines(x => ({ ...x, [id]: { qty: 0, restock: true, ...x[id], ...p } }))
-  return <Drawer wide title={STOCK_DECIDERS.includes(user.role) ? "New sales return" : "Stock back"} sub={STOCK_DECIDERS.includes(user.role) ? "Credit note against an invoice" : "Goes to the supervisor — the credit note is made when it is approved"} onClose={onClose}
-    foot={<><span className="tot">Credit to customer <b>{rs2(credit)}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" disabled={!credit} onClick={() => actions.salesReturn({ invoiceId: invId, reason, lines: rows.map(r => ({ itemId: r.itemId, qty: lines[r.itemId]?.qty || 0, restock: lines[r.itemId]?.restock ?? true })) }) && onClose()}>{STOCK_DECIDERS.includes(user.role) ? 'Post credit note' : 'Submit for approval'}</Btn></>}>
+  return <>{modal}<Drawer wide title={STOCK_DECIDERS.includes(user.role) ? "New sales return" : "Stock back"} sub={STOCK_DECIDERS.includes(user.role) ? "Credit note against an invoice" : "Goes to the supervisor — the credit note is made when it is approved"} onClose={onClose}
+    foot={<><span className="tot">Credit to customer <b>{rs2(credit)}</b></span><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" disabled={!credit} onClick={() => post('salesReturn', [{ invoiceId: invId, reason, lines: rows.map(r => ({ itemId: r.itemId, qty: lines[r.itemId]?.qty || 0, restock: lines[r.itemId]?.restock ?? true })) }], { done: onClose })}>{STOCK_DECIDERS.includes(user.role) ? 'Post credit note' : 'Submit for approval'}</Btn></>}>
     <div className="form2"><Field label="Customer" hint="A return is against one of this customer's invoices"><CustomerSelect value={custId} customers={custs} allowNew={false} placeholder="All customers" onChange={id => { setCustId(id); setInvId(''); setLines({}) }} /></Field>
     <Field label="Invoice"><select value={invId} onChange={e => { setInvId(e.target.value); setLines({}); const d = s.docs.find(x => x.id === e.target.value); if (d) setCustId(d.partnerId) }} aria-label="Invoice"><option value="">Choose the invoice…</option>{invoices.filter(d => !custId || d.partnerId === custId).map(d => <option key={d.id} value={d.id}>{d.no} · {fmtDate(d.date)} · {P[d.partnerId]?.name} · {rs(docTotals(d, v).total)}</option>)}</select></Field></div>
     {inv && <>
@@ -543,7 +525,7 @@ function ReturnForm({ preset, onClose }) {
       </table></div>
       <Field label="Reason"><input value={reason} onChange={e => setReason(e.target.value)} placeholder="Wrong part ordered, fitment issue, damaged in delivery…" /></Field>
     </>}
-  </Drawer>
+  </Drawer></>
 }
 
 // Open orders tile → every open order with its amount, grouped by where it is waiting

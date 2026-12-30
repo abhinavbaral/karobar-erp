@@ -5,7 +5,8 @@ import { curStep, stepTitle } from './route.js'
 import { godownName } from './stock.js'
 import { todayISO, addDays, daysBetween, fmtDate } from '../lib/format.js'
 
-export const SALE_STEPS = ['Order', 'Challan', 'Invoice', 'Paid']
+// a sale ends at its invoice; money is received in Receipt vouchers and followed in Outstanding Bills
+export const SALE_STEPS = ['Order', 'Challan', 'Invoice']
 
 // receipts and returns settle each customer's oldest bills first (same rule as ageing)
 export function paidByInvoice(s) {
@@ -60,8 +61,7 @@ export function buildSales(s) {
     const pp = pay[inv.id] || { paid: 0, left: total }
     const due = addDays(inv.date, p.terms ?? 45), late = Math.max(0, daysBetween(due, today))
     const y = { ...x, paid: pp.paid, left: pp.left, due, late }
-    if (pp.left <= 0) return { ...y, stage: 'done', cur: 4 }
-    return { ...y, stage: 'unpaid', cur: 3, sub: late ? `${late} day${late > 1 ? 's' : ''} late` : pp.paid ? `Paid ${Math.round(pp.paid).toLocaleString('en-IN')}` : 'Due ' + fmtDate(due), next: late ? 'Collect' : 'Payment due' }
+    return { ...y, stage: 'done', cur: 3 } // invoiced: the sale is done (paid, left, due and late stay for reports)
   }
   const out = docs.filter(d => d.kind === 'SO').map(so => make(so, dcOf[so.id], invOf[so.id]))
   const linked = new Set(Object.values(invOf).map(d => d.id))
@@ -73,5 +73,5 @@ export function buildSales(s) {
 export const saleTitle = x => (x.inv || x.dc || x.so).no
 export const saleSub = x => [x.inv || x.dc ? x.so?.no : null, x.qt?.no].filter(Boolean).join(' · ')
 export const isActive = x => x.stage !== 'done' && x.stage !== 'rejected'
-export const salePath = x => x.direct ? 'Counter sale → ' + (x.left > 0 ? 'unpaid' : 'Paid')
-  : x.stage === 'rejected' ? 'Order → Rejected' : ['Order', x.dc && 'Challan', x.inv && 'Invoice', x.stage === 'done' && 'Paid'].filter(Boolean).join(' → ')
+export const salePath = x => x.direct ? 'Counter sale → Invoice'
+  : x.stage === 'rejected' ? 'Order → Rejected' : ['Order', x.dc && 'Challan', x.inv && 'Invoice'].filter(Boolean).join(' → ')

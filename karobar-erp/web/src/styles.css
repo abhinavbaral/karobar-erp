@@ -635,3 +635,29 @@ table.copy-list tr.edited { background: #fbf8ec; }
 .seg button { border: 0; background: transparent; padding: 6px 12px; font: inherit; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line, #d0d5dd); }
 .seg button.on { background: var(--accent, #0b2d6b); color: #fff; }
+
+/* the side menu: on the home page as before; elsewhere it pops out from an arrow at the left edge */
+.shell.nav-shut, .shell.nav-pop { grid-template-columns: minmax(0, 1fr); }
+.shell.nav-shut .sidebar { display: none; }
+.shell.nav-pop .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 232px; z-index: 70; box-shadow: 8px 0 30px rgba(0,0,0,.25); }
+.nav-tab { position: fixed; left: 0; top: 50%; transform: translateY(-50%); z-index: 71; width: 22px; height: 56px; padding: 0; border: 0;
+  border-radius: 0 8px 8px 0; background: var(--side); color: var(--side-ink); font-size: 18px; cursor: pointer; box-shadow: 2px 0 8px rgba(0,0,0,.15); }
+.shell.nav-pop .nav-tab { left: 232px; }
+.nav-tab:hover { background: var(--side-2); color: #fff; }
+/* the voucher's key buttons: hidden behind an arrow at the right edge, popping out over the voucher */
+.tv-wrap.keys-shut { grid-template-columns: minmax(0, 1fr); }
+.tv-wrap.keys-shut .tv-keys { display: none; }
+.tv-wrap.keys-shut .tv-keys.pop { display: flex; position: fixed; right: 26px; top: 50%; transform: translateY(-50%); z-index: 65; width: 190px; order: 0;
+  flex-direction: column; flex-wrap: nowrap; box-shadow: -8px 8px 30px rgba(0,0,0,.25); max-height: 90vh; overflow-y: auto; }
+.tv-wrap.keys-shut .tv-keys.pop .tk-gap { display: block; }
+.tv-wrap.keys-shut .tv-keys.pop .tk, .tv-wrap.keys-shut .tv-keys.pop .tk-more { display: grid; grid-template-columns: 52px 1fr; }
+.keys-tab { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 66; width: 22px; height: 56px; padding: 0; border: 0;
+  border-radius: 8px 0 0 8px; background: var(--side); color: var(--side-ink); font-size: 18px; cursor: pointer; box-shadow: -2px 0 8px rgba(0,0,0,.15); }
+.keys-tab:hover { background: var(--side-2); color: #fff; }
+/* reports of the voucher's ledgers, under it */
+.peeks { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
+.peek { background: var(--paper, #fff); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.peek header { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; }
+.peek header .peek-bal { margin-left: auto; }
+.peek table.mini td, .peek table.mini th { padding: 4px 8px; font-size: 13px; }
+.peek .peek-row { cursor: pointer; }

@@ -66,7 +66,7 @@ function Frame({ title, children }) {
 
 export function OgCockpit() { const go = useGo(); return <Frame title="Cockpit"><Dashboard go={go} /></Frame>; }
 export function OgSales({ params }) { const go = useGo(); return <Frame title="Sales"><Sales go={go} start={params?.start} key={params?.start} /></Frame>; }
-export function OgPurchase({ params }) { const go = useGo(); return <Frame title="Purchase"><Purchase go={go} start={params?.start} key={params?.start} /></Frame>; }
+export function OgPurchase({ params }) { const go = useGo(); return <Frame title={["expenses", "recurring"].includes(params?.start) ? "Expenses" : "Purchase"}><Purchase go={go} start={params?.start} key={params?.start} /></Frame>; }
 export function OgSalesmen() { const go = useGo(); return <Frame title="Salesmen"><Salesmen go={go} /></Frame>; }
 export function OgSalesmanNew() { const go = useGo(); return <Frame title="New salesman"><SalesmanForm go={go} /></Frame>; }
 export function OgField() { const go = useGo(); return <Frame title="Field sales"><FieldSales go={go} /></Frame>; }

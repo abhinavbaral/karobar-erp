@@ -11,10 +11,12 @@ import { takeIntent } from '../lib/intent.js'
 
 const MENU = [
   { id: 'suppliers', label: 'Vendors' },
-  { label: 'Expenses', items: [['expenses', 'Expenses'], ['recurring', 'Recurring Expenses']] },
   { label: 'Procurement', items: [['requests', 'Purchase Request'], ['rfq', 'Request for Quotes']] },
   { id: 'orders', label: 'Purchase Orders' },
 ]
+// expenses have their own menu (Expenses in the side menu), apart from buying stock
+const EXP_MENU = [{ id: 'expenses', label: 'Expenses' }, { id: 'recurring', label: 'Recurring Expenses' }]
+export const isExpenseView = v => v === 'expenses' || v === 'recurring'
 const VIEWS = { suppliers: Suppliers, expenses: Expenses, recurring: Recurring, requests: PurchaseRequests, rfq: Rfqs, orders: PurchaseOrders }
 const KEY = 'karobar-erp-v1:purchase-view'
 const INTENT_VIEW = { 'new-import': 'orders', 'new-expense': 'expenses', recurring: 'recurring', 'new-supplier': 'suppliers', requests: 'requests' }
@@ -39,7 +41,7 @@ export default function Purchase({ go, start }) {
   return <>
     {pay && <Payment onClose={() => setPay(false)} />}
     <nav className="subnav" ref={bar} aria-label="Purchase">
-      {MENU.map(m => m.items
+      {(isExpenseView(view) ? EXP_MENU : MENU).map(m => m.items
         ? <div key={m.label} className="dd">
           <button className={m.items.some(([id]) => id === view) ? 'on' : ''} aria-expanded={open === m.label} onClick={() => setOpen(open === m.label ? null : m.label)}>
             {m.label}{m.items.some(([id]) => id === view) && <small> · {m.items.find(([id]) => id === view)[1]}</small>} <span className="caret">▾</span></button>

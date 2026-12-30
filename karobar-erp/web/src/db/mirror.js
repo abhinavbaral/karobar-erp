@@ -16,6 +16,8 @@ const KIND_LABEL = { sales: 'Sales', purchase: 'Purchase', receipt: 'Receipt', p
 
 export const MirrorMethods = {
   isCloudVoucher(id) { return String(this.get('SELECT import_key FROM vouchers WHERE id = ?', [id])?.import_key || '').startsWith(CLOUD_KEY); },
+  /** a voucher type the cloud's copies use ("Karobar Sales", K-SI): shown in reports, never picked for a new voucher */
+  isCloudVtype(t) { return !!t && (!!this._mirror?.vtypes?.has(t.id) || (/^Karobar /.test(t.name) && /^K-/.test(t.prefix || ''))); },
   refuseCloud(id) {
     if (id && this.isCloudVoucher(id)) throw new BookError('This voucher came from Karobar cloud (the Sales board, purchase or the field). Change or cancel it there.');
   },

@@ -12,6 +12,7 @@ import { VOUCHER_TYPES, TRACKS, ORDER_FOR, groupOf } from '../db/schema.js';
 import { fyOf, todayIso, toBSLong, toBS } from '../lib/nepdate.js';
 import { money, amountInWords } from '../lib/money.js';
 import { invoiceHtml, voucherHtml } from '../print/docs.js';
+import { LedgerPeeks } from '../components/LedgerPeek.jsx';
 import { printHtml, savePdf, canSavePdf } from '../print/printer.js';
 
 // picking an item on these fills its selling rate
@@ -49,7 +50,7 @@ const LINES_LABEL = { payment: 'Paid to', receipt: 'Received from', contra: 'Tra
 
 /** The voucher type a new voucher starts with: the one asked for, else the last one used for this kind */
 function startVtype(book, type, vtypeId) {
-  const ok = (t) => t && t.base === type && t.active;
+  const ok = (t) => t && t.base === type && t.active && !book.isCloudVtype?.(t); // never start a new voucher as "Karobar …"
   const asked = vtypeId && book.voucherType(Number(vtypeId));
   if (ok(asked)) return asked;
   const last = book.voucherType(Number(book.getMeta(`vtype_${type}`, 0)));
@@ -208,7 +209,7 @@ export default function Voucher({ params }) {
   const acctKinds = kinds.filter((k) => groupOf(k) === 'Accounting');
   const moreKinds = kinds.filter((k) => groupOf(k) !== 'Accounting');
   const vt = book.voucherType(form.vtypeId) || book.baseVtype(type);
-  const series = book.voucherTypes({ base: type, activeOnly: true });
+  const series = book.voucherTypes({ base: type, activeOnly: true }).filter((t) => !book.isCloudVtype?.(t) || t.id === form.vtypeId); // one Sales, not Sales + Karobar Sales
   const company = book.company();
   const trade = VOUCHER_TYPES[type].trade;
   const isInvoice = !!trade;
@@ -221,6 +222,14 @@ export default function Voucher({ params }) {
     : ['payment', 'receipt', 'contra'].includes(type) ? [['single', 'Single Entry'], ['voucher', 'Double Entry']] : [];
   const modeNow = form.asVoucher ? 'voucher' : trade ? (form.itemMode ? 'item' : 'accounting') : 'single';
   const [choosingMode, setChoosingMode] = useState(false);
+  const [keysPop, setKeysPop] = useState(false);
+  // the ledgers picked on this voucher, newest first, for the reports under it
+  const [peekIds, setPeekIds] = useState([]);
+  const pickedIds = [form.partyId, ...(form.lines || []).map((l) => l.ledgerId)].filter(Boolean).map(Number);
+  const pickedKey = [...new Set(pickedIds)].join(',');
+  useEffect(() => {
+    setPeekIds((was) => { const now = new Set(pickedIds); const added = [...now].filter((id) => !was.includes(id)).reverse(); return [...added, ...was.filter((id) => now.has(id))]; });
+  }, [pickedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const setMode = (m) => {
     setChoosingMode(false);
     if (editing || m === modeNow || !modes.some(([k]) => k === m)) return;
@@ -580,7 +589,7 @@ export default function Voucher({ params }) {
   const typeBtn = (k) => VOUCHER_TYPES[k].key && kinds.includes(k) && keyBtn(VOUCHER_TYPES[k].key, VOUCHER_TYPES[k].label, () => switchType(k), { on: k === type, disabled: editing && k !== type });
   return (
     <div className={`screen voucher tv v-${type}`} ref={rootRef}>
-      <div className="tv-wrap">
+      <div className="tv-wrap keys-shut">
       <div className="tv-main">
       <div className="tv-title">
         <span>Accounting Voucher {editing ? 'Alteration' : 'Creation'}</span>
@@ -881,9 +890,12 @@ export default function Voucher({ params }) {
           </div>
         </div>
       </div>
+      <LedgerPeeks ledgerIds={peekIds} asOf={form.date} />
       </div>
 
-      <aside className="tv-keys no-print" aria-label="Voucher keys">
+      {/* the key buttons pop out from the arrow at the right edge; their keys work either way */}
+      <button className="keys-tab no-print" onClick={() => setKeysPop((x) => !x)} aria-expanded={keysPop} aria-label={keysPop ? 'Hide the voucher keys' : 'Show the voucher keys'} title="Voucher keys (F4–F10, Ctrl+H, Ctrl+A…)">{keysPop ? '›' : '‹'}</button>
+      <aside className={'tv-keys no-print' + (keysPop ? ' pop' : '')} aria-label="Voucher keys" onClick={(e) => { if (e.target.closest('button')) setKeysPop(false); }}>
         {['contra', 'payment', 'receipt', 'journal', 'sales', 'purchase'].map(typeBtn)}
         <div className="tk-more">
           <kbd>F10</kbd>
