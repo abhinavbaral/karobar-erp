@@ -18,6 +18,8 @@ import { ItemMaster, ImportLines, itemTemplate, readItemSheet } from './Purchase
 import { costSheetPdf, costSheetExcel, proformaPdf } from '../export/pdf.js'
 import { COST_HEADS, DELIVERY_TERMS, PAYMENT_TERMS } from '@shared/store/store.jsx'
 import { insuranceLedger, INSURANCE_COST } from '@shared/store/calc.js'
+import { usePost } from '../components/PostConfirm.jsx'
+import { newLedgerOf } from '@shared/store/preview.js'
 import { portalRoot } from '../lib/portal.js'
 
 const LC_STATES = ['Not applied', 'Applied', 'Opened', 'Amended', 'Retired'] // Retired is set by closing the L/C
@@ -446,13 +448,27 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
   const stdlBank = bankAccounts(s).find(b => b.id === f.bankId)?.bank || lc.bank || 'Bank'
   const payAcc = canSource && src === 'cash' ? 'Cash in Hand' : canSource && src === 'stdl' ? 'STDL — ' + stdlBank : bankLedger(s, f.bankId)
   const held = marginJv ? marginJv.lines[0][0] : marginLedger(imp, lc) // release goes back to the ledger the margin went into
-  const lines = P.lines({ bank: payAcc, amt, int, imp, o, lc, held }).filter(l => l[1] || l[2])
+  const suggested = P.lines({ bank: payAcc, amt, int, imp, o, lc, held }).filter(l => l[1] || l[2])
+  // which ledger each line posts to: the suggested one, or one the person picks (the cloud company's ledgers)
+  const [pick, setPick] = useState({}), [sure, setSure] = useState(false)
+  const lines = suggested.map(([a, dr, cr]) => [pick[a] || a, dr, cr])
+  const fresh = lines.map(l => newLedgerOf(s, l)).filter(Boolean)
+  const fixed = a => /^(Bank|STDL) — |^Cash in Hand$|^Cash$|^Inventory$|^VAT |^Sundry /.test(a)
+  // an L/C's own ledgers (margin, commission, insurance) stay among ledgers of the same kind, so the release and the
+  // purchase entry still find them
+  const choicesFor = a => { const kind = (a.match(/(Margin|Bank Commission|Insurance)$/i) || [])[1]
+    const all = (s.cloudLedgers || []).filter(n => !kind || n.toLowerCase().endsWith(kind.toLowerCase()))
+    return [...new Set([a, ...all])] }
   const setDate = d => setF(x => ({ ...x, date: d, int: x.intEdited ? x.int : interestFor(d) }))
   const pickChoice = v => setO({ to: v })
   const auto = P.text(imp, lc, { kind, to: o.to, src: canSource ? src : 'bank', stdlNo: stdlNo.trim(), bankName: canSource && src === 'stdl' ? stdlBank : (bankAccounts(s).find(b => b.id === f.bankId)?.name || 'the bank'), int, days: lc.loanOn ? daysBetween(lc.loanOn, f.date) : 0 })
   const text = f.textEdited ? f.text : auto
-  const post = () => { if (onBefore && !onBefore()) return; if (actions.postJournal({ date: f.date, text, lines, importId: imp.id, kind })) onClose() }
-  return <Drawer title={P.title} sub={(lc.no || imp.no) + ' · ' + (lc.bank || '')} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={post}>Post journal</Btn></>}>
+  // save the L/C's figures first and wait for that, then post (both at once clashed: the journal came back "changed by…")
+  const post = async () => { if (onBefore && !(await onBefore())) return; if (await actions.postJournal({ date: f.date, text, lines, importId: imp.id, kind })) onClose() }
+  const ask = fresh.length ? `Create ${fresh.length === 1 ? 'the ledger' : fresh.length + ' ledgers'} and post this journal?` : 'Post this journal?'
+  return <Drawer title={P.title} sub={(lc.no || imp.no) + ' · ' + (lc.bank || '')} onClose={onClose} foot={sure
+    ? <><span className="tot">{ask}</span><Btn onClick={() => setSure(false)}>Back</Btn><Btn kind="primary" autoFocus onClick={post}>{fresh.length ? 'Yes, create and post' : 'Yes, post'}</Btn></>
+    : <><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" disabled={!lines.length} onClick={() => setSure(true)}>{fresh.length ? 'Create ledger & post journal…' : 'Post journal…'}</Btn></>}>
     {P.choice && <Field label={P.choice.label}><div className="seg" role="group" aria-label={P.choice.label}>{P.choice.options.map(([k, l]) => <button key={k} type="button" className={o.to === k ? 'on' : ''} onClick={() => pickChoice(k)}>{l}</button>)}</div></Field>}
     {canSource && <Field label="Paid from"><div className="seg" role="group" aria-label="Paid from">{[['bank', 'Bank account'], ['cash', 'Cash'], ['stdl', 'STDL (short term loan)']].filter(([k]) => SOURCES[srcKey].includes(k)).map(([k, l]) => <button key={k} type="button" className={src === k ? 'on' : ''} onClick={() => setSrc(k)}>{l}</button>)}</div></Field>}
     <div className="form2">
@@ -466,8 +482,15 @@ function PostDrawer({ imp, lc, kind, amount, onBefore, onClose }) {
     <Field label="Narration" hint={f.textEdited ? <button type="button" className="linkbtn" onClick={() => setF({ ...f, textEdited: false })}>Use the suggested narration</button> : 'Filled in from the figures — edit if needed'}>
       <textarea rows="2" value={text} onChange={e => setF({ ...f, text: e.target.value, textEdited: true })} aria-label="Narration" /></Field>
     <table className="tbl mini jvprev"><thead><tr><th>Account</th><th className="r">Debit</th><th className="r">Credit</th></tr></thead>
-      <tbody>{lines.map(([a, dr, cr]) => <tr key={a}><td className={cr ? 'indent' : ''}>{cr ? 'To ' : ''}{a}</td><td className="r">{dr ? rs(dr) : ''}</td><td className="r">{cr ? rs(cr) : ''}</td></tr>)}</tbody>
+      <tbody>{suggested.map(([a0, dr, cr], i) => { const a = lines[i][0], nw = newLedgerOf(s, lines[i]); return <tr key={a0}>
+        <td className={cr ? 'indent' : ''}>{cr ? 'To ' : ''}{s.cloudLedgers && !fixed(a0)
+          ? <select value={a} aria-label={'Ledger for ' + a0} onChange={e => { setSure(false); setPick(x => ({ ...x, [a0]: e.target.value })) }}>
+              {choicesFor(a0).map(n => <option key={n} value={n}>{n === a0 && newLedgerOf(s, [n, dr]) ? n + ' (new)' : n}</option>)}</select>
+          : a}
+          {nw && <small className="newled"> new ledger · {nw.group}</small>}</td>
+        <td className="r">{dr ? rs(dr) : ''}</td><td className="r">{cr ? rs(cr) : ''}</td></tr> })}</tbody>
       <tfoot><tr><td colSpan="3" className="narr"><i>({text})</i></td></tr></tfoot></table>
+    {fresh.length > 0 && <p className="notice small">Posting creates {fresh.length === 1 ? 'a new ledger' : fresh.length + ' new ledgers'}: {fresh.map(x => <span key={x.name}><b>{x.name}</b> under {x.group}; </span>)}pick an existing ledger above instead if it should go there.</p>}
   </Drawer>
 }
 
@@ -806,7 +829,7 @@ function StepCost({ imp, next }) {
 
 // 6 · Purchase entry (GRN + vendor bill)
 function StepEntry({ imp, next }) {
-  const { state: s, actions } = useStore(), can = useCan('entry')
+  const { state: s, actions } = useStore(), can = useCan('entry'), { post, modal } = usePost()
   const L = landed(s, imp), I = itemMap(s), posted = imp.stage === 'Received'
   const [e, setE] = useState(imp.entry || { billNo: invoicesOf(imp).map(v => v.no).filter(Boolean).join(', ') || imp.tracking.invoiceNo || '', date: todayISO(), godown: imp.godown, received: {} })
   const got = id => +(e.received[id] || 0), typed = id => e.received[id] != null && e.received[id] !== ''
@@ -830,7 +853,7 @@ function StepEntry({ imp, next }) {
     {posted && <p className="info">Posted: stock added to {godownName(s, imp.entry.godown)}, average costs updated, vendor owed {rs(L.goods)}{imp.returns.length ? ' less returns' : ''}. Vendor balance now {rs(supplierBalance(s, imp.supplierId))}.</p>}
     <div className="endbar">
       {!posted && can && left.length > 0 && <span className="muted small">Enter what arrived for {left.length} part{left.length > 1 ? 's' : ''} (0 if none came)</span>}
-      {!posted && can && <Btn kind="primary" disabled={left.length > 0} onClick={() => actions.postEntry(imp.id, e) && next()}>Post purchase entry</Btn>}
+      {!posted && can && <Btn kind="primary" disabled={left.length > 0} onClick={() => post('postEntry', [imp.id, e], { done: next })}>Post purchase entry</Btn>}{modal}
       {posted && <Btn kind="primary" onClick={next}>Next: L/C closed →</Btn>}
     </div>
   </Card>
@@ -908,7 +931,7 @@ function StepClose({ imp, next }) {
 
 // 8 · Purchase return (goods sent back: PR, stock out) / shortage claim (goods never came: CLM, no stock)
 function StepReturn({ imp }) {
-  const { state: s, actions } = useStore(), can = useCan('ret')
+  const { state: s, actions } = useStore(), can = useCan('ret'), { post, modal } = usePost()
   const L = landed(s, imp), I = itemMap(s), rate = L.rate
   const blank = () => ({ lines: imp.lines.map(l => ({ itemId: l.itemId, qty: 0, reason: 'None' })), note: '' })
   const [r, setR] = useState(blank)
@@ -937,7 +960,7 @@ function StepReturn({ imp }) {
           <td className="r">{rs(l.qty * imp.lines.find(x => x.itemId === l.itemId).inrRate * rate)}</td></tr> })}</tbody>
       </table></div>
       <Field label="Note to vendor"><input value={r.note} onChange={e => setR({ ...r, note: e.target.value })} placeholder="Photos sent on WhatsApp, LR no. of return lorry…" /></Field>
-      <div className="endbar"><span className="tot">Vendor bill reduced by <b>{rs(value)}</b></span><Btn kind="primary" disabled={!value} onClick={() => { if (actions.postReturn(imp.id, r)) setR(blank()) }}>{nShort && nBack ? 'Post return and claim' : nShort ? 'Post shortage claim' : 'Post return'}</Btn></div>
+      <div className="endbar"><span className="tot">Vendor bill reduced by <b>{rs(value)}</b></span><Btn kind="primary" disabled={!value} onClick={() => post('postReturn', [imp.id, r], { done: () => setR(blank()) })}>{nShort && nBack ? 'Post return and claim' : nShort ? 'Post shortage claim' : 'Post return'}</Btn></div>{modal}
     </> : !imp.returns.length && <Empty>No returns on this purchase order.</Empty>}
   </Card>
 }

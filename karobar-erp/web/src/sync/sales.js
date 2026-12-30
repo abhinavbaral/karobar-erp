@@ -160,6 +160,9 @@ export function inject(state, c, userId) {
     company: { ...state.company, ownerDiscount: s.discount_limit != null ? Number(s.discount_limit) : state.company.ownerDiscount },
     salesCloud: true,
     cloudBills: mapBills(c.bills, m) || undefined,
+    // the company's ledger names, so a journal can say which of its ledgers already exist and which it would create
+    cloudLedgers: c.ledgers.filter((l) => !['customer', 'vendor'].includes(l.kind)).map((l) => l.name).sort((a, b) => a.localeCompare(b)),
+    cloudLedgerNames: c.ledgers.map((l) => l.name.toLowerCase()),
     ...purch,
     ...money,
     seq: { ...state.seq, ...(purch.seq || {}), ...(money.seq || {}) },
@@ -171,7 +174,7 @@ export function inject(state, c, userId) {
 export function stripCloud(state) {
   if (!state?.salesCloud) return state;
   // the same every time for the same business data, so a refresh of the sales never counts as a change to save
-  const { cloudBills, ...rest } = state;
+  const { cloudBills, cloudLedgers, cloudLedgerNames, ...rest } = state;
   state = rest;
   return { ...state, docs: state.docs.filter((d) => !d.cloud), stockReqs: (state.stockReqs || []).filter((q) => !q.cloud),
     notifications: (state.notifications || []).filter((n) => !n.cloud), payments: (state.payments || []).filter((x) => !x.cloud),

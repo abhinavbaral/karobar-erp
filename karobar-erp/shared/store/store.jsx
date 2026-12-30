@@ -245,14 +245,22 @@ export function StoreProvider({ children, initialState, initialUser, persist = w
   const patch = useCallback(fn => { const st = fn(ref.current); ref.current = st; setState(st) }, [])
   // actions that run somewhere else (a cloud company's sales run in the database): same names, async
   const [overrides, setOverrides] = useState(null)
+  const queue = useRef(Promise.resolve(true))
   const actions = useMemo(() => {
     const a = makeActions(run, user)
     if (!overrides) return a
     const local = { ...a } // an override can still do the local part after the cloud's
+    // one at a time: each waits for the one before it and starts from the data it left (two saves of the same
+    // document sent together would clash — "changed by … a moment ago")
     for (const [k, fn] of Object.entries(overrides)) {
-      a[k] = (...args) => fn({ state: ref.current, user, local, patch }, ...args)
-        .then(msg => { if (msg) setToast({ ok: true, text: msg }); return true })
-        .catch(e => { setToast({ ok: false, text: e.message }); return false })
+      a[k] = (...args) => {
+        const waitPrev = Promise.race([queue.current, new Promise(r => setTimeout(r, 30000))]) // never stuck behind one that hangs
+        const p = waitPrev.then(() => fn({ state: ref.current, user, local, patch }, ...args))
+          .then(msg => { if (msg) setToast({ ok: true, text: msg }); return true })
+          .catch(e => { setToast({ ok: false, text: e.message }); return false })
+        queue.current = p
+        return p
+      }
     }
     return a
   }, [run, user, overrides, patch])
