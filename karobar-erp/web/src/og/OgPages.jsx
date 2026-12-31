@@ -7,7 +7,7 @@ import '@fontsource/inter/latin-500.css';
 import '@fontsource/inter/latin-600.css';
 import '@fontsource/inter-tight/latin-600.css';
 import '@fontsource/inter-tight/latin-700.css';
-import '@og/styles.css';
+import '@og/business.css';
 import { useStore } from '@shared/store/store.jsx';
 import { setIntent } from '@og/lib/intent.js';
 import Dashboard from '@og/modules/Dashboard.jsx';
