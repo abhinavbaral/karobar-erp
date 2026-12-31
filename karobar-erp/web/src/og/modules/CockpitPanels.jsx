@@ -38,8 +38,7 @@ export function Attention({ go }) {
       const idle = salesmen(s, true).filter(u => !s.visits.some(v => v.salesmanId === u.id && v.date === t))
       if (idle.length) push(1, `${idle.map(u => u.name).join(', ')} not checked in today`, 'No shop visit recorded since morning', 'Field map', 'field')
     }
-    const dueRec = (s.recurring || []).filter(r => r.active && r.next <= t)
-    if (dueRec.length) push(1, `${dueRec.length} recurring expense${dueRec.length > 1 ? 's' : ''} due`, dueRec.map(r => r.name).join(' · '), 'Create', 'imports', 'recurring')
+    // recurring expenses: paid with a payment voucher in the books now (no separate screen)
     const prq = (s.purchaseRequests || []).filter(r => r.status === 'Pending')
     if (prq.length && user.role === 'Owner') push(2, `${prq.length} purchase request${prq.length > 1 ? 's' : ''} waiting for approval`, prq.map(r => r.no + ' from ' + r.by).join(' · '), 'Review', 'imports', 'requests')
     const thin = s.items.filter(i => i.price < i.cost * 1.08)

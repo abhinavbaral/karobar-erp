@@ -35,7 +35,7 @@ const ROUTE = {
 const BY_INTENT = {
   'transactions:receipt': ['voucher', { type: 'receipt' }],
   'transactions:payment': ['voucher', { type: 'payment' }],
-  'imports:new-expense': ['og-purchase', { start: 'expenses' }],
+  'imports:new-expense': ['voucher', { type: 'payment' }], // an office expense is a payment voucher
   'inventory:new-item': ['inventory', { tab: 'items' }],
   'inventory:low-stock': ['stocksummary'],
 };
@@ -67,7 +67,7 @@ function Frame({ title, children }) {
 
 export function OgCockpit() { const go = useGo(); return <Frame title="Cockpit"><Dashboard go={go} /></Frame>; }
 export function OgSales({ params }) { const go = useGo(); return <Frame title="Sales"><Sales go={go} start={params?.start} key={params?.start} /></Frame>; }
-export function OgPurchase({ params }) { const go = useGo(); return <Frame title={["expenses", "recurring", "requests", "rfq"].includes(params?.start) ? "Office Purchases" : "Purchase"}><Purchase go={go} start={params?.start} key={params?.start} /></Frame>; }
+export function OgPurchase({ params }) { const go = useGo(); return <Frame title={["requests", "rfq"].includes(params?.start) ? "FOC · Office purchases" : ["expenses", "recurring"].includes(params?.start) ? "Expenses" : "Purchase"}><Purchase go={go} start={params?.start} key={params?.start} /></Frame>; }
 export function OgSalesmen() { const go = useGo(); return <Frame title="Salesmen"><Salesmen go={go} /></Frame>; }
 export function OgSalesmanNew() { const go = useGo(); return <Frame title="New salesman"><SalesmanForm go={go} /></Frame>; }
 export function OgField() { const go = useGo(); return <Frame title="Field sales"><FieldSales go={go} /></Frame>; }

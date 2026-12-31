@@ -15,7 +15,7 @@ const MENU = [
   { id: 'local', label: 'Local Purchase' },
 ]
 // office purchases: requests and quotes for what the office buys (stationery and the like), expenses, recurring bills
-const EXP_MENU = [{ id: 'requests', label: 'Purchase Request' }, { id: 'rfq', label: 'Request for Quotes' }, { id: 'expenses', label: 'Expenses' }, { id: 'recurring', label: 'Recurring Expenses' }]
+const EXP_MENU = [{ id: 'requests', label: 'Purchase Request' }, { id: 'rfq', label: 'Request for Quotes' }]
 export const isExpenseView = v => v === 'expenses' || v === 'recurring' || v === 'requests' || v === 'rfq'
 const LocalOrders = props => <PurchaseOrders {...props} kind="local" />
 const ImportOrders = props => <PurchaseOrders {...props} kind="import" />

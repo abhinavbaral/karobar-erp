@@ -49,13 +49,9 @@ const NAV = [
     { key: 'og-foc-in', id: 'og-foc', params: { start: 'in' }, label: 'FOC Received' },
     { key: 'og-foc-out', id: 'og-foc', params: { start: 'out' }, label: 'FOC Supply' },
     { key: 'og-foc-vendors', id: 'og-foc', params: { start: 'vendors' }, label: 'FOC Vendors' },
-  ] },
-  // office purchases: stationery and other things the office buys, recurring bills and expenses — not stock for sale
-  { key: 'expenses', label: 'Office Purchases', children: [
+    // office purchases (stationery and other things the office buys) live here too; their bills are paid with a payment voucher (F5)
     { key: 'og-requests', id: 'og-purchase', params: { start: 'requests' }, label: 'Purchase Request' },
     { key: 'og-rfq', id: 'og-purchase', params: { start: 'rfq' }, label: 'Request for Quotes' },
-    { key: 'og-expenses', id: 'og-purchase', params: { start: 'expenses' }, label: 'Expenses' },
-    { key: 'og-recurring', id: 'og-purchase', params: { start: 'recurring' }, label: 'Recurring Expenses' },
   ] },
   { key: 'sales', label: 'Sales', children: [
     { key: 'og-customers', id: 'og-sales', params: { start: 'customers' }, label: 'Customers' },
