@@ -22,9 +22,9 @@ export function useCloudSession() {
 }
 
 export function CloudLogin() {
-  // a new business's first owner signs up at ?signup; everyone else gets a login from their owner
-  const canSignUp = typeof location !== 'undefined' && new URLSearchParams(location.search).has('signup');
-  const [mode, setMode] = useState(canSignUp ? 'up' : 'in'); // in | up
+  // a new business's first owner makes their own account here; staff get a login from their owner (People)
+  const canSignUp = true;
+  const [mode, setMode] = useState(typeof location !== 'undefined' && new URLSearchParams(location.search).has('signup') ? 'up' : 'in'); // in | up
   const [login, setLogin] = useState('');
   const [pw, setPw] = useState('');
   const [msg, setMsg] = useState(null);
@@ -33,12 +33,22 @@ export function CloudLogin() {
     e.preventDefault();
     setBusy(true); setMsg(null);
     try {
-      if (mode === 'in') await cloud.signIn(login, pw);
-      else {
+      if (mode === 'in') {
+        try { await cloud.signIn(login, pw); } catch (err) {
+          // "owner.example.com" looks like an email with the @ missing
+          const l = login.trim();
+          if (!l.includes('@') && /\.[a-z]{2,}$/i.test(l) && l.split('.').length > 2) {
+            const [first, ...rest] = l.split('.');
+            throw new Error(`${err.message} Did you mean ${first}@${rest.join('.')}? A new business makes its owner account with “New business? Create the owner’s account” below.`);
+          }
+          throw err;
+        }
+      } else {
         if (!login.includes('@')) throw new Error('Sign up with your email address.');
+        if (login.trim().toLowerCase().endsWith('@' + cloud.STAFF_DOMAIN)) throw new Error('That is a staff login address. Use your own email.');
         if (pw.length < 8) throw new Error('Use at least 8 characters for the password.');
         const r = await cloud.signUp(login, pw);
-        if (r.needsConfirm) setMsg({ ok: true, text: `Check ${login}: open the link in the email, then sign in here.` });
+        if (r.needsConfirm) { setMsg({ ok: true, text: `Check ${login}: open the link in the email, then sign in here.` }); setMode('in'); }
       }
     } catch (err) { setMsg({ ok: false, text: err.message }); } finally { setBusy(false); }
   };
@@ -63,7 +73,7 @@ export function CloudLogin() {
           <span className="grow" />
           <button className="primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'in' ? 'Sign in' : 'Create account'}</button>
         </div>
-        <p className="muted small">No login yet? Your company’s owner makes one for you under People.</p>
+        <p className="muted small">{mode === 'in' ? 'Staff: your company’s owner makes your login under People. A new business: create the owner’s account with your email, then create the company.' : 'This is the owner’s own account. After signing in, create the company; then make logins for staff under People.'}</p>
       </form>
       <p className="muted small c">
         <button className="link" onClick={() => cloud.useCloudOnThisDevice(false)}>Use Karobar Khata on this device only, without signing in</button>

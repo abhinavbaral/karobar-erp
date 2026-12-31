@@ -160,18 +160,23 @@ test('demo company balances', async () => {
   assert.ok(d.vatPayable > 0);
 });
 
-test('company: country fixed to Nepal, postal code / PAN / email checked', () => {
+test('company: Nepal by default, any country can be chosen; Nepal checks postal code / PAN, email always checked', () => {
   const b = Book.create(SQL, { name: 'X', booksFrom: d(2082, 4, 1), postalCode: '57217', email: 'A@B.com' });
   const c = b.company();
   assert.equal(c.country, 'Nepal');
   assert.equal(c.postal_code, '57217');
   assert.equal(c.email, 'a@b.com');
-  b.updateCompany({ country: 'India' });
-  assert.equal(b.company().country, 'Nepal');
   assert.throws(() => b.updateCompany({ postal_code: '5721' }), /5 digits/);
   assert.throws(() => b.updateCompany({ pan: '12345' }), /9 digits/);
   assert.throws(() => b.updateCompany({ email: 'nope' }), /email/);
   assert.throws(() => Book.create(SQL, { name: 'Y', booksFrom: d(2082, 4, 1), pan: 'abc' }), /9 digits/);
+  // another country: its own tax ID and postcode shapes, its own money symbol
+  b.updateCompany({ country: 'India', pan: '27AAPFU0939F1ZV', postal_code: '400001', currency_symbol: '₹' });
+  assert.equal(b.company().country, 'India');
+  assert.equal(b.company().currency_symbol, '₹');
+  const u = Book.create(SQL, { name: 'Z', country: 'United States', booksFrom: d(2082, 4, 1), pan: '12-3456789', postalCode: '10001' });
+  assert.equal(u.company().country, 'United States');
+  assert.equal(u.company().currency_symbol, '$');
 });
 
 test('a version-1 company file upgrades when opened', async () => {

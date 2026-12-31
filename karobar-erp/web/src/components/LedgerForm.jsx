@@ -120,13 +120,14 @@ const PROVINCES = ['Koshi', 'Madhesh', 'Bagmati', 'Gandaki', 'Lumbini', 'Karnali
 
 /** Create or alter a ledger. Used as a full screen and inside the Alt+C popup. */
 export function LedgerForm({ book, initial = {}, onSaved, onCancel, showToast }) {
+  const HOME = book.company().country || HOME_COUNTRY; // the company's own country
   const [f, setF] = useState({
     id: initial.id, name: initial.name || '', group_id: initial.group_id || null,
     pan: initial.pan || '', phone: initial.phone || '', address: initial.address || '',
     billwise: initial.id ? !!initial.billwise : null, // null: decided by the group (on for parties)
     credit_days: initial.credit_days ? String(initial.credit_days) : '',
     check_credit: !!initial.check_credit,
-    country: initial.country || HOME_COUNTRY,
+    country: initial.country || HOME,
     province: initial.province || '', mailing_name: initial.mailing_name || '',
     active: initial.id ? initial.active !== 0 : true,
     tds_rate: initial.tds_rate ? String(initial.tds_rate) : '', tds_nature: initial.tds_nature || '',
@@ -141,7 +142,7 @@ export function LedgerForm({ book, initial = {}, onSaved, onCancel, showToast })
   const billwiseOn = f.billwise ?? true;
   // the overdue warning is about selling to someone, so it only applies to customers (debtors)
   const isDebtor = !!f.group_id && book.groupSubtree(book.groupByName('Sundry Debtors').id).includes(f.group_id);
-  const abroad = f.country.trim() && f.country.trim().toLowerCase() !== HOME_COUNTRY.toLowerCase();
+  const abroad = f.country.trim() && f.country.trim().toLowerCase() !== HOME.toLowerCase();
   const [rate, setRate] = useState('');
   const [skipRate, setSkipRate] = useState(false);
   const countryRef = useRef(null);
@@ -202,7 +203,7 @@ export function LedgerForm({ book, initial = {}, onSaved, onCancel, showToast })
             <label>Address<input value={f.address} onChange={set('address')} /></label>
             <label>Country
               <input ref={countryRef} list="kk-countries" value={f.country} onChange={set('country')} onFocus={(e) => e.target.select()}
-                onBlur={() => { const t = f.country.trim(); const hit = COUNTRIES.find((c) => c.toLowerCase() === t.toLowerCase()); setF((x) => ({ ...x, country: hit || t || HOME_COUNTRY })); }} />
+                onBlur={() => { const t = f.country.trim(); const hit = COUNTRIES.find((c) => c.toLowerCase() === t.toLowerCase()); setF((x) => ({ ...x, country: hit || t || HOME })); }} />
               <datalist id="kk-countries">{COUNTRIES.map((c) => <option key={c} value={c} />)}</datalist>
             </label>
           </div>

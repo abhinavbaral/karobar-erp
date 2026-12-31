@@ -20,11 +20,16 @@ export function cleanCompany(c) {
   const t = (v) => String(v ?? '').trim();
   const out = {
     name: t(c.name), address: t(c.address), postal_code: t(c.postal_code ?? c.postalCode),
-    pan: t(c.pan), phone: t(c.phone), email: t(c.email).toLowerCase(), country: COUNTRY,
+    pan: t(c.pan), phone: t(c.phone), email: t(c.email).toLowerCase(), country: t(c.country).replace(/\s+/g, ' ') || COUNTRY,
   };
   if (!out.name) throw new BookError('Company name is required.');
-  if (out.postal_code && !/^\d{5}$/.test(out.postal_code)) throw new BookError('Postal code is 5 digits.');
-  if (out.pan && !/^\d{9}$/.test(out.pan)) throw new BookError('PAN / VAT number is 9 digits.');
+  if (out.country.length > 60) throw new BookError('Country name is too long.');
+  const nepal = out.country.toLowerCase() === 'nepal';
+  // Nepal's rules: 5-digit postal code, 9-digit PAN. Elsewhere tax IDs and postcodes take many shapes.
+  if (nepal && out.postal_code && !/^\d{5}$/.test(out.postal_code)) throw new BookError('Postal code is 5 digits.');
+  if (nepal && out.pan && !/^\d{9}$/.test(out.pan)) throw new BookError('PAN / VAT number is 9 digits.');
+  if (!nepal && out.postal_code.length > 12) throw new BookError('Postal code is too long.');
+  if (!nepal && out.pan.length > 30) throw new BookError('Tax number is too long.');
   if (out.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.email)) throw new BookError('That email address doesn’t look right.');
   return out;
 }
@@ -240,6 +245,10 @@ export class Book {
         [c.name, c.country, c.address, c.postal_code, c.pan, c.phone, c.email,
           company.vatRegistered === false ? 0 : 1, company.vatRate ?? 13, company.booksFrom],
       );
+      if (c.country !== 'Nepal') { // the money symbol of the company's own country
+        const code = currencyOfCountry(c.country);
+        b.run('UPDATE company SET currency_symbol = ? WHERE id = 1', [(code && CURRENCIES[code]?.symbol) || code || '¤']);
+      }
       const ids = {};
       for (const [name, parent, nature, gross, sort] of DEFAULT_GROUPS) {
         ids[name] = b.run('INSERT INTO groups (name, parent_id, nature, gross, sort, system) VALUES (?,?,?,?,?,1)', [
@@ -390,8 +399,9 @@ export class Book {
     const c = { ...merged, ...cleanCompany(merged) };
     const rate = Number(c.vat_rate);
     if (!Number.isFinite(rate) || rate < 0 || rate > 100) throw new BookError('VAT rate must be between 0 and 100.');
-    const symbol = c.currency_symbol || 'Rs.';
-    if (!CURRENCY.symbols.includes(symbol)) throw new BookError('Choose Rs., NRs or रु as the currency symbol.');
+    const symbol = String(c.currency_symbol || 'Rs.').trim();
+    if (c.country === 'Nepal' && !CURRENCY.symbols.includes(symbol)) throw new BookError('Choose Rs., NRs or रु as the currency symbol.');
+    if (!symbol || symbol.length > 6) throw new BookError('The currency symbol is 1 to 6 characters.');
     this.tx(() => {
       this.run(
         'UPDATE company SET name=?, country=?, address=?, postal_code=?, pan=?, phone=?, email=?, vat_registered=?, vat_rate=?, currency_symbol=? WHERE id=1',

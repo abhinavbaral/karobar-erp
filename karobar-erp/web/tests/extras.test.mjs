@@ -120,3 +120,24 @@ test('office expenses post to the books as payment vouchers, follow changes and 
   assert.equal(live[0].total, R(2130));
   assert.equal(b.balanceOf(b.ledgerByName('Stationery').id, d(2083, 1, 1)), R(2000));
 });
+
+test('full backup: pack / unpack, every id swapped wherever it appears', async () => {
+  const { packFull, unpackFull, freshIds } = await import('../src/sync/fullBackup.js');
+  const cid = '11111111-1111-4111-8111-111111111111', led = '22222222-2222-4222-8222-222222222222', user = '33333333-3333-4333-8333-333333333333';
+  const dump = { format: 'karobar-cloud', company: { id: cid, name: 'EAD' }, tables: {
+    ledgers: [{ id: led, company_id: cid, name: 'RK Store', created_by: user }],
+    money_records: [{ id: '44444444-4444-4444-8444-444444444444', company_id: cid, data: { partnerId: led, note: `cloud:${led}` }, vouchers: [led] }],
+  } };
+  const { dump: f } = freshIds(dump);
+  const txt = JSON.stringify(f);
+  assert.ok(!txt.includes(cid) && !txt.includes(led));
+  assert.ok(txt.includes(user)); // logins are not the company's: kept
+  assert.equal(f.tables.money_records[0].data.partnerId, f.tables.ledgers[0].id);
+  assert.equal(f.tables.money_records[0].data.note, `cloud:${f.tables.ledgers[0].id}`);
+  const books = new Uint8Array([83, 81, 76, 105, 116, 101, 0, 1, 2, 255]);
+  const back = unpackFull(packFull({ name: 'EAD', books, cloud: dump, og: '{"a":1}' }));
+  assert.deepEqual([...back.books], [...books]);
+  assert.equal(back.cloud.company.name, 'EAD');
+  assert.equal(back.og, '{"a":1}');
+  assert.equal(unpackFull(books), null); // an old books-only backup
+});

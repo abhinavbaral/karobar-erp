@@ -5,7 +5,7 @@
 import * as cloud from '../sync/cloud.js';
 
 export const isDesktop = typeof window !== 'undefined' && !!window.karobar;
-const cloudOn = async () => cloud.CLOUD && !!(await cloud.session());
+export const cloudOn = async () => cloud.CLOUD && !!(await cloud.session());
 
 // ---------- IndexedDB (web) ----------
 const DB_NAME = 'karobar-khata';
@@ -85,15 +85,19 @@ export async function saveCompany(meta, bytes) {
   await idbDo('companies', 'readwrite', (s) => s.put(rec));
 }
 
-export async function removeCompany(id) {
-  if (cloud.isCloudId(id)) throw new Error('A Karobar cloud company can’t be deleted from here yet.');
+export async function removeCompany(id, typed, opts) {
+  if (cloud.isCloudId(id)) {
+    await cloud.deleteCloudCompany(id, typed, opts);
+    try { for (const k of Object.keys(localStorage)) if (k.includes(id)) localStorage.removeItem(k); } catch { /* nothing kept here */ }
+    return;
+  }
   if (isDesktop) return window.karobar.remove(id);
   await idbDo('files', 'readwrite', (s) => s.delete(id));
   await idbDo('companies', 'readwrite', (s) => s.delete(id));
 }
 
-export async function exportBackup(name, bytes) {
-  const file = `${name.replace(/[^\w\- ]+/g, '').trim() || 'company'} ${new Date().toISOString().slice(0, 10)}.kkdb`;
+export async function exportBackup(name, bytes, full = false) {
+  const file = `${name.replace(/[^\w\- ]+/g, '').trim() || 'company'} ${full ? 'full ' : ''}${new Date().toISOString().slice(0, 10)}.kkdb`;
   if (isDesktop) return window.karobar.exportBackup(file, bytes);
   const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: file });

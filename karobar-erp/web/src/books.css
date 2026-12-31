@@ -734,3 +734,5 @@ ul.plain { list-style: none; padding: 0; margin: 0 0 8px; } ul.plain li { paddin
 /* the Light / Dark choice reaches the business screens too (their sheet follows the device unless told) */
 html[data-theme=light] .og { color-scheme: light; }
 html[data-theme=dark] .og { color-scheme: dark; }
+.deleted-cos { margin-top: 16px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.deleted-cos h3 { margin: 0 0 4px; font-size: 14px; }

@@ -12,6 +12,7 @@ import { exportBackup } from '../lib/storage.js';
 import { CountryField } from './Companies.jsx';
 import Security, { RoleRules } from './Security.jsx';
 import { LedgerSyncNote } from '../sync/CloudUI.jsx';
+import { isCloudId } from '../sync/cloud.js';
 
 // SQLite stores audit times in UTC ('2026-12-19 14:43:00'); show them in the computer's own time, BS date
 function localStamp(at) {
@@ -265,9 +266,9 @@ export function Company() {
   };
   const backup = async () => {
     try {
-      // encrypted when security is on, so a backup is as safe as the company file
-      const ok = await exportBackup(c.name, await security.backupBytes());
-      if (ok) showToast('Backup saved');
+      // everything: the books (encrypted when security is on) and the cloud data — sales, purchases, imports, collections, stock
+      const ok = await exportBackup(c.name, await security.fullBackupBytes(), true);
+      if (ok) showToast('Full backup saved — Restore backup brings back the whole company');
     } catch (e) { setErr(e.message); }
   };
   const describe = (a) => {
@@ -287,7 +288,7 @@ export function Company() {
       <div className="screen-head">
         <h1>Alter Company</h1>
         <div className="actions">
-          {book.can('backup') && <button className="ghost" onClick={backup}>Download backup (.kkdb)</button>}
+          {book.can('backup') && <button className="ghost" onClick={backup}>Download full backup (.kkdb)</button>}
           <button className="ghost" onClick={closeCompany}>Close company</button>
         </div>
       </div>
@@ -295,14 +296,14 @@ export function Company() {
         <div className="card form" data-nav onKeyDown={enterToNext}>
           {!editable && <div className="warn-box">Only an owner can change company details.</div>}
           <fieldset className="bare" disabled={!editable}>
-          <CountryField />
+          <CountryField value={f.country || 'Nepal'} onChange={editable ? (v) => setF({ ...f, country: v }) : undefined} />
           <label>Name<input value={f.name} onChange={set('name')} /></label>
           <div className="row-addr">
             <label>Address<input value={f.address} onChange={set('address')} /></label>
-            <label>Postal code<input inputMode="numeric" maxLength={5} value={f.postal_code || ''} onChange={set('postal_code')} /></label>
+            <label>Postal code<input inputMode={f.country === 'Nepal' ? 'numeric' : 'text'} maxLength={f.country === 'Nepal' ? 5 : 12} value={f.postal_code || ''} onChange={set('postal_code')} /></label>
           </div>
           <div className="row2">
-            <label>PAN / VAT no.<input inputMode="numeric" maxLength={9} value={f.pan} onChange={set('pan')} /></label>
+            <label>{f.country === 'Nepal' ? 'PAN / VAT no.' : 'Tax / VAT no.'}<input inputMode={f.country === 'Nepal' ? 'numeric' : 'text'} maxLength={f.country === 'Nepal' ? 9 : 30} value={f.pan} onChange={set('pan')} /></label>
             <label>Phone<input type="tel" value={f.phone} onChange={set('phone')} /></label>
           </div>
           <label>Email<input type="email" value={f.email} onChange={set('email')} /></label>
@@ -310,7 +311,7 @@ export function Company() {
             <label className="check"><input type="checkbox" checked={!!f.vat_registered} onChange={set('vat_registered')} /> VAT registered</label>
             <label>VAT rate %<input className="num" value={f.vat_rate} onChange={set('vat_rate')} /></label>
           </div>
-          <CurrencyPanel symbol={f.currency_symbol || 'Rs.'} onSymbol={(v) => setF({ ...f, currency_symbol: v })} />
+          <CurrencyPanel symbol={f.currency_symbol || 'Rs.'} onSymbol={(v) => setF({ ...f, currency_symbol: v })} nepal={(f.country || 'Nepal') === 'Nepal'} />
           <p className="muted small">Books begin {toBSLong(c.books_from)}.</p>
           </fieldset>
           <LockPanel />
@@ -356,8 +357,12 @@ export function Company() {
 
 /** Delete company: "Are you sure?" -> Yes -> "Delete permanently" unlocks after 2 seconds. */
 function DeleteCompany({ onClose }) {
-  const { book, deleteCompany, showToast } = useApp();
+  const { book, deleteCompany, showToast, meta } = useApp();
   const c = book.company();
+  const onCloud = !!meta && isCloudId(meta.id);
+  const [typed, setTyped] = useState('');
+  const [forever, setForever] = useState(false);
+  const [dropAccount, setDropAccount] = useState(false);
   const vouchers = useMemo(() => book.get('SELECT COUNT(*) AS n FROM vouchers WHERE cancelled = 0').n, [book]);
   const [sure, setSure] = useState(false);
   const [wait, setWait] = useState(2);
@@ -374,7 +379,8 @@ function DeleteCompany({ onClose }) {
   const finish = async () => {
     setBusy(true); setErr('');
     try {
-      const gone = await deleteCompany();
+      const gone = await deleteCompany(onCloud ? typed : undefined, onCloud ? { forever, dropAccount } : undefined);
+      if (onCloud && dropAccount) { showToast(`${gone} and your login deleted`, 'warn'); setTimeout(() => location.reload(), 800); return; }
       showToast(`${gone} deleted`, 'warn');
     } catch (e) { setErr(e.message); setBusy(false); }
   };
@@ -387,8 +393,11 @@ function DeleteCompany({ onClose }) {
           {vouchers ? <> and its <strong>{vouchers}</strong> vouchers</> : ''}?
         </p>
         <p className="muted small" style={{ margin: 0 }}>
-          {window.karobar ? 'The file goes to the Recycle Bin, so it can be restored from there.' : 'This can’t be undone.'}
+          {onCloud ? (forever || dropAccount ? 'It is removed from Karobar cloud for everyone, with its daily backups, now. This can’t be undone — download a full backup first if you may need it.' : 'Everyone loses access now. It waits 30 days under “Deleted companies” on the company list, where you can restore it; after that it is removed for good.') : window.karobar ? 'The file goes to the Recycle Bin, so it can be restored from there.' : 'This can’t be undone.'}
         </p>
+        {onCloud && <label className="check"><input type="checkbox" checked={forever} onChange={(e) => setForever(e.target.checked)} /> Delete forever now (no 30 days to restore it)</label>}
+        {onCloud && <label className="check"><input type="checkbox" checked={dropAccount} onChange={(e) => setDropAccount(e.target.checked)} /> Also delete my login ({'I have no other company'}) — the company can’t be restored then</label>}
+        {onCloud && sure && <label>Type <b>{meta.name}</b> to confirm<input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus /></label>}
         {err && <div className="error">{err}</div>}
         <div className="actions">
           {!sure ? (
@@ -399,7 +408,7 @@ function DeleteCompany({ onClose }) {
           ) : (
             <>
               <button className="ghost" onClick={onClose}>Keep company</button>
-              <button className="danger solid" disabled={wait > 0 || busy} onClick={finish}>
+              <button className="danger solid" disabled={wait > 0 || busy || (onCloud && typed.trim().toLowerCase() !== meta.name.trim().toLowerCase())} onClick={finish}>
                 {busy ? 'Deleting…' : wait > 0 ? `Delete permanently (${wait})` : 'Delete permanently'}
               </button>
             </>
@@ -411,7 +420,7 @@ function DeleteCompany({ onClose }) {
 }
 
 /** Tally's Base Currency Information. Fixed for the Nepal build; only the printed symbol can change. */
-function CurrencyPanel({ symbol, onSymbol }) {
+function CurrencyPanel({ symbol, onSymbol, nepal = true }) {
   const [sample, setSample] = useState('1,23,45,67,890.50');
   const p = toPaisa(sample);
   const rows = [
@@ -422,12 +431,12 @@ function CurrencyPanel({ symbol, onSymbol }) {
   ];
   return (
     <fieldset className="currency">
-      <legend>Base currency <span className="muted small">Nepal build · fixed</span></legend>
+      <legend>Base currency</legend>
       <div className="cur-grid">
         <label>Symbol
-          <select value={symbol} onChange={(e) => onSymbol(e.target.value)}>
+          {nepal ? <select value={symbol} onChange={(e) => onSymbol(e.target.value)}>
             {CURRENCY.symbols.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
+          </select> : <input value={symbol} maxLength={6} onChange={(e) => onSymbol(e.target.value)} />}
         </label>
         {rows.map(([k, v]) => <div key={k} className="cur-fixed"><span>{k}</span><strong>{v}</strong></div>)}
       </div>

@@ -58,6 +58,19 @@ export async function signUp(email, password) {
   const d = must(await sb().auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: location.origin + location.pathname } }));
   return { session: d.session, needsConfirm: !d.session };
 }
+/**
+ * Owner only: delete a cloud company (typed = its exact name). By default it waits 30 days in "Deleted companies"
+ * and can be restored; forever removes it now; dropAccount also removes the owner's own login (no other company).
+ */
+export async function deleteCloudCompany(cid, typed, { forever = false, dropAccount = false } = {}) {
+  return must(await sb().rpc('delete_company', { c: cid, typed, forever, drop_account: dropAccount }));
+}
+export async function deletedCompanies() { return must(await sb().rpc('deleted_companies', {})) || []; }
+export async function restoreCompany(cid) { return must(await sb().rpc('restore_company', { c: cid })); }
+/** every row of the company (full backup) */
+export async function exportCloud(cid) { return must(await sb().rpc('export_company', { c: cid })); }
+/** a new company from a full backup's cloud part (ids already swapped); returns its id */
+export async function importCloud(dump) { return must(await sb().rpc('import_company', { dump })); }
 export async function signOut() { stopWatching(); await sb().auth.signOut(); }
 export const onAuth = (fn) => sb().auth.onAuthStateChange((_e, s) => fn(s)).data.subscription;
 

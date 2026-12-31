@@ -3,12 +3,13 @@ import { Logo } from '../components/Logo.jsx';
 import { toBSDay } from '../lib/nepdate.js';
 import { useEffect, useState } from 'react';
 import { useApp, IS_DEMO } from '../state/app.jsx';
-import { DateInput, Kbd, useRowNav } from '../components/ui.jsx';
+import { DateInput, Kbd, useRowNav, Modal } from '../components/ui.jsx';
 import { enterToNext, useHotkeys } from '../components/keys.js';
 import { listCompanies, isDesktop } from '../lib/storage.js';
 import { fyOf, fyRange, todayIso, toBSLong } from '../lib/nepdate.js';
 import { cleanCompany } from '../db/book.js';
 import { COUNTRY } from '../db/schema.js';
+import { COUNTRIES } from '../lib/countries.js';
 import * as cloud from '../sync/cloud.js';
 import { CloudLogin, PeopleModal, useCloudSession } from '../sync/CloudUI.jsx';
 
@@ -19,6 +20,9 @@ const localIso = (t) => { const d = new Date(t); return `${d.getFullYear()}-${St
 export default function Companies() {
   const { SQL, openCompany, createCompany, createDemo, importCompany, error, setError, pendingLogin } = useApp();
   const [list, setList] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [gone, setGone] = useState([]); // deleted cloud companies this owner can restore (30 days)
+  const loadGone = () => { if (cloud.CLOUD) cloud.deletedCompanies().then(setGone).catch(() => setGone([])); };
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [people, setPeople] = useState(null);
@@ -27,7 +31,8 @@ export default function Companies() {
   useEffect(() => {
     if (cloud.CLOUD && !signedIn) return;
     listCompanies().then(setList).catch((e) => setError(e.message));
-  }, [setError, signedIn]);
+    if (signedIn) loadGone();
+  }, [setError, signedIn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // web demo: open (or make) the sample company straight away, but only on first load,
   // so "Switch company" stays on this list instead of reopening the same company
@@ -92,6 +97,7 @@ export default function Companies() {
                       {' · '}
                       <button className="link" onClick={run(() => openCompany(c.id, c.name))}>Open</button>
                       {' · '}<button className="link" onClick={() => setPeople(c)}>People</button>
+                      {c.cloud && c.role === 'owner' && <>{' · '}<button className="link danger-link" onClick={() => setDeleting(c)}>Delete</button></>}
                     </td>
                   </tr>
                 ))}
@@ -110,6 +116,17 @@ export default function Companies() {
             </p>
           )}
           {people && <PeopleModal company={people} onClose={() => setPeople(null)} />}
+          {deleting && <DeleteCloudCompany company={deleting} onClose={() => setDeleting(null)} onDone={(name, droppedAccount) => { setDeleting(null); if (droppedAccount) { cloud.signOut().then(() => location.reload()); return; } setList(null); listCompanies().then(setList); loadGone(); setError(null); void name; }} />}
+          {gone.length > 0 && (
+            <div className="deleted-cos">
+              <h3>Deleted companies</h3>
+              <p className="muted small">Kept for 30 days after deleting, then removed for good. Restore brings one back exactly as it was, for everyone who had it.</p>
+              <table className="grid"><tbody>{gone.map((g) => (
+                <tr key={g.id}><td><strong>{g.name}</strong></td><td className="muted small">deleted {toBSDay(localIso(g.deleted_at))} · removed for good on {toBSLong(g.purge_on)}</td>
+                  <td className="num"><button className="link" disabled={busy} onClick={run(async () => { await cloud.restoreCompany(g.id); loadGone(); setList(await listCompanies()); })}>Restore</button></td></tr>
+              ))}</tbody></table>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -118,7 +135,8 @@ export default function Companies() {
 
 function CreateCompany({ onCancel, onCreate, busy }) {
   const fyStart = fyRange(fyOf(todayIso())).from;
-  const [f, setF] = useState({ name: '', address: '', postalCode: '', pan: '', phone: '', email: '', vatRegistered: true, vatRate: 13, booksFrom: fyStart });
+  const [f, setF] = useState({ country: COUNTRY, name: '', address: '', postalCode: '', pan: '', phone: '', email: '', vatRegistered: true, vatRate: 13, booksFrom: fyStart });
+  const nepal = f.country === 'Nepal';
   const [err, setErr] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const submit = () => {
@@ -133,14 +151,14 @@ function CreateCompany({ onCancel, onCreate, busy }) {
   return (
     <div className="card form" data-nav onKeyDown={enterToNext}>
       <h2>Create company</h2>
-      <CountryField />
+      <CountryField value={f.country} onChange={(v) => setF({ ...f, country: v })} />
       <label>Company name<input autoFocus value={f.name} onChange={set('name')} /></label>
       <div className="row-addr">
         <label>Address<input value={f.address} onChange={set('address')} placeholder="Tole, municipality, district" /></label>
-        <label>Postal code<input className="num-left" inputMode="numeric" maxLength={5} value={f.postalCode} onChange={set('postalCode')} /></label>
+        <label>Postal code<input className="num-left" inputMode={nepal ? 'numeric' : 'text'} maxLength={nepal ? 5 : 12} value={f.postalCode} onChange={set('postalCode')} /></label>
       </div>
       <div className="row2">
-        <label>PAN / VAT no.<input inputMode="numeric" maxLength={9} value={f.pan} onChange={set('pan')} placeholder="9 digits" /></label>
+        <label>{nepal ? 'PAN / VAT no.' : 'Tax / VAT no.'}<input inputMode={nepal ? 'numeric' : 'text'} maxLength={nepal ? 9 : 30} value={f.pan} onChange={set('pan')} placeholder={nepal ? '9 digits' : ''} /></label>
         <label>Phone<input type="tel" value={f.phone} onChange={set('phone')} /></label>
       </div>
       <label>Email<input type="email" value={f.email} onChange={set('email')} placeholder="accounts@yourcompany.com.np" /></label>
@@ -160,14 +178,14 @@ function CreateCompany({ onCancel, onCreate, busy }) {
   );
 }
 
-/** Country is fixed to Nepal in this build: shown, never editable, skipped by Enter/Tab. */
-export function CountryField() {
+/** The company's country: Nepal by default, any country can be chosen (Nepal keeps BS dates and the IRD reports). */
+export function CountryField({ value = COUNTRY, onChange, disabled }) {
   return (
     <label>Country
-      <div className="locked" aria-readonly="true">
-        <span>{COUNTRY}</span>
-        <span className="muted small">Nepal build · fixed</span>
-      </div>
+      <select value={value} onChange={(e) => onChange?.(e.target.value)} disabled={disabled || !onChange}>
+        {COUNTRIES.map((c) => <option key={c}>{c}</option>)}
+      </select>
+      {value !== 'Nepal' && <span className="muted small">PAN and postal code take any form. Dates, the fiscal year and the IRD Sales/Purchase Books stay as in Nepal.</span>}
     </label>
   );
 }
@@ -253,5 +271,38 @@ function Login() {
         <button className="primary" onClick={go} disabled={busy || waiting > 0}>{busy ? 'Opening…' : mode === 'login' ? 'Log in' : 'Reset and open'}</button>
       </div>
     </div>
+  );
+}
+
+
+/** From the company list: an owner deletes a cloud company (its name typed to confirm) */
+function DeleteCloudCompany({ company, onClose, onDone }) {
+  const [typed, setTyped] = useState('');
+  const [forever, setForever] = useState(false);
+  const [dropAccount, setDropAccount] = useState(false);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const ok = typed.trim().toLowerCase() === company.name.trim().toLowerCase();
+  const now = forever || dropAccount;
+  const go = async () => {
+    setBusy(true); setErr('');
+    try {
+      const name = await cloud.deleteCloudCompany(company.id, typed, { forever, dropAccount });
+      if (now) { try { for (const k of Object.keys(localStorage)) if (k.includes(company.id)) localStorage.removeItem(k); } catch { /* none */ } }
+      onDone(name || company.name, dropAccount);
+    } catch (e) { setErr(e.message); setBusy(false); }
+  };
+  return (
+    <Modal title="Delete company" onClose={onClose} width={500}>
+      <div className="form">
+        <p style={{ margin: 0 }}>Delete <strong>{company.name}</strong>? Everyone who has it loses access.</p>
+        <p className="muted small" style={{ margin: 0 }}>{now ? 'It is removed now, with all its vouchers, stock, sales, purchases and daily backups. This can’t be undone — open it and download a full backup first if you may need it.' : 'It waits 30 days under “Deleted companies” below, where you can restore it. After that it is removed for good.'}</p>
+        <label className="check"><input type="checkbox" checked={forever} onChange={(e) => setForever(e.target.checked)} /> Delete forever now</label>
+        <label className="check"><input type="checkbox" checked={dropAccount} onChange={(e) => setDropAccount(e.target.checked)} /> Also delete my login (I have no other company)</label>
+        <label>Type <b>{company.name}</b> to confirm<input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus /></label>
+        {err && <div className="error">{err}</div>}
+        <div className="actions"><button className="ghost" onClick={onClose}>Keep company</button><button className="danger solid" disabled={!ok || busy} onClick={go}>{busy ? 'Deleting…' : now ? 'Delete permanently' : 'Delete'}</button></div>
+      </div>
+    </Modal>
   );
 }

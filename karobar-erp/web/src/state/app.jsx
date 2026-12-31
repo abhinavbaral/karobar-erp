@@ -10,6 +10,7 @@ import { attachItems } from '../sync/items.js';
 import { attachLedgers } from '../sync/ledgers.js';
 import { attachBooksMoney } from '../sync/booksMoney.js';
 import { loadCloudBooks } from '../sync/booksMirror.js';
+import { packFull, unpackFull, freshIds } from '../sync/fullBackup.js';
 
 // the sample-company web demo; never on the company website, which signs in to Karobar cloud instead
 export const IS_DEMO = import.meta.env.VITE_DEMO === 'true' && !cloud.CLOUD;
@@ -268,16 +269,26 @@ export function AppProvider({ children }) {
   }, [SQL, adopt]);
 
   const importCompany = useCallback(async () => {
-    const bytes = await storage.pickBackup();
-    if (!bytes) return false;
+    const picked = await storage.pickBackup();
+    if (!picked) return false;
+    // a full backup: the books file plus the cloud data (or this device's business screens)
+    const full = unpackFull(picked);
+    const bytes = full ? full.books : picked;
+    let id = null;
+    if (full?.cloud) {
+      if (!(await storage.cloudOn())) throw new BookError('This full backup holds cloud data (sales, purchases, collections…). Sign in to Karobar cloud first, then restore it, so everything comes back.');
+      id = await cloud.importCloud(freshIds(full.cloud).dump); // a new company, you its owner; fresh ids so it can sit next to the original
+    }
     if (isVault(bytes)) {
-      const id = storage.newId();
+      id = id || storage.newId();
       await storage.saveCompany({ id, name: 'Restored company (locked)', lastEntry: null, secured: true }, bytes);
       setPendingLogin({ id, name: 'Restored company', bytes });
       return true;
     }
     const b = Book.open(SQL, bytes);
-    const m = metaOf(b, await storage.newCompanyId(b.company().name));
+    id = id || await storage.newCompanyId(b.company().name);
+    if (full?.og && !full.cloud) { try { localStorage.setItem(`kk.og:${id}`, typeof full.og === 'string' ? full.og : JSON.stringify(full.og)); } catch { /* too big for this browser */ } }
+    const m = metaOf(b, id);
     await storage.saveCompany(m, bytes);
     adopt(b, m);
     return true;
@@ -321,13 +332,13 @@ export function AppProvider({ children }) {
   }, [book, version, lock]);
 
   /** Delete the open company (owners only when security is on). The screen asks "Are you sure?" first. */
-  const deleteCompany = useCallback(async () => {
+  const deleteCompany = useCallback(async (typed, opts) => {
     const b = bookRef.current, m = metaRef.current;
     if (!b || !m) return;
     if (vaultRef.current) b.require('users.manage');
     clearTimeout(saveTimer.current);
     saveTimer.current = null;
-    await storage.removeCompany(m.id);
+    await storage.removeCompany(m.id, typed, opts);
     b.close();
     vaultRef.current = null;
     setBook(null);
@@ -418,6 +429,18 @@ export function AppProvider({ children }) {
       b.require('backup');
       const plain = b.export();
       return vaultRef.current ? vaultRef.current.seal(plain) : plain;
+    },
+    /** one file with everything: the books and the cloud rows (or, on this device only, the business screens' data) */
+    async fullBackupBytes() {
+      const b = bookRef.current, m = metaRef.current;
+      b.require('backup');
+      const plain = b.export();
+      const books = vaultRef.current ? vaultRef.current.seal(plain) : plain;
+      const onCloud = m && cloud.isCloudId(m.id);
+      const cloudDump = onCloud ? await cloud.exportCloud(m.id) : null;
+      let og = null;
+      if (!onCloud) { try { og = localStorage.getItem(`kk.og:${m.id}`); } catch { /* none */ } }
+      return packFull({ name: b.company().name, books, cloud: cloudDump, og });
     },
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
 
