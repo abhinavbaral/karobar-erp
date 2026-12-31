@@ -4,12 +4,13 @@
 import { DDL, SCHEMA_VERSION, MIGRATIONS, COUNTRY, DEFAULT_GROUPS, DEFAULT_LEDGERS, VOUCHER_TYPES, isTrade } from './schema.js';
 import { CURRENCY, money } from '../lib/money.js';
 import { can, ROLES, ACTION_TEXT, GRANTABLE, allowedFor } from './security.js';
-import { fyOf, addDays } from '../lib/nepdate.js';
+import { fyOf, addDays, toBS } from '../lib/nepdate.js';
 
 import { BookError } from './errors.js';
 import { BillMethods } from './bills.js';
 import { InventoryMethods } from './inventory.js';
 import { MirrorMethods } from './mirror.js';
+import { ExtraMethods } from './extras.js';
 import { currencyOfCountry, CURRENCIES, PRESET_RATES, RATE_SCALE } from '../lib/currencies.js';
 
 export { BookError };
@@ -515,7 +516,7 @@ export class Book {
    * billwise / credit_days / check_credit: Tally's "maintain balances bill-by-bill", "default credit period"
    * and "check for credit days during voucher entry". A new party ledger keeps bills by default.
    */
-  saveLedger({ id, name, group_id, opening = 0, pan = '', address = '', phone = '', billwise, credit_days, check_credit, country, active, province, mailing_name }) {
+  saveLedger({ id, name, group_id, opening = 0, pan = '', address = '', phone = '', billwise, credit_days, check_credit, country, active, province, mailing_name, tds_rate, tds_nature, interest_pct }) {
     this.require(id ? 'ledger.alter' : 'ledger.create');
     name = String(name || '').trim();
     if (!name) throw new BookError('Ledger name is required.');
@@ -541,12 +542,17 @@ export class Book {
     }
     const prov = String(province ?? before?.province ?? '').trim().slice(0, 60);
     const mail = String(mailing_name ?? before?.mailing_name ?? '').trim().slice(0, 120);
-    const row = { name, group_id: Number(group_id), opening, pan, address, phone, billwise: bw ? 1 : 0, credit_days: days, check_credit: check ? 1 : 0, country: ctry, active: inUse ? 1 : 0, province: prov, mailing_name: mail };
+    const tds = tds_rate === undefined || tds_rate === '' ? (before?.tds_rate || 0) : Number(tds_rate);
+    if (!(tds >= 0 && tds <= 50)) throw new BookError('TDS rate should be between 0 and 50%.');
+    const tdsNat = String(tds_nature ?? before?.tds_nature ?? '').trim().slice(0, 60);
+    const intr = interest_pct === undefined || interest_pct === '' ? (before?.interest_pct || 0) : Number(interest_pct);
+    if (!(intr >= 0 && intr <= 60)) throw new BookError('Interest should be between 0 and 60% a year.');
+    const row = { name, group_id: Number(group_id), opening, pan, address, phone, billwise: bw ? 1 : 0, credit_days: days, check_credit: check ? 1 : 0, country: ctry, active: inUse ? 1 : 0, province: prov, mailing_name: mail, tds_rate: tds, tds_nature: tdsNat, interest_pct: intr };
     return this.tx(() => {
       if (id) {
         if (before.system && before.group_id !== row.group_id) throw new BookError('Built-in ledgers cannot move to another group.');
-        this.run('UPDATE ledgers SET name=?, group_id=?, opening=?, pan=?, address=?, phone=?, billwise=?, credit_days=?, check_credit=?, country=?, active=?, province=?, mailing_name=? WHERE id=?', [
-          name, row.group_id, opening, pan, address, phone, row.billwise, days, row.check_credit, ctry, row.active, prov, mail, id,
+        this.run('UPDATE ledgers SET name=?, group_id=?, opening=?, pan=?, address=?, phone=?, billwise=?, credit_days=?, check_credit=?, country=?, active=?, province=?, mailing_name=?, tds_rate=?, tds_nature=?, interest_pct=? WHERE id=?', [
+          name, row.group_id, opening, pan, address, phone, row.billwise, days, row.check_credit, ctry, row.active, prov, mail, tds, tdsNat, intr, id,
         ]);
         // switched on: rebuild its bills from history; switched off: its bills go
         if (row.billwise && !before.billwise) this.rebuildBills(id);
@@ -554,8 +560,8 @@ export class Book {
         this.audit('update', 'ledger', id, before, row);
         return id;
       }
-      const nid = this.run('INSERT INTO ledgers (name, group_id, opening, pan, address, phone, billwise, credit_days, check_credit, country, province, mailing_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', [
-        name, row.group_id, opening, pan, address, phone, row.billwise, days, row.check_credit, ctry, prov, mail,
+      const nid = this.run('INSERT INTO ledgers (name, group_id, opening, pan, address, phone, billwise, credit_days, check_credit, country, province, mailing_name, tds_rate, tds_nature, interest_pct) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', [
+        name, row.group_id, opening, pan, address, phone, row.billwise, days, row.check_credit, ctry, prov, mail, tds, tdsNat, intr,
       ]);
       this.audit('create', 'ledger', nid, null, row);
       return nid;
@@ -941,6 +947,7 @@ export class Book {
   saveVoucher(input) {
     this.require(input.id ? 'voucher.alter' : 'voucher.create');
     this.refuseCloud(input.id);
+    this.refuseLocked(input.date, input.id ? this.voucher(input.id)?.date : null);
     const built = this.buildEntries(input);
     if (VOUCHER_TYPES[input.type].reversing && (!input.upto || input.upto < input.date)) {
       throw new BookError('Give the date this reversing journal applies up to (on or after its own date).');
@@ -1042,6 +1049,7 @@ export class Book {
     if (!VOUCHER_TYPES[type]) throw new BookError('Unknown voucher type.');
     const vt = this.resolveVtype(type, vtypeId);
     if (!date || date < this.company().books_from) throw new BookError('Date is before the books begin.');
+    this.refuseLocked(date);
     const lines = entries.filter((e) => e.amount);
     if (lines.length < 2) throw new BookError('A voucher needs at least two entries.');
     if (lines.reduce((s, e) => s + e.amount, 0) !== 0) throw new BookError('Debit and credit do not match.');
@@ -1097,13 +1105,15 @@ export class Book {
       this.run('INSERT OR REPLACE INTO memo_info (voucher_id, upto) VALUES (?, ?)', [id, VOUCHER_TYPES[input.type].reversing ? input.upto : null]);
       return;
     }
-    this.insertEntries(id, built.entries);
+    this._cc = input.costCentres || null; // { ledgerId: costCentreId } chosen on the voucher
+    try { this.insertEntries(id, built.entries); } finally { this._cc = null; }
     this.writeBills(id, input, built.entries);
   }
   insertEntries(voucherId, entries) {
     for (const e of entries) {
-      this.run('INSERT INTO entries (voucher_id, ledger_id, amount, line, role) VALUES (?,?,?,?,?)', [
-        voucherId, e.ledger_id, e.amount, e.line, e.role,
+      const cc = this._cc?.[e.ledger_id] ? Number(this._cc[e.ledger_id]) : null;
+      this.run('INSERT INTO entries (voucher_id, ledger_id, amount, line, role, cost_centre_id) VALUES (?,?,?,?,?,?)', [
+        voucherId, e.ledger_id, e.amount, e.line, e.role, cc,
       ]);
     }
   }
@@ -1113,6 +1123,7 @@ export class Book {
     const before = this.voucher(id);
     if (!before) throw new BookError('Voucher not found.');
     if (before.cancelled) return;
+    this.refuseLocked(before.date);
     this.tx(() => {
       this.run("UPDATE vouchers SET cancelled = 1, updated_at = datetime('now') WHERE id = ?", [id]);
       this.audit('cancel', 'voucher', id, before, { cancelled: 1 });
@@ -1136,6 +1147,7 @@ export class Book {
   deleteVoucher(id) {
     this.require('voucher.cancel');
     this.refuseCloud(id);
+    this.refuseLocked(this.voucher(id)?.date);
     const why = this.voucherDeleteBlock(id);
     if (why) throw new BookError(why);
     const before = this.voucher(id);
@@ -1246,6 +1258,18 @@ export class Book {
     }
   }
 
+  /** Period lock (Tally's "Disallow entries before"): no voucher on or before this date can be made, changed or cancelled */
+  lockUntil() { return this.getMeta('lock_until', '') || ''; }
+  setLockUntil(date) {
+    if (this.securityOn() && this.user?.role !== 'owner') throw new BookError('Only the owner can lock or unlock the books.');
+    const before = this.lockUntil();
+    this.setMeta('lock_until', date || '');
+    this.audit('update', 'lock', null, { lock_until: before }, { lock_until: date || '' });
+  }
+  refuseLocked(...dates) {
+    const lock = this.lockUntil();
+    if (lock && dates.some((d) => d && d <= lock)) throw new BookError(`The books are locked up to ${toBS(lock)}. Ask the owner to change the lock date in Company to enter or change vouchers in that period.`);
+  }
   getMeta(key, fallback = null) {
     return this.get('SELECT value FROM meta WHERE key = ?', [key])?.value ?? fallback;
   }
@@ -1259,4 +1283,4 @@ export class Book {
 }
 
 // bill-wise details live in bills.js
-Object.assign(Book.prototype, BillMethods, InventoryMethods, MirrorMethods);
+Object.assign(Book.prototype, BillMethods, InventoryMethods, MirrorMethods, ExtraMethods);

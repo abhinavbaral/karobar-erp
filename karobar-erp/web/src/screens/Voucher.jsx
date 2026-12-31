@@ -155,6 +155,7 @@ function inputOf(f) {
   return {
     id: f.id, type: f.type, vtypeId: f.vtypeId, date: f.date, partyId: f.partyId, refNo: f.refNo, narration: f.narration, due: f.due || null, upto: f.upto || null,
     applyVat: f.applyVat, lines: f.lines.map((l) => ({ ledgerId: l.ledgerId, amount: l.amount, side: l.side, ...(l.less && !f.asVoucher ? { less: true } : {}) })),
+    ...(f.costCentres && Object.keys(f.costCentres).length ? { costCentres: f.costCentres } : {}),
     ...(f.asVoucher ? { asVoucher: true } : {}),
     ...(f.itemMode && !f.asVoucher ? { items: f.items.filter((r) => r.itemId), itemLedgerId: f.itemLedgerId } : {}),
     ...(f.moves ? { moves: f.moves.filter((r) => r.itemId).map((r) => (VOUCHER_TYPES[f.type].moves === 'signed'
@@ -176,7 +177,11 @@ export default function Voucher({ params }) {
   itemLedgerOf = (itemId, type) => book.itemLedgerFor(book.stockItem(itemId), type);
   tradeLedgerOf = (type) => book.systemLedger(VOUCHER_TYPES[type].trade === 'sales' ? 'Sales' : 'Purchase').id;
   // a saved voucher the invoice layout can't hold (an import with discounts, round-off…) opens As Voucher, as Dr/Cr lines
-  const openForm = (v) => formFromVoucher(v, v.entry_mode === 'voucher' || (asVoucherFits(v) && !book.formFits(v)));
+  const openForm = (v) => {
+    const f = formFromVoucher(v, v.entry_mode === 'voucher' || (asVoucherFits(v) && !book.formFits(v)));
+    const cc = Object.fromEntries((v.entries || []).filter((e) => e.cost_centre_id).map((e) => [e.ledger_id, e.cost_centre_id]));
+    return Object.keys(cc).length ? { ...f, costCentres: cc } : f;
+  };
   const [form, setForm] = useState(() => (params.id ? openForm(book.voucher(params.id))
     : params.copyFrom ? copyOf(openForm(book.voucher(params.copyFrom)))
       : blankForm(book, params.type || 'sales', null, workDate, params.vtypeId)));
@@ -819,6 +824,8 @@ export default function Voucher({ params }) {
         </table>
         )}
 
+        <VoucherExtras book={book} version={version} form={form} type={type} update={update} disabled={!mayEdit || !!form.cancelled} />
+
         {meta.reversing && (
           <div className="v-upto">
             <label>Applies up to (BS)<DateInput value={form.upto || form.date} onChange={(d) => update({ upto: d })} label="Applies up to" /></label>
@@ -1046,5 +1053,42 @@ function ModeModal({ modes, current, onPick, onClose }) {
       </div>
       <p className="muted small">The choice is remembered for this kind of voucher.</p>
     </Modal>
+  );
+}
+
+
+/**
+ * Below the lines: a cost centre for each income or expense line (when the company has cost centres), and on a journal a
+ * "Deduct TDS" button for a head with a TDS rate (adds Cr TDS Payable and takes it off the party's credit).
+ */
+function VoucherExtras({ book, version, form, type, update, disabled }) {
+  const centres = useMemo(() => book.costCentres(), [book, version]);
+  const ids = [...new Set([...(form.lines || []).map((l) => l.ledgerId), form.itemLedgerId].filter(Boolean).map(Number))];
+  const pl = ids.filter((id) => book.ledgerIn(id, 'Sales Accounts', 'Direct Incomes', 'Indirect Incomes', 'Purchase Accounts', 'Direct Expenses', 'Indirect Expenses'));
+  const cc = form.costCentres || {};
+  // TDS on a journal: the head (Dr) with a rate, the party (Cr) it is paid to
+  const tdsId = book.ledgerByName('TDS Payable')?.id;
+  const hasTds = (form.lines || []).some((l) => l.ledgerId && Number(l.ledgerId) === tdsId);
+  const head = type === 'journal' && !hasTds ? (form.lines || []).find((l) => l.side === 'Dr' && l.ledgerId && book.ledger(l.ledgerId)?.tds_rate > 0) : null;
+  const party = head && (form.lines || []).find((l) => l.side === 'Cr' && l.ledgerId && Number(l.ledgerId) !== tdsId);
+  const hl = head && book.ledger(head.ledgerId);
+  const tds = head ? Math.round((head.amount * hl.tds_rate) / 100) : 0;
+  const deduct = () => {
+    const tid = book.tdsLedger();
+    update({ lines: [...form.lines.map((l) => (l === party ? { ...l, amount: Math.max(0, l.amount - tds) } : l)).filter((l) => l.ledgerId || l.amount), { key: Date.now(), ledgerId: tid, amount: tds, side: 'Cr' }, { key: Date.now() + 1, ledgerId: null, amount: 0, side: 'Dr' }] });
+  };
+  if (!(centres.length && pl.length) && !(head && party && tds > 0)) return null;
+  return (
+    <div className="v-extras no-print">
+      {centres.length > 0 && pl.map((id) => (
+        <label key={id} className="v-cc">Cost centre · {book.ledger(id)?.name}
+          <select value={cc[id] || ''} disabled={disabled} onChange={(e) => update({ costCentres: { ...cc, [id]: e.target.value ? Number(e.target.value) : undefined } })}>
+            <option value="">Not allocated</option>{centres.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select></label>
+      ))}
+      {head && party && tds > 0 && !disabled && (
+        <button type="button" className="ghost" onClick={deduct}>Deduct TDS {hl.tds_rate}% on {hl.name}: {money(tds)} (Cr TDS Payable, {book.ledger(party.ledgerId)?.name} gets {money(party.amount - tds)})</button>
+      )}
+    </div>
   );
 }

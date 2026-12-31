@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useApp } from '../../state/app.jsx'
+import { postExpenses, expensesNotInBooks } from '../../sync/expensesToBooks.js'
 import { DateInput } from '../components/DateInput.jsx'
 import BankSelect from '../components/BankSelect.jsx'
 import { useStore } from '@shared/store/store.jsx'
@@ -11,8 +13,24 @@ const canEdit = r => ['Owner', 'Accountant'].includes(r)
 const MODES = ['Cash', 'Bank', 'Cheque', 'Fonepay']
 const FREQ = ['Weekly', 'Monthly', 'Quarterly', 'Yearly']
 
+// every expense saved, changed, deleted or made from a schedule here goes to the books as a payment voucher
+function useBooksPosting() {
+  const { state: s, actions, setToast } = useStore(), { book, version } = useApp()
+  const pending = useRef(false)
+  const report = r => { if (r.errors.length) setToast?.({ ok: false, text: 'Not posted to the books: ' + r.errors.join('; ') }) }
+  useEffect(() => { if (!pending.current || !book) return; pending.current = false; report(postExpenses(book, s)) }, [s.expenses]) // eslint-disable-line react-hooks/exhaustive-deps
+  const wrap = name => (...a) => { const r = actions[name](...a); if (r) pending.current = true; return r }
+  const missing = useMemo(() => { try { return expensesNotInBooks(book, s) } catch { return [] } }, [book, version, s.expenses]) // eslint-disable-line react-hooks/exhaustive-deps
+  const postAll = () => { const r = postExpenses(book, s); report(r); if (!r.errors.length) setToast?.({ ok: true, text: `${r.posted + r.replaced} expense${r.posted + r.replaced === 1 ? '' : 's'} posted to the books` }) }
+  return { act: { saveExpense: wrap('saveExpense'), deleteExpense: wrap('deleteExpense'), runRecurring: wrap('runRecurring') }, missing, postAll }
+}
+function BooksNote({ missing, postAll, can }) {
+  if (!missing.length) return null
+  return <p className="notice">{missing.length} expense{missing.length === 1 ? ' is' : 's are'} not in the books yet (payment vouchers).{can && <> <button className="linkbtn" onClick={postAll}>Post {missing.length === 1 ? 'it' : 'them'} now</button></>}</p>
+}
+
 export function Expenses() {
-  const { state: s, user, actions } = useStore()
+  const { state: s, user } = useStore(), { act: actions, missing, postAll } = useBooksPosting()
   const [edit, setEdit] = useState(() => takeKept('new-expense') ? {} : null), [q, setQ] = useState(''), [cat, setCat] = useState('')
   const month = todayISO().slice(0, 7), list = s.expenses || []
   const rows = useMemo(() => list.filter(e => (!cat || e.category === cat) && (!q || (e.no + ' ' + e.paidTo + ' ' + e.ref + ' ' + e.category).toLowerCase().includes(q.toLowerCase()))).sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)), [list, q, cat])
@@ -23,6 +41,7 @@ export function Expenses() {
   return <div className="page">
     <div className="ph"><div><h1>Expenses</h1></div>
       {canEdit(user.role) && <Btn kind="primary" onClick={() => setEdit({})}>Record expense</Btn>}</div>
+    <BooksNote missing={missing} postAll={postAll} can={canEdit(user.role)} />
     {due.length > 0 && <p className="warn">{due.length} recurring expense{due.length > 1 ? 's are' : ' is'} due: {due.map(r => r.name).join(', ')}. {canEdit(user.role) && <button className="linkbtn" onClick={() => actions.runRecurring()}>Create them now</button>}</p>}
     <div className="grid g-main">
       <div className="stats">
@@ -42,12 +61,12 @@ export function Expenses() {
       {rows.length > 0 && <tfoot><tr className="big"><td colSpan="5">Total ({rows.length})</td><td className="r">{rs(sum(rows, e => e.amount))}</td><td className="r">{rs(sum(rows, e => e.vat || 0))}</td><td className="r">{rs(sum(rows, e => e.amount + (e.vat || 0)))}</td></tr></tfoot>}
     </table></div>
     {!rows.length && <Empty>No expenses match.</Empty>}
-    {edit && <ExpenseForm exp={edit.id ? edit : null} onClose={() => setEdit(null)} />}
+    {edit && <ExpenseForm exp={edit.id ? edit : null} onClose={() => setEdit(null)} act={actions} />}
   </div>
 }
 
-function ExpenseForm({ exp, onClose }) {
-  const { state: s, actions } = useStore()
+function ExpenseForm({ exp, onClose, act }) {
+  const { state: s, actions: raw } = useStore(), actions = act || raw
   const [e, setE] = useState(exp || { date: todayISO(), category: 'Fuel', paidTo: '', amount: '', vat: '', mode: 'Cash', ref: '', note: '' })
   const [vatOn, setVatOn] = useState(!!exp?.vat)
   const set = (k, v) => setE(x => ({ ...x, [k]: v }))
@@ -72,7 +91,7 @@ function ExpenseForm({ exp, onClose }) {
 }
 
 export function Recurring() {
-  const { state: s, user, actions } = useStore()
+  const { state: s, user, actions: raw } = useStore(), { act, missing, postAll } = useBooksPosting(), actions = { ...raw, runRecurring: act.runRecurring }
   const [edit, setEdit] = useState(null), today = todayISO(), list = s.recurring || []
   const monthly = sum(list.filter(r => r.active), r => (r.amount + (r.vat || 0)) * ({ Weekly: 52 / 12, Monthly: 1, Quarterly: 1 / 3, Yearly: 1 / 12 }[r.frequency] || 1))
   const due = list.filter(r => r.active && r.next <= today)

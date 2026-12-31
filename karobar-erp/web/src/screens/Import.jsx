@@ -10,6 +10,8 @@ import { planVoucherImport } from '../db/voucherPlan.js';
 import { VOUCHER_TYPES } from '../db/schema.js';
 import { money, drcr } from '../lib/money.js';
 import { toBSLong, toBS, todayIso } from '../lib/nepdate.js';
+import { PRINT_DOCS, PRINT_FIELDS } from '../db/extras.js';
+import { Modal } from '../components/ui.jsx';
 
 const STATUS = { new: 'New', exists: 'Already here', error: 'Error' };
 
@@ -17,9 +19,12 @@ const STATUS = { new: 'New', exists: 'Already here', error: 'Error' };
 export default function Import({ params }) {
   const { book } = useApp();
   const [tab, setTab] = useState(params?.tab || 'masters');
+  const [fmt, setFmt] = useState(!!params?.format);
   return (
     <div className="screen">
-      <div className="screen-head"><h1>Import of Data</h1></div>
+      <div className="screen-head"><h1>Import of Data</h1>
+        {book.can('company.edit') && <div className="actions"><button className="primary" onClick={() => setFmt(true)}>Import format</button></div>}</div>
+      {fmt && <FormatImport onClose={() => setFmt(false)} />}
       <div className="chips" role="tablist">
         <button role="tab" aria-selected={tab === 'masters'} className={tab === 'masters' ? 'on' : ''} onClick={() => setTab('masters')}>Ledgers &amp; groups</button>
         {book.can('stock.edit') && <button role="tab" aria-selected={tab === 'items'} className={tab === 'items' ? 'on' : ''} onClick={() => setTab('items')}>Stock items (Excel)</button>}
@@ -530,5 +535,101 @@ function TallyCheck() {
         </>
       )}
     </>
+  );
+}
+
+
+// ---------- Import format: the company's own print layout for a document ----------
+const SAMPLE = `<style>
+  .inv h1 { margin: 0; font-size: 20pt } .inv table { width: 100%; border-collapse: collapse; margin-top: 10px }
+  .inv th, .inv td { border: 1px solid #888; padding: 5px } .inv .r { text-align: right }
+</style>
+<div class="inv">
+  {{letterhead}}
+  <h1>{{company.name}}</h1>
+  <div>{{company.address}} · PAN {{company.pan}} · {{company.phone}}</div>
+  <h2 style="text-align:center">{{title}} <small>{{copy}}</small></h2>
+  <p>No. <b>{{number}}</b> &nbsp; Date {{date}} ({{date_ad}}) &nbsp; Ref {{ref}}</p>
+  <p>Party: <b>{{party.name}}</b>, {{party.address}} · PAN {{party.pan}}</p>
+  <table>
+    <tr><th>S.N.</th><th>Particulars</th><th>Qty</th><th>Rate</th><th class="r">Amount</th></tr>
+    {{#lines}}<tr><td>{{sn}}</td><td>{{particulars}}</td><td>{{qty}} {{unit}}</td><td>{{rate}}</td><td class="r">{{amount}}</td></tr>{{/lines}}
+    <tr><td colspan="4" class="r">Taxable</td><td class="r">{{taxable}}</td></tr>
+    <tr><td colspan="4" class="r">VAT</td><td class="r">{{vat}}</td></tr>
+    <tr><td colspan="4" class="r"><b>Total</b></td><td class="r"><b>{{total}}</b></td></tr>
+  </table>
+  <p>In words: {{total_words}}</p>
+  <p>{{narration}}</p>
+</div>`;
+
+function FormatImport({ onClose }) {
+  const { book, version, showToast } = useApp();
+  const saved = useMemo(() => book.printFormats(), [book, version]);
+  const [doc, setDoc] = useState('');
+  const [name, setName] = useState('');
+  const [template, setTemplate] = useState(null); // text, or null = keep
+  const [letterhead, setLetterhead] = useState(null);
+  const [err, setErr] = useState('');
+  const file = useRef(null);
+  const docName = Object.fromEntries(PRINT_DOCS);
+  const read = async (f) => {
+    if (!f) return;
+    setErr('');
+    try {
+      if (/^image\//.test(f.type)) {
+        if (f.size > 1000000) throw new Error('That picture is over 1 MB. Save it smaller (a letterhead needs about 1500 px wide).');
+        setLetterhead(await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); }));
+      } else if (/\.(html?|txt)$/i.test(f.name)) {
+        const t = await f.text();
+        if (!/\{\{/.test(t)) throw new Error('This file has no {{fields}}. Download the sample to see how a format is written.');
+        setTemplate(t);
+        if (!name) setName(f.name.replace(/\.[^.]+$/, ''));
+      } else throw new Error('Pick an HTML format file (.html) or a letterhead picture (.png, .jpg).');
+    } catch (e) { setErr(e.message); }
+  };
+  const save = () => {
+    try {
+      if (!doc) throw new Error('Choose which document this format is for.');
+      if (template == null && letterhead == null) throw new Error('Pick the format file or a letterhead picture.');
+      const old = book.printFormat(doc);
+      book.savePrintFormat({ doc, name: name || docName[doc], template: template ?? old?.template ?? '', letterhead: letterhead ?? old?.letterhead ?? '' });
+      showToast(`${docName[doc]} will print in “${name || docName[doc]}”`);
+      setDoc(''); setName(''); setTemplate(null); setLetterhead(null);
+    } catch (e) { setErr(e.message); }
+  };
+  const sample = () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([SAMPLE], { type: 'text/html' }));
+    a.download = 'karobar-print-format-sample.html';
+    a.click();
+  };
+  return (
+    <Modal title="Import format" onClose={onClose} width={720}>
+      {!doc ? <>
+        <p><b>Which format?</b> Pick the document whose printed layout you want to change.</p>
+        <div className="fmt-docs">{PRINT_DOCS.map(([d, l]) => {
+          const f = saved.find((x) => x.doc === d);
+          return <button key={d} className={'fmt-doc' + (f ? ' set' : '')} onClick={() => { setDoc(d); setName(f?.name || ''); }}>
+            <b>{l}</b><small>{f ? `Own format: ${f.name || 'unnamed'}${f.letterhead ? ' · letterhead' : ''}` : 'Built-in layout'}</small></button>;
+        })}</div>
+        <p className="muted small">A format is an HTML file with fields like {'{{party.name}}'}. A letterhead picture alone keeps the built-in layout with your letterhead on top. <button className="link" onClick={sample}>Download a sample format</button></p>
+      </> : <>
+        <p><button className="link" onClick={() => { setDoc(''); setTemplate(null); setLetterhead(null); setErr(''); }}>← Which format</button> · <b>{docName[doc]}</b></p>
+        <label>Format name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. EAD tax invoice" /></label>
+        <div className="actions" style={{ justifyContent: 'flex-start' }}>
+          <button className="primary" onClick={() => file.current?.click()}>Choose file…</button>
+          <input ref={file} type="file" hidden accept=".html,.htm,.txt,image/png,image/jpeg" onChange={(e) => { read(e.target.files[0]); e.target.value = ''; }} />
+          <button className="ghost" onClick={sample}>Sample format</button>
+          {book.printFormat(doc) && <button className="ghost" onClick={() => { book.deletePrintFormat(doc); showToast(`${docName[doc]}: back to the built-in layout`); setDoc(''); }}>Use built-in layout</button>}
+        </div>
+        {template != null && <p className="ok-text small">Format file read ({Math.round(template.length / 1024)} KB).</p>}
+        {letterhead != null && <div><p className="ok-text small">Letterhead picture:</p><img src={letterhead} alt="Letterhead" style={{ maxWidth: '100%', maxHeight: 120, border: '1px solid var(--line)' }} /></div>}
+        <details className="small"><summary>Fields a format can use</summary>
+          <table className="data mini"><tbody>{PRINT_FIELDS.map(([k, l]) => <tr key={k}><td><code>{`{{${k}}}`}</code></td><td>{l}</td></tr>)}</tbody></table>
+        </details>
+        <div className="actions"><button className="ghost" onClick={onClose}>Close</button><button className="primary" onClick={save}>Save format</button></div>
+      </>}
+      {err && <div className="error">{err}</div>}
+    </Modal>
   );
 }

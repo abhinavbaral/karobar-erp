@@ -1,7 +1,7 @@
 // SQLite schema for one company. Every company is its own database file.
 // Money is stored as INTEGER paisa (1 rupee = 100) so totals never drift.
 
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 // The app is Nepal-only for now; the country is still stored so another can be added later
 export const COUNTRY = 'Nepal';
@@ -305,6 +305,14 @@ export const MIGRATIONS = {
   // Advance as its own bill-wise reference (Tally's "Advance")
   23: { rebuild: true, sql: rebuildBillAllocs },
   // province and the name to print on letters (Tally's mailing details)
+  // TDS, interest on overdue bills, cost centres, bank reconciliation, print formats
+  25: { sql: () => [
+    'ALTER TABLE ledgers ADD COLUMN tds_rate REAL NOT NULL DEFAULT 0',
+    "ALTER TABLE ledgers ADD COLUMN tds_nature TEXT NOT NULL DEFAULT ''",
+    'ALTER TABLE ledgers ADD COLUMN interest_pct REAL NOT NULL DEFAULT 0',
+    'ALTER TABLE entries ADD COLUMN cost_centre_id INTEGER',
+    ...RECON_COST.split(';').map((x) => x.trim()).filter(Boolean),
+  ] },
   24: ["ALTER TABLE ledgers ADD COLUMN province TEXT NOT NULL DEFAULT ''",
        "ALTER TABLE ledgers ADD COLUMN mailing_name TEXT NOT NULL DEFAULT ''"],
   // opening bills by name (from Tally)
@@ -358,6 +366,26 @@ function vouchersTable(name) {
 
 const VCOLS = 'id, type, fy, number, date, narration, party_id, ref_no, taxable, vat, total, cancelled, import_key, created_at, updated_at';
 
+// bank reconciliation (the date a bank entry shows on the statement) and cost centres
+const RECON_COST = `CREATE TABLE IF NOT EXISTS bank_recon (
+  vkey      TEXT NOT NULL,      -- the voucher: its import key (cloud / imported) or v:<id>
+  ledger_id INTEGER NOT NULL REFERENCES ledgers(id),
+  bank_date TEXT NOT NULL,
+  PRIMARY KEY (vkey, ledger_id)
+);
+CREATE TABLE IF NOT EXISTS cost_centres (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  name      TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  parent_id INTEGER REFERENCES cost_centres(id)
+);
+CREATE TABLE IF NOT EXISTS print_formats (
+  doc       TEXT PRIMARY KEY,   -- sales | purchase | receipt | payment | journal | contra | sales_order | ...
+  name      TEXT NOT NULL DEFAULT '',
+  template  TEXT NOT NULL DEFAULT '',  -- HTML with {{placeholders}}, empty = the built-in layout
+  letterhead TEXT NOT NULL DEFAULT '', -- a picture (data URL) printed at the top
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+)`;
+
 export const DDL = `
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
@@ -407,6 +435,9 @@ CREATE TABLE IF NOT EXISTS ledgers (
   check_credit INTEGER NOT NULL DEFAULT 0,  -- warn about overdue bills when entering a sale
   country      TEXT NOT NULL DEFAULT 'Nepal', -- a party's country, Nepal unless changed
   active       INTEGER NOT NULL DEFAULT 1,  -- 0 = not in use: hidden from voucher entry, history kept
+  tds_rate     REAL NOT NULL DEFAULT 0,     -- TDS deducted on payments to this head / party (%), 0 = none
+  tds_nature   TEXT NOT NULL DEFAULT '',    -- what the TDS is for (rent, service, commission …)
+  interest_pct REAL NOT NULL DEFAULT 0,     -- interest a year on this party's overdue bills (%)
   created_at   TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -422,7 +453,8 @@ CREATE TABLE IF NOT EXISTS entries (
   ledger_id  INTEGER NOT NULL REFERENCES ledgers(id),
   amount     INTEGER NOT NULL,
   line       INTEGER NOT NULL DEFAULT 0,
-  role       TEXT NOT NULL DEFAULT 'line'   -- line | party | vat | account
+  role       TEXT NOT NULL DEFAULT 'line',  -- line | party | vat | account
+  cost_centre_id INTEGER                    -- which cost centre this line belongs to (optional)
 );
 
 CREATE INDEX IF NOT EXISTS ix_entries_voucher ON entries(voucher_id);
@@ -445,6 +477,7 @@ ${ORDER_LINES};
 CREATE INDEX IF NOT EXISTS ix_order_lines ON order_lines(voucher_id);
 
 ${MEMO};
+${RECON_COST};
 
 CREATE TABLE IF NOT EXISTS stock_values (
   id     INTEGER PRIMARY KEY AUTOINCREMENT,

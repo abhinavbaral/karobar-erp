@@ -56,6 +56,7 @@ export const SCREEN_NEEDS = {
   home: null, // the Cockpit
   'og-sales': null, 'og-purchase': null, 'og-salesman-new': 'reports.view', 'og-salesmen': 'reports.view', 'og-field': 'reports.view', 'og-reports': 'reports.view', 'og-stockcreate': null, 'og-money': null, 'og-hit': null,
   voucher: null, // checked per action inside the screen
+  bankreco: 'reports.view', vatreturn: 'reports.view', tds: 'reports.view', interest: 'reports.view', costcentres: 'reports.view', 'og-foc': null,
   daybook: 'daybook.view',
   ledger: 'reports.view',
   tb: 'reports.view',

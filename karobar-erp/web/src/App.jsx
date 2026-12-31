@@ -1,5 +1,6 @@
 import { Logo } from './components/Logo.jsx';
 import { MultiItems, CopyAllocation } from './screens/InventoryInfo.jsx';
+import { BankReco, VatReturn, TdsRegister, CostCentres, InterestCalc } from './screens/Statutory.jsx';
 import { Component, useEffect, useMemo, useRef, useState } from 'react';
 import { AppProvider, useApp, IS_DEMO } from './state/app.jsx';
 import { useHotkeys } from './components/keys.js';
@@ -27,7 +28,7 @@ const SCREENS = {
   home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation, 'og-hit': OgHit, 'og-foc': OgFoc,
   voucher: Voucher, daybook: DayBook, ledger: LedgerStatement,
   tb: TrialBalance, pl: ProfitLoss, bs: BalanceSheet,
-  ledgers: Ledgers, 'ledger-edit': LedgerEdit, groups: Groups, stock: Stock, company: Company, import: Import, cashbank: CashBankBook, monthly: MonthlySummary, ratios: RatioAnalysis, registers: Registers, outstandings: Outstandings, multiprint: MultiPrint, vtypes: VoucherTypes, multiledgers: MultiLedgers, multigroups: MultiGroups, inventory: InventoryMasters, stocksummary: StockSummary, godownsummary: GodownSummary, itemvouchers: ItemVouchers, currencies: Currencies, orders: OrdersOutstanding, multiitems: MultiItems, copyalloc: CopyAllocation,
+  ledgers: Ledgers, 'ledger-edit': LedgerEdit, groups: Groups, stock: Stock, company: Company, import: Import, cashbank: CashBankBook, monthly: MonthlySummary, ratios: RatioAnalysis, registers: Registers, outstandings: Outstandings, multiprint: MultiPrint, vtypes: VoucherTypes, multiledgers: MultiLedgers, multigroups: MultiGroups, inventory: InventoryMasters, stocksummary: StockSummary, godownsummary: GodownSummary, itemvouchers: ItemVouchers, currencies: Currencies, orders: OrdersOutstanding, multiitems: MultiItems, copyalloc: CopyAllocation, bankreco: BankReco, vatreturn: VatReturn, tds: TdsRegister, costcentres: CostCentres, interest: InterestCalc,
 };
 
 // The sidebar: Karobar Khata's business screens first (Cockpit, Sales, Purchase, Salesmen, Field sales, Reports),
@@ -102,6 +103,13 @@ const NAV = [
       { key: 'orders', id: 'orders', label: 'Orders Outstanding' },
       { key: 'godownsummary', id: 'godownsummary', label: 'Godown Summary' },
     ] },
+    { key: 'banking', label: 'Banking & Statutory', children: [
+      { key: 'bankreco', id: 'bankreco', label: 'Bank Reconciliation' },
+      { key: 'vatreturn', id: 'vatreturn', label: 'VAT Return' },
+      { key: 'tds', id: 'tds', label: 'TDS Register' },
+      { key: 'interest', id: 'interest', label: 'Interest on Overdue Bills' },
+      { key: 'costcentres', id: 'costcentres', label: 'Cost Centres' },
+    ] },
     { key: 'multiprint', id: 'multiprint', label: 'Multi Account Printing' },
   ] },
   { key: 'og-salesmen', id: 'og-salesmen', label: 'Salesmen' },
@@ -170,7 +178,7 @@ function gwLabel(n, atHome) {
 }
 
 const ACCOUNTS_SCREENS = new Set(['voucher', 'daybook', 'ledger', 'tb', 'pl', 'bs', 'ledgers', 'ledger-edit', 'groups', 'cashbank', 'monthly', 'ratios',
-  'registers', 'outstandings', 'multiprint', 'vtypes', 'multiledgers', 'multigroups', 'currencies', 'og-money']);
+  'registers', 'outstandings', 'multiprint', 'vtypes', 'multiledgers', 'multigroups', 'currencies', 'og-money', 'bankreco', 'vatreturn', 'tds', 'interest', 'costcentres']);
 const NAV_OPEN_KEY = 'kk.navOpen';
 const DEFAULT_OPEN = ['purchase', 'sales', 'transactions', 'reports'];
 

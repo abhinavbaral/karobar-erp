@@ -48,6 +48,44 @@ function companyHead(c, right = '') {
 
 const sym = (c) => c.currency_symbol || 'Rs.';
 
+// ---------- the company's own print formats (Import of Data → Import format) ----------
+/** what a format can show, for one voucher */
+export function printData(book, v, copy = '') {
+  const c = book.company(), party = v.party_id ? book.ledger(v.party_id) : null;
+  const pe = v.entries.find((e) => e.role === 'party');
+  const total = pe ? Math.abs(pe.amount) : v.entries.filter((e) => e.amount > 0).reduce((s, e) => s + e.amount, 0);
+  const items = ((v.moves || []).length ? v.moves : (v.orderLines || [])).map((m) => ({ m, it: book.stockItem(m.item_id) }));
+  const lines = items.length
+    ? items.map(({ m, it }, i) => ({ sn: i + 1, particulars: it.name + (it.alias ? ` (${it.alias})` : ''), qty: qtyText(Math.abs(m.qty)), unit: book.unit(it.unit_id).symbol, rate: money(m.rate), amount: money(Math.abs(m.amount)), debit: '', credit: '' }))
+    : [...v.entries].filter((e) => e.role !== 'party' || !['sales', 'purchase', 'credit_note', 'debit_note'].includes(v.type)).sort((a, b) => (b.amount > 0) - (a.amount > 0))
+      .map((e, i) => ({ sn: i + 1, particulars: book.ledger(e.ledger_id).name, qty: '', unit: '', rate: '', amount: money(Math.abs(e.amount)), debit: e.amount > 0 ? money(e.amount) : '', credit: e.amount < 0 ? money(-e.amount) : '' }));
+  return {
+    company: { name: c.name, address: [c.address, c.country].filter(Boolean).join(', '), pan: c.pan, phone: c.phone, email: c.email },
+    title: book.vtypeOf(v).name, number: book.voucherNo(v), date: toBSDay(v.date), date_ad: adLong(v.date), ref: v.ref_no,
+    party: { name: party?.name || (v.type === 'sales' ? 'Cash' : ''), address: party?.address || '', pan: party?.pan || '', phone: party?.phone || '' },
+    taxable: money(v.vat ? v.taxable : 0), vat: money(v.vat), total: money(total), total_words: amountInWords(total), narration: v.narration, copy, lines,
+    cancelled: v.cancelled ? 'CANCELLED' : '',
+  };
+}
+const pick = (o, path) => path.split('.').reduce((x, k) => (x == null ? x : x[k]), o);
+/** {{field}} (escaped), {{{field}}} (as is), {{#lines}} … {{/lines}} once per row; {{letterhead}} is the picture */
+export function fillTemplate(tpl, data, letterhead = '') {
+  const one = (t, ctx) => t
+    .replace(/\{\{\{\s*([\w.]+)\s*\}\}\}/g, (_, k) => String(pick(ctx, k) ?? pick(data, k) ?? ''))
+    .replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, k) => (k === 'letterhead' ? (letterhead ? `<img src="${esc(letterhead)}" style="max-width:100%">` : '') : esc(pick(ctx, k) ?? pick(data, k) ?? '')));
+  return one(tpl.replace(/\{\{#lines\}\}([\s\S]*?)\{\{\/lines\}\}/g, (_, row) => data.lines.map((l) => one(row, l)).join('')), data);
+}
+function customPage(book, v, copy) {
+  const fmt = book.printFormat?.(v.type);
+  if (!fmt?.template) return null;
+  const body = fillTemplate(fmt.template.replace(/<script[\s\S]*?<\/script>/gi, ""), printData(book, v, copy), fmt.letterhead);
+  // a full HTML page: its own body; a fragment: our A4 page around it
+  const m = body.match(/<body[^>]*>([\s\S]*)<\/body>/i);
+  const style = (body.match(/<style[^>]*>[\s\S]*?<\/style>/gi) || []).join('');
+  return `<div class="page">${style}${m ? m[1] : body}</div>`;
+}
+const letterheadOf = (book, v) => { const f = book.printFormat?.(v.type); return f?.letterhead && !f.template ? `<img src="${esc(f.letterhead)}" style="max-width:100%;max-height:40mm;display:block;margin:0 auto 8px">` : ''; };
+
 /**
  * Tax invoice for a sales voucher, in the layout Nepal's VAT rules ask for:
  * seller and buyer PAN, invoice number, date, taxable amount, VAT, total, amount in words.
@@ -56,6 +94,8 @@ const sym = (c) => c.currency_symbol || 'Rs.';
 export function invoiceHtml(book, id, copies = ['Original (for buyer)']) {
   const c = book.company();
   const v = book.voucher(id);
+  if (book.printFormat?.(v.type)?.template) return shell(`${book.vtypeOf(v).name} ${book.voucherNo(v)}`, copies.map((cp) => customPage(book, v, cp)));
+  const lh = letterheadOf(book, v);
   const party = v.party_id ? book.ledger(v.party_id) : null;
   const partyWord = v.type === 'debit_note' ? 'Supplier' : 'Buyer';
   const fx = v.party_id ? book.foreignOf(v.party_id, Math.abs(v.entries.find((e) => e.role === 'party')?.amount || 0), v.date) : null;
@@ -81,7 +121,7 @@ export function invoiceHtml(book, id, copies = ['Original (for buyer)']) {
     : chargeLines.map((e, i) => `<tr><td>${i + 1}</td><td>${esc(book.ledger(e.ledger_id).name)}${i === 0 && v.narration ? `<div class="small">${esc(v.narration)}</div>` : ''}</td><td class="num">${lessMark(e)}${money(Math.abs(e.amount))}</td></tr>`).join('');
   const foot = (label, value) => `<tr>${pad(cols - 2)}<td class="num">${label}</td><td class="num">${value}</td></tr>`;
   const page = (copy) => `<div class="page">
-    ${companyHead(c, v.cancelled ? '<span class="cancel">CANCELLED</span>' : '')}
+    ${lh || companyHead(c, v.cancelled ? '<span class="cancel">CANCELLED</span>' : '')}
     <div class="title">${v.type === 'credit_note' ? 'CREDIT NOTE' : v.type === 'debit_note' ? 'DEBIT NOTE' : c.vat_registered ? 'TAX INVOICE' : 'INVOICE'}</div>
     <div class="copy">${esc(copy)}</div>
     <div class="meta">
@@ -121,13 +161,15 @@ export function voucherHtml(book, id) {
   const c = book.company();
   const v = book.voucher(id);
   const label = book.vtypeOf(v).name;
+  if (book.printFormat?.(v.type)?.template) return shell(`${label} ${book.voucherNo(v)}`, [customPage(book, v, '')]);
   if (v.moves.length && !v.entries.length) return stockJournalHtml(book, v, label);
+  const lh = letterheadOf(book, v);
   // debits first, then credits ("To …"), the usual voucher order
   const rows = [...v.entries].sort((a, b) => (b.amount > 0) - (a.amount > 0))
     .map((e) => ({ name: book.ledger(e.ledger_id).name, dr: e.amount > 0 ? e.amount : 0, cr: e.amount < 0 ? -e.amount : 0 }));
   const dr = rows.reduce((s, r) => s + r.dr, 0);
   return shell(`${label} ${book.voucherNo(v)}`, [`<div class="page">
-    ${companyHead(c, v.cancelled ? '<span class="cancel">CANCELLED</span>' : '')}
+    ${lh || companyHead(c, v.cancelled ? '<span class="cancel">CANCELLED</span>' : '')}
     <div class="title">${esc(label.toUpperCase())} VOUCHER</div>
     <div class="meta">
       <div><span>Voucher No.</span> <b>${esc(book.voucherNo(v))}</b></div>

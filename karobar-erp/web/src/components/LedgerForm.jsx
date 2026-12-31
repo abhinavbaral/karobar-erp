@@ -129,6 +129,8 @@ export function LedgerForm({ book, initial = {}, onSaved, onCancel, showToast })
     country: initial.country || HOME_COUNTRY,
     province: initial.province || '', mailing_name: initial.mailing_name || '',
     active: initial.id ? initial.active !== 0 : true,
+    tds_rate: initial.tds_rate ? String(initial.tds_rate) : '', tds_nature: initial.tds_nature || '',
+    interest_pct: initial.interest_pct ? String(initial.interest_pct) : '',
   });
   const nature = f.group_id ? book.group(f.group_id)?.nature : 'A';
   const [amt, setAmt] = useState(Math.abs(initial.opening || 0));
@@ -244,6 +246,15 @@ export function LedgerForm({ book, initial = {}, onSaved, onCancel, showToast })
             {initial.id && initial.billwise && !billwiseOn && <p className="note small">Its bill details will be removed. Balances don’t change.</p>}
           </fieldset>
         </>
+      )}
+      {f.group_id && (nature === 'E' || isPartyGroup) && (
+        <div className="row2">
+          {nature === 'E' || !isDebtor ? <label>TDS rate (when paying this)
+            <span className="with-unit"><input className="num" inputMode="decimal" value={f.tds_rate} placeholder="0" onChange={(e) => setF({ ...f, tds_rate: e.target.value.replace(/[^\d.]/g, '') })} /><span>%</span></span></label> : <span />}
+          {nature === 'E' || !isDebtor ? <label>TDS for<select value={f.tds_nature} onChange={set('tds_nature')}><option value="">—</option>{['Rent', 'Service fee', 'Commission', 'Contract', 'Interest', 'Salary', 'Transport', 'Other'].map((x) => <option key={x}>{x}</option>)}</select></label> : null}
+          {isDebtor && <label>Interest on overdue bills
+            <span className="with-unit"><input className="num" inputMode="decimal" value={f.interest_pct} placeholder="0" onChange={(e) => setF({ ...f, interest_pct: e.target.value.replace(/[^\d.]/g, '') })} /><span>% a year</span></span></label>}
+        </div>
       )}
       {initial.id && !initial.system && (
         <label className="check in-use">

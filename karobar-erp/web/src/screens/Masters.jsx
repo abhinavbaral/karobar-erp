@@ -230,6 +230,27 @@ export function Stock() {
 }
 
 // ---------------- Company ----------------
+/** Lock the books up to a date (after the month is audited or the VAT return is filed): nothing on or before it can change */
+function LockPanel() {
+  const { book, version, showToast } = useApp();
+  const lock = useMemo(() => book.lockUntil(), [book, version]);
+  const [d, setD] = useState(lock || '');
+  const [err, setErr] = useState('');
+  const owner = !book.securityOn() || book.user?.role === 'owner';
+  const apply = (v) => { try { book.setLockUntil(v); setErr(''); showToast(v ? `Books locked up to ${toBS(v)}` : 'Books unlocked'); } catch (e) { setErr(e.message); } };
+  return (
+    <div className="lock-panel">
+      <strong>Lock the books</strong>
+      <p className="muted small">{lock ? <>Locked up to <b>{toBSLong(lock)}</b>: no voucher on or before that date can be entered, changed or cancelled.</> : 'Not locked. Lock a period once its VAT return is filed or it is audited, so nobody changes it by mistake.'}</p>
+      {owner ? <div className="row2">
+        <label>Lock up to (BS)<DateInput value={d} onChange={setD} label="Lock up to" /></label>
+        <div className="actions"><button className="primary" onClick={() => apply(d)} disabled={!d || d === lock}>Lock</button>{lock && <button className="ghost" onClick={() => { setD(''); apply(''); }}>Unlock</button>}</div>
+      </div> : <p className="muted small">Only the owner can change the lock.</p>}
+      {err && <div className="error">{err}</div>}
+    </div>
+  );
+}
+
 export function Company() {
   const { book, version, showToast, closeCompany, security, secured } = useApp();
   const c = useMemo(() => book.company(), [book, version]);
@@ -256,6 +277,7 @@ export function Company() {
       const v = after?.type ? after : before;
       if (a.entity === 'voucher' && v?.type) return `${v.type} #${v.number} · ${toBS(v.date)} · ${money(v.total)}`;
       if (a.entity === 'user' || a.entity === 'password') return after?.username ? `${after.username}${after.role ? ` · ${after.role}` : ''}` : '';
+      if (a.entity === 'lock') return after?.lock_until ? `locked up to ${toBS(after.lock_until)}` : 'unlocked';
       if (a.entity === 'security') return after?.owner ? `on · owner ${after.owner}` : after?.security ? `turned ${after.security}` : '';
       return after?.name || before?.name || (after?.date ? `${toBS(after.date)} · ${money(after.amount)}` : '');
     } catch { return ''; }
@@ -291,6 +313,7 @@ export function Company() {
           <CurrencyPanel symbol={f.currency_symbol || 'Rs.'} onSymbol={(v) => setF({ ...f, currency_symbol: v })} />
           <p className="muted small">Books begin {toBSLong(c.books_from)}.</p>
           </fieldset>
+          <LockPanel />
           {err && <div className="error">{err}</div>}
           {editable && <div className="actions"><button className="primary" onClick={save}>Save</button></div>}
           {(!secured || book.can('users.manage')) && (
