@@ -14,7 +14,7 @@ const og = fileURLToPath(new URL('./src/og', import.meta.url));
 const shared = fileURLToPath(new URL('../shared', import.meta.url));
 const scopeOg = prefixer({
   prefix: '.og',
-  includeFiles: [/[\\/]src[\\/]og[\\/]styles\.css$/],
+  includeFiles: [/[\\/]src[\\/]og[\\/]business\.css$/],
   transform(prefix, selector, prefixed) {
     if (selector.startsWith(':root')) return selector.replace(':root', prefix);
     if (selector === 'html' || selector === 'body') return prefix;
@@ -23,12 +23,12 @@ const scopeOg = prefixer({
   },
 });
 
-// …and the other way round: the books' rules (src/styles.css) skip anything inside .og, so a shared class name
+// …and the other way round: the books' rules (src/books.css) skip anything inside .og, so a shared class name
 // (.steps, .chips, .card, button, input…) never restyles a business screen.
 const keepBooksOut = () => ({
   postcssPlugin: 'keep-books-out-of-og',
   Rule(rule, { result }) {
-    if (!/web[\\/]src[\\/]styles\.css$/.test(result.opts.from || '') || rule.__kk) return;
+    if (!/web[\\/]src[\\/]books\.css$/.test(result.opts.from || '') || rule.__kk) return;
     if (rule.parent?.type === 'atrule' && /keyframes/i.test(rule.parent.name)) return;
     rule.selectors = rule.selectors.map((sel) => {
       const t = sel.trim();

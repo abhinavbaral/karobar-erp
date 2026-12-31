@@ -1,3 +1,4 @@
+import { ThemeToggle } from '../og/components/Appearance.jsx';
 import { Logo } from '../components/Logo.jsx';
 import { toBSDay } from '../lib/nepdate.js';
 import { useEffect, useState } from 'react';
@@ -57,6 +58,7 @@ export default function Companies() {
           <h1>Karobar Khata</h1>
           <p className="muted">Accounts for Nepali businesses. Double-entry, VAT, Bikram Sambat.</p>
         </div>
+        <span style={{ marginLeft: 'auto' }}><ThemeToggle /></span>
       </div>
 
       {error && <div className="error" role="alert">{error} <button className="link" onClick={() => setError(null)}>dismiss</button></div>}

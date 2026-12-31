@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 // Karobar cloud screens: sign in, the sync chip in the top bar, the "someone else saved" choice, and People.
 import { useEffect, useState } from 'react';
+import { ThemeToggle } from '../og/components/Appearance.jsx';
 import { useApp } from '../state/app.jsx';
 import { Modal } from '../components/ui.jsx';
 import { Logo } from '../components/Logo.jsx';
@@ -46,6 +47,7 @@ export function CloudLogin() {
       <div className="brand-big">
         <Logo variant="tile" size={64} />
         <div><h1>Karobar Khata</h1><p className="muted">Sign in to open your companies on any device.</p></div>
+        <span style={{ marginLeft: 'auto' }}><ThemeToggle /></span>
       </div>
       <form className="card form cloud-login" onSubmit={submit}>
         <h2>{mode === 'in' ? 'Sign in' : 'Create the owner’s account'}</h2>

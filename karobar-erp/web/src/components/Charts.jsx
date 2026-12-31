@@ -38,7 +38,7 @@ export function BalanceTrend({ points, height = 120, title = 'Balance' }) {
         {points.map((p, i) => (
           <g key={i}>
             <rect x={x(i) - (W / points.length) / 2} y={0} width={W / points.length} height={H} fill="transparent"><title>{p.tip || `${p.label}: ${drcr(p.value) || '0.00'}`}</title></rect>
-            {(i === 0 || i === points.length - 1 || points.length <= 14) && <circle cx={x(i)} cy={y(p.value)} r="3.5" fill={BLUE} stroke="#fff" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />}
+            {(i === 0 || i === points.length - 1 || points.length <= 14) && <circle cx={x(i)} cy={y(p.value)} r="3.5" fill={BLUE} stroke="var(--card)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />}
           </g>
         ))}
       </svg>

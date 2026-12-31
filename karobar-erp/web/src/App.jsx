@@ -9,6 +9,7 @@ import Companies from './screens/Companies.jsx';
 import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgHit, OgPortal, OgFoc } from './og/OgPages.jsx';
 import { OgCompanyBridge } from './sync/ogBridge.jsx';
 import { CloudChip, usePeople } from './sync/CloudUI.jsx';
+import { ThemeToggle } from './og/components/Appearance.jsx';
 import Voucher from './screens/Voucher.jsx';
 import { DayBook, LedgerStatement, TrialBalance, ProfitLoss, BalanceSheet } from './screens/Reports.jsx';
 import { Ledgers, LedgerEdit, Groups, Stock, Company } from './screens/Masters.jsx';
@@ -359,6 +360,7 @@ function Shell() {
             {stack.length > 1 && <button className="ghost small" onClick={nav.back}>← Back <Kbd>Esc</Kbd></button>}
           </div>
           <div className="topbar-right">
+            <ThemeToggle />
             <CloudChip />
             {book.user && (
               <span className="user-chip">
