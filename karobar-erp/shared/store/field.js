@@ -85,7 +85,7 @@ export function toCollect(s, smId) {
 export function receiptText(s, p) {
   const c = s.partners.find(x => x.id === p.partnerId), who = (s.salesmen || []).find(m => m.id === p.salesmanId)?.name || ''
   const b = toBS(p.date), when = b ? `${b.d}/${b.m}/${b.y}` : p.date
-  return `${s.company.name}\nReceipt ${p.no} — ${when}\nReceived from ${c?.name}: Rs ${Math.round(p.amount).toLocaleString('en-IN')} by ${p.mode === 'Cheque' ? `cheque ${p.cheque.no} (${p.cheque.bank}, dated ${p.cheque.date})` : 'cash'}\nCollected by ${who}. Thank you.`
+  return `${s.company.name}\nReceipt ${p.no} — ${when}\nReceived from ${c?.name}: Rs ${Math.round(p.amount).toLocaleString('en-IN')} by ${p.mode === 'Cheque' ? `cheque ${p.cheque.no} (${p.cheque.bank}, dated ${p.cheque.date})` : p.mode === 'Online' ? `${p.cheque.bank}, ref ${p.cheque.no} (counted once it shows in our account)` : 'cash'}\nCollected by ${who}. Thank you.`
 }
 
 // demo data: a month of collections, a few cheques, expenses, handovers and targets for the seeded salesmen

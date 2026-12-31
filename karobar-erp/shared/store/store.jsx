@@ -366,6 +366,8 @@ function doReturn(s, r) {
   return `Credit note ${no} against ${inv.no}` + (srLines.some(l => l.restock) ? ' — good parts back in stock' : '')
 }
 // e = { godown, type: 'opening' | 'other', note, lines: [{ itemId, qty, rate }], newItems: [item…] (from Excel) }
+/** how a shop can pay without cash or a cheque */
+export const ONLINE_VIA = ['Fonepay', 'eSewa', 'Khalti', 'Bank transfer']
 export const STOCK_IN_TYPES = [['opening', 'Opening stock'], ['other', 'Other stock in']]
 function doStockIn(s, e, user) {
   if (!s.godowns.some(g => g.id === e.godown)) throw new Error('Choose the godown the stock goes into')
@@ -639,11 +641,20 @@ export function makeActions(run, user) {
       if (!smId) throw new Error('Choose the salesman who collected it')
       const p = s.partners.find(x => x.id === c.partnerId)
       if (!p) throw new Error('Choose the customer')
-      if (user.role === 'Salesman' && !(s.routes || []).some(r => r.salesmanId === user.id && r.stops.includes(p.id))) throw new Error(p.name + ' is not on your route')
+      if (user.role === 'Salesman' && !(p.newShop && p.salesmanId === user.id) && !(s.routes || []).some(r => r.salesmanId === user.id && r.stops.includes(p.id))) throw new Error(p.name + ' is not on your route')
       const amount = Math.round((+c.amount || 0) * 100) / 100
       if (!(amount > 0)) throw new Error('Enter the amount collected')
-      const mode = c.mode === 'Cheque' ? 'Cheque' : 'Cash'
+      const mode = c.mode === 'Cheque' ? 'Cheque' : c.mode === 'Online' ? 'Online' : 'Cash'
       let cheque
+      // paid online (Fonepay, eSewa, Khalti, bank transfer): kept like a cheque the office has deposited — it counts
+      // once the office sees it in the account and marks it Cleared
+      if (mode === 'Online') {
+        const q = c.online || {}
+        if (!ONLINE_VIA.includes(q.via)) throw new Error('Choose how they paid: ' + ONLINE_VIA.join(', '))
+        if (!(q.ref || '').trim()) throw new Error('Enter the transaction ID or reference from their payment')
+        if ((s.payments || []).some(x => x.mode === 'Online' && x.cheque?.no === q.ref.trim() && x.cheque?.bank === q.via)) throw new Error(`${q.via} payment ${q.ref} is already entered`)
+        cheque = { bank: q.via, no: q.ref.trim(), date: todayISO(), status: 'Deposited', bankId: q.bankId || '', online: true }
+      }
       if (mode === 'Cheque') {
         const q = c.cheque || {}
         if (!(q.bank || '').trim() || !(q.no || '').trim()) throw new Error('Enter the cheque\'s bank and number')
@@ -653,7 +664,7 @@ export function makeActions(run, user) {
       }
       const no = nextNo(s, 'RC')
       s.payments.push({ id: no, no, kind: 'in', date: todayISO(), at: todayISO() + ' ' + nowHM(), partnerId: p.id, amount, mode, salesmanId: smId, stationId: stationOf(s, p)?.id || '', ref: (c.note || '').trim(), ...(cheque ? { cheque } : {}) })
-      return `Receipt ${no}: Rs ${amount.toLocaleString('en-IN')} ${mode === 'Cheque' ? 'cheque' : 'cash'} from ${p.name}`
+      return `Receipt ${no}: Rs ${amount.toLocaleString('en-IN')} ${mode === 'Cheque' ? 'cheque' : mode === 'Online' ? cheque.bank + ' (the office checks it in the account)' : 'cash'} from ${p.name}`
     }),
     addFieldExpense: (e) => run('Expense', s => {
       if (user.role !== 'Salesman') throw new Error('Field expenses are entered by the salesman')
@@ -689,13 +700,14 @@ export function makeActions(run, user) {
     chequeStatus: (pid, status, bankId) => run('Cheque', s => {
       if (!['Owner', 'Supervisor', 'Billing', 'Accountant'].includes(user.role)) throw new Error('Only the office updates cheques')
       const p = s.payments.find(x => x.id === pid), q = p?.cheque
-      if (!q) throw new Error('That is not a cheque')
+      if (!q) throw new Error('That is not a cheque or an online payment')
       const next = { 'In hand': ['Deposited'], Deposited: ['Cleared', 'Bounced'] }[q.status] || []
       if (!next.includes(status)) throw new Error(`A cheque that is ${q.status.toLowerCase()} can't be marked ${status.toLowerCase()}`)
       if (status === 'Deposited') { q.bankId = bankId || q.bankId || ''; q.depositedOn = todayISO() }
       if (status === 'Cleared') q.clearedOn = todayISO()
       if (status === 'Bounced') { q.bouncedOn = todayISO(); notify(s, [p.salesmanId], 'rejected', `Cheque ${q.no} (${q.bank}) from ${s.partners.find(x => x.id === p.partnerId)?.name} bounced — Rs ${p.amount.toLocaleString('en-IN')} is back on their balance`) }
       q.status = status; q.by = user.name
+      if (q.online) return `${q.bank} ${q.no} ${status === 'Cleared' ? 'seen in the account' : status === 'Bounced' ? 'not received — amount back on the customer\'s balance' : status.toLowerCase()}`
       return `Cheque ${q.no} ${status.toLowerCase()}` + (status === 'Bounced' ? ' — amount back on the customer\'s balance' : '')
     }),
     saveTarget: (g) => run('Target saved', s => {

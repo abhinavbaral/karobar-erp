@@ -1,7 +1,7 @@
 // Money: collect cash or a cheque (receipt + WhatsApp), enter the day's expenses, see what he holds and what he took.
 import { useMemo, useState } from 'react'
 import { ScrollView, View, Pressable, Modal, FlatList } from 'react-native'
-import { useStore } from '../../../shared/store/store.jsx'
+import { useStore, ONLINE_VIA } from '../../../shared/store/store.jsx'
 import { visibleCustomers } from '../../../shared/store/calc.js'
 import { cashWith, chequesInHand, fieldCollections, fieldExpenses, stationName, stationOf, toCollect, receiptText, EXP_CATS, thisMonthKey, periodRange } from '../../../shared/store/field.js'
 import { rs, fmtDate, sum, todayISO } from '../../../shared/lib/format.js'
@@ -37,20 +37,22 @@ function Collect({ partnerId }) {
   const [pid, setPid] = useState(partnerId || ''), [picking, setPicking] = useState(false)
   const [mode, setMode] = useState('Cash'), [amt, setAmt] = useState(''), [note, setNote] = useState('')
   const [chq, setChq] = useState({ bank: '', no: '', date: bsISO(todayISO()) })
+  const accounts = st.bankAccounts || []
+  const [onl, setOnl] = useState({ via: 'Fonepay', ref: '', bankId: accounts.find(a => a.isDefault)?.id || accounts[0]?.id || '' })
   const [done, setDone] = useState(null)
   const due = toCollect(st, user.id), row = due.find(x => x.p.id === pid), p = st.partners.find(x => x.id === pid)
   const chqAD = /^\d{4}-\d{1,2}-\d{1,2}$/.test(chq.date) ? fromBS(...chq.date.split('-').map(Number)) : ''
   const submit = () => {
     if (mode === 'Cheque' && !chqAD) { setToast({ ok: false, text: 'Type the cheque date in BS, like 2083-09-10' }); return }
     const before = st.seq.RC
-    if (actions.collect({ partnerId: pid, mode, amount: amt, note, cheque: mode === 'Cheque' ? { ...chq, date: chqAD } : undefined })) {
-      setDone('RC-' + String(before).padStart(4, '0')); setAmt(''); setNote(''); setChq({ bank: '', no: '', date: bsISO(todayISO()) })
+    if (actions.collect({ partnerId: pid, mode, amount: amt, note, cheque: mode === 'Cheque' ? { ...chq, date: chqAD } : undefined, online: mode === 'Online' ? onl : undefined })) {
+      setDone('RC-' + String(before).padStart(4, '0')); setAmt(''); setNote(''); setChq({ bank: '', no: '', date: bsISO(todayISO()) }); setOnl({ ...onl, ref: '' })
     }
   }
   if (done) { const rc = st.payments.find(x => x.no === done), cust = rc && st.partners.find(x => x.id === rc.partnerId)
     return <Card style={{ borderColor: c.ok, backgroundColor: c.okBg }}>
       <T b size={17}>Receipt {done}</T>
-      {rc && <T style={{ marginTop: 4 }}>{rs(rc.amount)} {rc.mode === 'Cheque' ? `cheque ${rc.cheque.no}` : 'cash'} from {cust?.name}</T>}
+      {rc && <T style={{ marginTop: 4 }}>{rs(rc.amount)} {rc.mode === 'Cheque' ? `cheque ${rc.cheque.no}` : rc.mode === 'Online' ? `${rc.cheque.bank} ref ${rc.cheque.no}` : 'cash'} from {cust?.name}</T>}
       <Row style={{ marginTop: 12 }}>
         {rc && phoneDigits(cust) ? <Btn kind="primary" title="Send receipt on WhatsApp" style={{ flex: 1, marginRight: 8 }} onPress={() => open('https://wa.me/' + phoneDigits(cust) + '?text=' + encodeURIComponent(receiptText(st, rc)))} /> : null}
         <Btn title="Next collection" style={{ flex: 1 }} onPress={() => { setDone(null); setPid('') }} />
@@ -64,7 +66,7 @@ function Collect({ partnerId }) {
       {p && <T mute size={13}>{stationName(st, p)} station · outstanding {owes(rs, row?.bal ?? 0)}{row?.pdc ? ` · PDC ${rs(row.pdc)} not cleared` : ''}{row?.overdue ? ` · ${rs(row.overdue)} over 30 days` : ''}</T>}
     </Card>
     <Label>Paid by</Label>
-    <View style={S.wrap}>{['Cash', 'Cheque'].map(m => <Chip key={m} text={m} on={mode === m} onPress={() => setMode(m)} />)}</View>
+    <View style={S.wrap}>{[['Cash', 'Cash'], ['Cheque', 'Cheque'], ['Online', 'QR / online']].map(([m, l]) => <Chip key={m} text={l} on={mode === m} onPress={() => setMode(m)} />)}</View>
     <Label>Amount (Rs)</Label>
     <Input keyboardType="decimal-pad" value={amt} onChangeText={setAmt} placeholder={row ? 'Balance ' + Math.round(row.bal).toLocaleString('en-IN') : '0'} accessibilityLabel="Amount collected" />
     {row && <View style={[S.wrap, { marginTop: 8 }]}>
@@ -78,10 +80,18 @@ function Collect({ partnerId }) {
       {chq.date && !chqAD && <T size={12} color={c.alert}>Type the date like 2083-09-10</T>}
       {chqAD && chqAD > todayISO() && <T size={12} color={c.warn}>Post-dated — the office deposits it on {fmtDate(chqAD)}</T>}
     </>}
+    {mode === 'Online' && <>
+      <Label>Paid with</Label>
+      <View style={S.wrap}>{ONLINE_VIA.map(v => <Chip key={v} text={v} on={onl.via === v} onPress={() => setOnl({ ...onl, via: v })} />)}</View>
+      <Label>Transaction ID / reference (from their phone's payment screen)</Label>
+      <Input value={onl.ref} onChangeText={ref => setOnl({ ...onl, ref })} autoCapitalize="characters" autoCorrect={false} accessibilityLabel="Transaction ID" />
+      {accounts.length > 1 && <><Label>Into which account</Label>
+        <View style={S.wrap}>{accounts.map(a => <Chip key={a.id} text={a.name} on={onl.bankId === a.id} onPress={() => setOnl({ ...onl, bankId: a.id })} />)}</View></>}
+    </>}
     <Label>Note (optional)</Label>
     <Input value={note} onChangeText={setNote} placeholder="e.g. against Poush bills" accessibilityLabel="Note" />
     <Btn kind="primary" title={`Collect${amt ? ' Rs ' + (+amt || 0).toLocaleString('en-IN') : ''}`} onPress={submit} disabled={!pid} style={{ marginTop: 14 }} />
-    <T mute size={12} style={{ marginTop: 8 }}>{mode === 'Cheque' ? 'A cheque is a PDC: the shop’s balance drops only when it clears at the bank. Hand it over at the office.' : 'The customer’s balance drops now. The money stays with you until you hand it over at the office.'}</T>
+    <T mute size={12} style={{ marginTop: 8 }}>{mode === 'Cheque' ? 'A cheque is a PDC: the shop’s balance drops only when it clears at the bank. Hand it over at the office.' : mode === 'Online' ? 'The shop’s balance drops when the office sees the money in the account. Check the payment went through on their phone before you leave.' : 'The customer’s balance drops now. The money stays with you until you hand it over at the office.'}</T>
 
     <T style={S.h2}>To collect</T>
     {due.slice(0, 8).map(x => <Card key={x.p.id} onPress={() => setPid(x.p.id)} accessibilityLabel={'Collect from ' + x.p.name} style={x.p.id === pid ? { borderColor: c.navy } : null}>
@@ -147,7 +157,8 @@ function History() {
       return <Card key={p.id} style={{ marginTop: 8 }}>
         <View style={S.between}><T b style={{ flex: 1 }}>{cust?.name}</T><T b>{rs(p.amount)}</T></View>
         <View style={[S.between, { marginTop: 2 }]}><T mute size={13}>{p.no} · {fmtDate(p.date)} · {stationName(st, cust)}</T>
-          {p.mode === 'Cheque' ? <Badge tone={TONE[p.cheque.status]} text={(['In hand', 'Deposited'].includes(p.cheque.status) ? 'PDC · ' : 'Cheque · ') + p.cheque.status} /> : <Badge text="Cash" />}</View>
+          {p.mode === 'Online' ? <Badge tone={p.cheque.status === 'Cleared' ? 'ok' : p.cheque.status === 'Bounced' ? 'alert' : 'info'} text={p.cheque.bank + ' · ' + (p.cheque.status === 'Cleared' ? 'received' : p.cheque.status === 'Bounced' ? 'not received' : 'office to check')} />
+          : p.mode === 'Cheque' ? <Badge tone={TONE[p.cheque.status]} text={(['In hand', 'Deposited'].includes(p.cheque.status) ? 'PDC · ' : 'Cheque · ') + p.cheque.status} /> : <Badge text="Cash" />}</View>
       </Card> })}
     {!list.length && <Empty text="No collections this month yet." />}
     <T style={S.h2}>Cash handed over</T>

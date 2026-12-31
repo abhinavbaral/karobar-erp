@@ -5,7 +5,7 @@
 // the website.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NavCtx, useNav } from './src/nav.js'
-import { View, Pressable, Text, TextInput, BackHandler, Modal, FlatList, useColorScheme, ActivityIndicator, Platform, KeyboardAvoidingView } from 'react-native'
+import { View, Pressable, Text, TextInput, BackHandler, Modal, FlatList, useColorScheme, ActivityIndicator, Platform, KeyboardAvoidingView, Alert } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -22,11 +22,12 @@ import Money from './src/screens/Money.js'
 import Reports, { Report, Earnings } from './src/screens/Reports.js'
 import { Bills, Receipts, InactiveItems, ProductSales, PayDays } from './src/screens/Insight.js'
 import { TodayOrders, TodayCollections } from './src/screens/Today.js'
+import { NewShop, GoodsBack } from './src/screens/FieldExtras.js'
 
-const THEME_KEY = 'karobar-salesman:theme', CACHE_KEY = 'karobar-salesman:cloud-copy'
+const THEME_KEY = 'karobar-salesman:theme', CACHE_KEY = 'karobar-salesman:cloud-copy', LAST_CO = 'karobar-salesman:company', AUTH_KEY = 'kk.auth'
 const TABS = [['day', 'My day', '◎'], ['orders', 'Orders', '▤'], ['money', 'Money', '₨'], ['customers', 'Shops', '◉'], ['reports', 'Reports', '▥'], ['stock', 'Stock', '▣']]
 const ROOTS = { day: MyDay, orders: Orders, money: Money, customers: Customers, reports: Reports, stock: Stock }
-const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money, bills: Bills, receipts: Receipts, inactiveItems: InactiveItems, report: Report, earnings: Earnings, productSales: ProductSales, payDays: PayDays, todayOrders: TodayOrders, todayCollections: TodayCollections }
+const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money, bills: Bills, receipts: Receipts, inactiveItems: InactiveItems, report: Report, earnings: Earnings, productSales: ProductSales, payDays: PayDays, todayOrders: TodayOrders, todayCollections: TodayCollections, newShop: NewShop, goodsBack: GoodsBack }
 
 // the phone keeps a copy of the last cloud data, only to show something when there's no internet (it is never sent back)
 let saveTimer = null
@@ -56,23 +57,32 @@ function Gate() {
   const [step, setStep] = useState({ name: 'boot' }) // boot | signin | pick | load | problem | ready
   const start = useCallback(async () => {
     setStep({ name: 'boot' })
-    let ses = null
-    try { ses = await cloud.session() } catch { /* no internet: shown below */ }
-    if (!ses) return setStep({ name: 'signin' })
+    // Once signed in, a salesman stays signed in until he signs out himself: no internet, an expired token that
+    // can't be refreshed right now, the app closed or the phone restarted never show the sign-in screen again.
+    let ses = null, kept = null
+    try { ses = await cloud.session() } catch { /* no internet */ }
+    if (!ses) kept = await AsyncStorage.getItem(AUTH_KEY).catch(() => null)
+    if (!ses && !kept) return setStep({ name: 'signin' })
+    const last = await AsyncStorage.getItem(LAST_CO).then(x => x && JSON.parse(x)).catch(() => null)
+    if (!ses) return last ? setStep({ name: 'load', co: last }) : setStep({ name: 'problem', text: 'No internet. Connect once to open the app.', retry: true })
     try {
       const cos = (await cloud.myCompanies()).filter(x => x.role === 'salesman')
       if (!cos.length) return setStep({ name: 'problem', text: 'This login isn\'t a salesman in any company. The app is for salesmen; owners and the office use the website.', signOut: true })
       if (cos.length > 1) return setStep({ name: 'pick', cos })
       setStep({ name: 'load', co: cos[0] })
-    } catch (e) { setStep({ name: 'problem', text: e.message, retry: true }) }
+    } catch (e) { setStep(last ? { name: 'load', co: last } : { name: 'problem', text: e.message, retry: true }) }
   }, [])
   useEffect(() => { start() }, [start])
-  const out = async () => { await cloud.signOut().catch(() => {}); await AsyncStorage.removeItem(CACHE_KEY).catch(() => {}); start() }
+  const signOutNow = async () => { await cloud.signOut().catch(() => {}); await AsyncStorage.multiRemove([CACHE_KEY, LAST_CO]).catch(() => {}); start() }
+  // signing out is for leaving the job or handing the phone over: asked first, so it isn't done by mistake
+  const out = () => Alert.alert('Do you want to quit the job?', 'Sign out only if you are leaving the job or giving this phone to someone else. You stay signed in otherwise, even when the app is closed or the phone is off.',
+    [{ text: 'No', style: 'cancel' }, { text: 'Yes, sign out', style: 'destructive', onPress: signOutNow }], { cancelable: true })
+  useEffect(() => { if (step.name === 'load' && step.co) AsyncStorage.setItem(LAST_CO, JSON.stringify(step.co)).catch(() => {}) }, [step])
 
   if (step.name === 'boot') return <Splash />
   if (step.name === 'signin') return <SignIn onDone={start} />
   if (step.name === 'pick') return <PickCompany cos={step.cos} onPick={co => setStep({ name: 'load', co })} onOut={out} />
-  if (step.name === 'problem') return <Problem text={step.text} onRetry={step.retry ? start : null} onOut={out} />
+  if (step.name === 'problem') return <Problem text={step.text} onRetry={step.retry ? start : null} onOut={step.signOut ? signOutNow : out} />
   if (step.name === 'load') return <Loader co={step.co} onReady={r => setStep({ name: 'ready', ...r })} onProblem={(text, retry) => setStep({ name: 'problem', text, retry })} />
   return <StoreProvider initialState={step.state} initialUser={step.me} persist={persist}>
     <CloudLink co={step.co} me={step.me} />

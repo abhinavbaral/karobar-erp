@@ -20,7 +20,7 @@ export default function Customers() {
     .sort((a, b) => b.old - a.old || b.bal - a.bal)
   return <FlatList contentContainerStyle={S.page} data={list} keyExtractor={r => r.p.id} keyboardShouldPersistTaps="handled"
     ListHeaderComponent={<View>
-      <T style={S.h1}>Customers</T>
+      <View style={S.between}><T style={S.h1}>Customers</T>{user.role === 'Salesman' && <Btn kind="primary" title="New shop" onPress={() => nav.push('newShop', {})} />}</View>
       <T mute>{rows.length} shops on your routes</T>
       <Input style={{ marginTop: 12 }} placeholder="Search shop or town" value={q} onChangeText={setQ} accessibilityLabel="Search customers" />
       <View style={[S.wrap, { marginTop: 10 }]}>
@@ -32,6 +32,7 @@ export default function Customers() {
     ListEmptyComponent={<Empty text="No shops match." />}
     renderItem={({ item: { p, bal, old } }) => <Card onPress={() => nav.push('customer', { id: p.id })} accessibilityLabel={p.name}>
       <View style={S.between}><T b style={{ flex: 1 }}>{p.name}</T><T b>{owes(rs, bal)}</T></View>
+      {p.newShop && <Badge tone="info" text="New — the office still has to put it on a route" />}
       <View style={[S.between, { marginTop: 2 }]}><T mute size={13}>{stationName(st, p)}{p.creditLimit ? ` · limit ${rs(p.creditLimit)}` : ''}</T>{old > 0 && <T size={13} color={c.alert}>{rs(old)} over 60 days</T>}</View>
     </Card>} />
 }
@@ -51,7 +52,8 @@ export function CustomerView({ id }) {
       <Btn small title="Call" onPress={() => call(p)} disabled={!p.phone} style={{ marginRight: 8 }} />
       <Btn small title="WhatsApp" onPress={() => whatsapp(p)} disabled={!p.phone} style={{ marginRight: 8 }} />
       {field && <Btn small kind="primary" title="New order" onPress={() => nav.push('newOrder', { partnerId: p.id })} style={{ marginRight: 8 }} />}
-      {field && <Btn small kind="primary" title="Collect" onPress={() => nav.push('money', { partnerId: p.id })} />}
+      {field && <Btn small kind="primary" title="Collect" onPress={() => nav.push('money', { partnerId: p.id })} style={{ marginRight: 8 }} />}
+      {field && <Btn small title="Goods back" onPress={() => nav.push('goodsBack', { pid: p.id })} />}
     </Row>
     <T style={S.h2}>At a glance</T>
     <Insight pid={p.id} />

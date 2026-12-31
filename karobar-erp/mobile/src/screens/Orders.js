@@ -8,7 +8,7 @@ import { unitOf } from '../../../shared/store/stock.js'
 import { rs, rs2, fmtDate } from '../../../shared/lib/format.js'
 import { useNav } from '../nav.js'
 import { T, Btn, Card, Chip, Badge, Input, Row, Empty, useTheme, s as S } from '../ui.js'
-import { statusTone } from '../helpers.js'
+import { statusTone, orderText, phoneDigits, open } from '../helpers.js'
 
 const FILTERS = [['all', 'All'], ['moving', 'In progress'], ['Invoiced', 'Invoiced'], ['Rejected', 'Rejected']]
 
@@ -36,7 +36,7 @@ export default function Orders() {
 }
 
 export function OrderView({ id }) {
-  const { state: st } = useStore(), { c } = useTheme()
+  const { state: st } = useStore(), { c } = useTheme(), nav = useNav()
   const d = st.docs.find(x => x.id === id)
   if (!d) return <View style={S.page}><Empty text="This order is no longer on this phone." /></View>
   const I = itemMap(st), t = docTotals(d, st.company.vat), cust = st.partners.find(p => p.id === d.partnerId)
@@ -45,6 +45,10 @@ export function OrderView({ id }) {
   return <ScrollView contentContainerStyle={S.page}>
     <View style={S.between}><T style={S.h1}>{d.no}</T><Badge tone={statusTone(d.status)} text={d.status} /></View>
     <T mute>{cust?.name} · {cust?.town} · {fmtDate(d.date)}</T>
+    <Row style={{ marginTop: 10 }}>
+      {cust && phoneDigits(cust) ? <Btn kind="primary" title="Send to shop on WhatsApp" style={{ flex: 1, marginRight: 8 }} onPress={() => open('https://wa.me/' + phoneDigits(cust) + '?text=' + encodeURIComponent(orderText(st, d, I, t)))} /> : null}
+      <Btn title="Order again" style={{ flex: 1 }} onPress={() => nav.push('newOrder', { partnerId: d.partnerId, copyFrom: d.id })} />
+    </Row>
 
     <T style={S.h2}>Parts</T>
     {d.lines.map((l, i) => { const it = I[l.itemId]; return <Card key={i}>

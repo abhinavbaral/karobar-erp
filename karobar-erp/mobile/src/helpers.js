@@ -40,3 +40,17 @@ export function phoneDigits(p) {
 }
 export const call = p => p.phone && open('tel:' + p.phone)
 export const whatsapp = p => { const n = phoneDigits(p); n && open('https://wa.me/' + n) }
+
+// an order the salesman can send the shop on WhatsApp, so both sides have the same list
+export function orderText(st, d, I, totals) {
+  const c = st.partners.find(p => p.id === d.partnerId)
+  const lines = d.lines.map((l, i) => { const it = I[l.itemId]; return `${i + 1}. ${it?.code || ''} ${it?.name || ''} × ${l.qty}${+l.price ? ` @ Rs ${(+l.price).toLocaleString('en-IN')}` : ''}${l.disc ? ` − ${l.disc}%` : ''}` })
+  return `${st.company.name}\nOrder ${d.no} for ${c?.name || ''}\n${lines.join('\n')}\nTotal with VAT: Rs ${Math.round(totals.total).toLocaleString('en-IN')}\nPrices and stock are confirmed on the invoice. Thank you.`
+}
+
+// the parts of a shop's last order or invoice, to take the same again (newest first)
+export function lastOrderLines(st, pid) {
+  const d = st.docs.filter(x => x.partnerId === pid && ['SO', 'INV'].includes(x.kind) && x.opening == null && x.lines.length && x.status !== 'Rejected')
+    .sort((a, b) => b.date.localeCompare(a.date) || String(b.no).localeCompare(String(a.no)))[0]
+  return d ? { from: d, lines: d.lines.map(l => ({ itemId: l.itemId, qty: l.qty, price: l.price, disc: l.disc || 0, ...(l.vat != null ? { vat: l.vat } : {}) })) } : null
+}

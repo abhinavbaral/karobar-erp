@@ -8,11 +8,15 @@ import { godownList, godownName } from '../../../shared/store/stock.js'
 import { rs, rs2, fmtDate, sum, daysBetween, todayISO } from '../../../shared/lib/format.js'
 import { useNav } from '../nav.js'
 import { T, Btn, Card, Input, Chip, Row, Stat, Empty, owes, useTheme, s as S } from '../ui.js'
-import { withCustomer, blankOrder, waitingApproval } from '../helpers.js'
+import { lastOrderLines, withCustomer, blankOrder, waitingApproval } from '../helpers.js'
 
-export default function OrderEditor({ partnerId }) {
+export default function OrderEditor({ partnerId, copyFrom }) {
   const { state: st, user, actions } = useStore(), nav = useNav(), { c } = useTheme()
-  const [doc, setDoc] = useState(() => withCustomer(st, blankOrder(st, user), partnerId || ''))
+  const [doc, setDoc] = useState(() => {
+    const d = withCustomer(st, blankOrder(st, user), partnerId || '')
+    const src = copyFrom && st.docs.find(x => x.id === copyFrom) // "Order again" from an old order
+    return src ? { ...d, lines: src.lines.filter(l => st.items.some(i => i.id === l.itemId)).map(l => { const it = st.items.find(i => i.id === l.itemId); return { itemId: l.itemId, qty: l.qty, price: +it.price > 0 ? it.price : l.price, disc: l.disc || 0, ...(l.vat != null ? { vat: l.vat } : {}) } }) } : d
+  })
   const [q, setQ] = useState(''), [picking, setPicking] = useState(!partnerId)
   const I = itemMap(st), v = st.company.vat
   const cust = st.partners.find(p => p.id === doc.partnerId)
@@ -37,6 +41,8 @@ export default function OrderEditor({ partnerId }) {
       <View style={[S.wrap, { marginTop: 6 }]}>{godownList(st).map(g => <Chip key={g.id} text={g.name} on={doc.godown === g.id} onPress={() => set({ godown: g.id })} />)}</View>
 
       {cust && <Credit cust={cust} bal={bal} total={t.total} />}
+      {cust && !doc.lines.length && (() => { const last = lastOrderLines(st, cust.id); return last ? <Btn title={`Same as last time (${last.from.no}, ${last.lines.length} part${last.lines.length === 1 ? '' : 's'})`} style={{ marginTop: 10 }}
+        onPress={() => set({ lines: last.lines.filter(l => I[l.itemId]).map(l => ({ ...l, price: +I[l.itemId].price > 0 ? I[l.itemId].price : l.price })) })} /> : null })()}
       {cust && <History cust={cust} />}
 
       <T style={S.h2}>Parts</T>

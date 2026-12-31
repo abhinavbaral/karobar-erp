@@ -29,11 +29,11 @@ export function TodayCollections() {
   const list = fieldCollections(st, user.id).filter(p => p.date === todayISO()).sort((a, b) => b.no.localeCompare(a.no))
   return <ScrollView contentContainerStyle={S.page}>
     <T style={S.h1}>Collected today</T>
-    <T mute>{list.length} receipt{list.length === 1 ? '' : 's'} · cash {rs(sum(list.filter(p => p.mode === 'Cash'), p => p.amount))} · cheques {rs(sum(list.filter(p => p.mode === 'Cheque'), p => p.amount))}</T>
+    <T mute>{list.length} receipt{list.length === 1 ? '' : 's'} · cash {rs(sum(list.filter(p => p.mode === 'Cash'), p => p.amount))} · cheques {rs(sum(list.filter(p => p.mode === 'Cheque'), p => p.amount))}{list.some(p => p.mode === 'Online') ? ` · online ${rs(sum(list.filter(p => p.mode === 'Online'), p => p.amount))}` : ''}</T>
     {list.map(p => { const c = st.partners.find(x => x.id === p.partnerId)
       return <Card key={p.id} onPress={() => nav.push('receipts', { pid: p.partnerId })} accessibilityLabel={`${p.no}, ${c?.name}, ${rs(p.amount)}`} style={{ marginTop: 10 }}>
         <View style={S.between}><T b style={{ flex: 1 }}>{c?.name}</T><T b>{rs(p.amount)}</T></View>
-        <View style={S.between}><T mute size={13}>{p.no} · {(p.at || '').slice(11)} · {stationName(st, c)}</T>{p.mode === 'Cheque' ? <Badge tone="info" text={'Cheque ' + p.cheque.no} /> : <Badge text="Cash" />}</View>
+        <View style={S.between}><T mute size={13}>{p.no} · {(p.at || '').slice(11)} · {stationName(st, c)}</T>{p.mode === 'Cheque' ? <Badge tone="info" text={'Cheque ' + p.cheque.no} /> : p.mode === 'Online' ? <Badge tone="info" text={p.cheque.bank} /> : <Badge text="Cash" />}</View>
       </Card> })}
     {!list.length && <Empty text="Nothing collected today yet." />}
   </ScrollView>

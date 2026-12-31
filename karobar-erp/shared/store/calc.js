@@ -22,7 +22,7 @@ export const totalStock = it => sum(Object.values(it.stock))
 
 // PDC: a customer's cheque not yet cleared (In hand or Deposited). It is kept and shown, but a customer has paid only
 // once it clears, so outstanding, aging, overdue bills and the credit limit leave it out.
-export const isPdc = p => p.kind === 'in' && p.mode === 'Cheque' && !!p.cheque && ['In hand', 'Deposited'].includes(p.cheque.status || 'In hand')
+export const isPdc = p => p.kind === 'in' && (p.mode === 'Cheque' || p.mode === 'Online') && !!p.cheque && ['In hand', 'Deposited'].includes(p.cheque.status || 'In hand')
 const counted = p => p.kind === 'in' && p.cheque?.status !== 'Bounced' && !isPdc(p)
 /** the PDC a customer has given that hasn't cleared: { list, total } */
 export function pdcOf(s, pid) {
@@ -273,7 +273,7 @@ export function journal(s) {
   })
   s.payments.forEach(p => {
     // a salesman's collection sits in "Cash with salesmen" / "Cheques in hand" until it reaches the office or the bank
-    const acc = p.kind === 'in' && p.salesmanId ? (p.mode === 'Cheque' ? 'Cheques in hand' : 'Cash with salesmen') : payLedger(s, p)
+    const acc = p.kind === 'in' && p.salesmanId ? (p.mode === 'Cash' ? 'Cash with salesmen' : 'Cheques in hand') : payLedger(s, p)
     if (p.kind === 'in') rows.push({ date: p.date, ref: p.no, text: 'Receipt from ' + P[p.partnerId]?.name + (p.salesmanId ? ' (field)' : ''), lines: [[acc, p.amount, 0], ['Sundry Debtors', 0, p.amount]] })
     if (p.cheque?.status === 'Cleared') rows.push({ date: p.cheque.clearedOn || p.date, ref: p.no + '-CLR', text: `Cheque ${p.cheque.no} cleared — ${P[p.partnerId]?.name}`, lines: [[bankLedger(s, p.cheque.bankId), p.amount, 0], ['Cheques in hand', 0, p.amount]] })
     if (p.cheque?.status === 'Bounced') rows.push({ date: p.cheque.bouncedOn || p.date, ref: p.no + '-BNC', text: `Cheque ${p.cheque.no} bounced — ${P[p.partnerId]?.name}`, lines: [['Sundry Debtors', p.amount, 0], ['Cheques in hand', 0, p.amount]] })
@@ -392,5 +392,6 @@ const SM_COLORS = ['#C41C24', '#1f6feb', '#d97706', '#14946a', '#7a4bd1', '#d447
 export const smColor = (s, id) => SM_COLORS[Math.max(0, (s.salesmen || []).findIndex(m => m.id === id)) % SM_COLORS.length]
 
 // a salesman's customers are the shops on his routes; everyone else sees all customers
-export const routeCustomerIds = (s, uid) => new Set((s.routes || []).filter(r => r.salesmanId === uid).flatMap(r => r.stops))
+// a salesman's shops: those on his routes, and a shop he added himself that isn't on a route yet
+export const routeCustomerIds = (s, uid) => new Set([...(s.routes || []).filter(r => r.salesmanId === uid).flatMap(r => r.stops), ...(s.partners || []).filter(p => p.newShop && p.salesmanId === uid).map(p => p.id)])
 export const visibleCustomers = (s, user) => { const mine = user.role === 'Salesman' && routeCustomerIds(s, user.id); return s.partners.filter(p => p.type === 'C' && (!mine || mine.has(p.id))) }

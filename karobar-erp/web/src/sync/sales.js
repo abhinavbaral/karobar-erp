@@ -32,7 +32,7 @@ export async function loadSales(cid) {
     sb().from('notifications').select('*').eq('company_id', cid).eq('to_user', uid).order('id', { ascending: false }).limit(200).then(must),
     sb().from('company_settings').select('*').eq('company_id', cid).maybeSingle().then(must),
     all('stock_items', 'id,part_no,description', cid),
-    all('ledgers', 'id,name,og_id,kind,system_key,opening', cid),
+    all('ledgers', 'id,name,og_id,kind,system_key,opening,town,phone,pan,address,details', cid),
     all('godowns', 'id,name,is_main', cid),
     all('salesmen', 'id,name,phone', cid),
     // the stock view has no id column: it pages by item, then godown (a failed read here showed every part as 0 on the board)
@@ -143,7 +143,12 @@ function mapper(state0, c) {
     const cl = cLedger.get(id); if (!cl) return id;
     const p = (cl.og_id && partnerByOg.get(cl.og_id)) || partnerByName.get(low(cl.name));
     if (p) return p.id;
-    const made = { id, cloudMade: true, type: cl.kind === 'vendor' ? 'S' : 'C', name: cl.name, town: '', active: true };
+    // a shop the cloud has and the board doesn't (one a salesman added on his phone, or one from the books): its details come along
+    const dt = cl.details || {};
+    const made = { id, cloudMade: true, type: cl.kind === 'vendor' ? 'S' : 'C', name: cl.name, town: cl.town || '', phone: cl.phone || '', pan: cl.pan || '', address: cl.address || '', active: true,
+      ...(dt.salesman && smByName.get(low(dt.salesman)) ? { salesmanId: smByName.get(low(dt.salesman)).id } : {}),
+      ...(dt.newShop ? { newShop: { by: dt.addedBy || '', on: dt.addedOn || '', note: dt.note || '' } } : {}),
+      ...(dt.lat && dt.lng ? { geo: { lat: Number(dt.lat), lng: Number(dt.lng) } } : {}) };
     partnerByName.set(low(cl.name), made); extraPartners.push(made); return id;
   };
   const godown = (id) => {
@@ -189,6 +194,8 @@ export function inject(state, c, userId) {
   const purch = injectPurchase(state, c.purchase, m); // before the item list is made: its parts may add to it
   const money = injectMoney(state, c.money, m);
   const fromBooks = injectBooks(state, c, m); // before the partner list is made: it may add parties
+  // shops a salesman added on his phone (0028) are on the list even before anything is billed to them
+  c.ledgers.filter((l) => l.kind === 'customer' && l.details?.newShop).forEach((l) => m.partner(l.id));
   // stock per godown, from the cloud's vouchers
   const stockBy = new Map();
   c.stock.forEach((r) => { const it = m.item(r.item_id), g = m.godown(r.godown_id); if (!stockBy.has(it)) stockBy.set(it, {}); stockBy.get(it)[g] = (stockBy.get(it)[g] || 0) + r.qty / Q; });
@@ -326,6 +333,11 @@ export function cloudActions(cid, reload) {
       const lines = [];
       for (const l of r.lines || []) if (+l.qty > 0) lines.push({ item_id: await itemId(s, l.itemId), qty: Math.round(+l.qty * Q), restock: !!l.restock });
       return done(await rpc('sales_return_goods', { r: { invoice_id: r.invoiceId, reason: r.reason || '', lines } }));
+    },
+    // a salesman's new shop (0028): his straight away; the owner and supervisor are told
+    newShop: async (_, shop) => {
+      const r = await rpc('salesman_new_shop', { p: { company: cid, name: shop.name, phone: shop.phone, pan: shop.pan || '', town: shop.town || '', address: shop.address || '', lat: shop.lat ?? '', lng: shop.lng ?? '', note: shop.note || '' } });
+      return done(`${r.name} added — it's on your list now; the office will put it on a route`);
     },
     decideStock: async (_, id, what, note) => done(await rpc('stock_decide', { q_id: id, what, note: note || '' })),
     readNote: async (_, id) => { if (String(id).startsWith('cn')) await rpc('read_note', { n: +String(id).slice(2) }); await reload(); return null; },
