@@ -1529,7 +1529,7 @@ test('Double Entry payment / receipt / contra, and As Voucher sales / purchase',
   // a normal voucher has no mode
   const n = b.saveVoucher({ type: 'payment', date: d(2082, 6, 9), partyId: id.cash, lines: [{ ledgerId: id.rent, amount: R(10) }] });
   assert.equal(b.voucher(n).entry_mode, null);
-  assert.equal(SCHEMA_VERSION, 25);
+  assert.equal(SCHEMA_VERSION, 26);
 });
 
 test('Godown Summary: items, count and value per godown; a godown with stock cannot be deleted', () => {

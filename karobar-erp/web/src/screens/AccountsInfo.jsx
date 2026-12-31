@@ -71,7 +71,7 @@ export function VoucherTypes() {
               </select>
             </label>
             <div className="row3">
-              <label>Prefix<input value={f.prefix} disabled={!!used} maxLength={10} onChange={(e) => set({ prefix: e.target.value.toUpperCase() })} placeholder="BR-SI" /></label>
+              <label>Prefix<input value={f.prefix} disabled={!!used} maxLength={14} onChange={(e) => set({ prefix: e.target.value.toUpperCase() })} placeholder="BR-SI" /></label>
               <label>Digits<input type="number" min="1" max="8" value={f.width} disabled={!!used} onChange={(e) => set({ width: e.target.value })} /></label>
               <label>Starts at<input type="number" min="1" value={f.startNo} disabled={!!used} onChange={(e) => set({ startNo: e.target.value })} /></label>
             </div>

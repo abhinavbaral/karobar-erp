@@ -1,7 +1,7 @@
 // SQLite schema for one company. Every company is its own database file.
 // Money is stored as INTEGER paisa (1 rupee = 100) so totals never drift.
 
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 // The app is Nepal-only for now; the country is still stored so another can be added later
 export const COUNTRY = 'Nepal';
@@ -21,10 +21,10 @@ export const VOUCHER_TYPES = {
   physical_stock: { label: 'Physical Stock', key: 'Ctrl+F7', prefix: 'PS', stockOnly: true, group: 'Inventory', moves: 'count', optional: true },
   delivery_note:  { label: 'Delivery Note', key: 'Alt+F8', prefix: 'DLN', stockOnly: true, group: 'Inventory', dir: -1, party: 'customer', optional: true },
   receipt_note:   { label: 'Receipt Note', key: 'Alt+F9', prefix: 'GRN', stockOnly: true, group: 'Inventory', dir: 1, party: 'supplier', ownCost: true, optional: true },
-  rejections_in:  { label: 'Rejections In', key: 'Ctrl+F6', prefix: 'RJI', stockOnly: true, group: 'Inventory', dir: 1, party: 'customer', against: 'delivery_note', optional: true },
-  rejections_out: { label: 'Rejections Out', key: 'Ctrl+F5', prefix: 'RJO', stockOnly: true, group: 'Inventory', dir: -1, party: 'supplier', against: 'receipt_note', optional: true },
-  material_in:    { label: 'Material In', prefix: 'MIN', stockOnly: true, group: 'Inventory', dir: 1, party: 'any', ownCost: true, optional: true },
-  material_out:   { label: 'Material Out', prefix: 'MOUT', stockOnly: true, group: 'Inventory', dir: -1, party: 'any', optional: true },
+  rejections_in:  { label: 'Rejections In', key: 'Ctrl+F6', prefix: 'REJECTION-IN', stockOnly: true, group: 'Inventory', dir: 1, party: 'customer', against: 'delivery_note', optional: true },
+  rejections_out: { label: 'Rejections Out', key: 'Ctrl+F5', prefix: 'REJECTION-OUT', stockOnly: true, group: 'Inventory', dir: -1, party: 'supplier', against: 'receipt_note', optional: true },
+  material_in:    { label: 'Material In', prefix: 'MATERIAL-IN', stockOnly: true, group: 'Inventory', dir: 1, party: 'any', ownCost: true, optional: true },
+  material_out:   { label: 'Material Out', prefix: 'MATERIAL-OUT', stockOnly: true, group: 'Inventory', dir: -1, party: 'any', optional: true },
   // orders: items promised, no stock or money moves; later notes / invoices are made against them
   sales_order:        { label: 'Sales Order', key: 'Ctrl+F8', prefix: 'SO', stockOnly: true, order: true, group: 'Order', party: 'customer', optional: true },
   purchase_order:     { label: 'Purchase Order', key: 'Ctrl+F9', prefix: 'PO', stockOnly: true, order: true, group: 'Order', party: 'supplier', optional: true },
@@ -306,6 +306,13 @@ export const MIGRATIONS = {
   23: { rebuild: true, sql: rebuildBillAllocs },
   // province and the name to print on letters (Tally's mailing details)
   // TDS, interest on overdue bills, cost centres, bank reconciliation, print formats
+  // the stock vouchers' prefixes in full words (only where no voucher has been numbered with the short one yet)
+  26: [
+    "UPDATE voucher_types SET prefix = 'REJECTION-IN' WHERE system = 1 AND base = 'rejections_in' AND prefix = 'RJI' AND NOT EXISTS (SELECT 1 FROM vouchers WHERE vtype_id = voucher_types.id) AND NOT EXISTS (SELECT 1 FROM voucher_types x WHERE x.prefix = 'REJECTION-IN' COLLATE NOCASE)",
+    "UPDATE voucher_types SET prefix = 'REJECTION-OUT' WHERE system = 1 AND base = 'rejections_out' AND prefix = 'RJO' AND NOT EXISTS (SELECT 1 FROM vouchers WHERE vtype_id = voucher_types.id) AND NOT EXISTS (SELECT 1 FROM voucher_types x WHERE x.prefix = 'REJECTION-OUT' COLLATE NOCASE)",
+    "UPDATE voucher_types SET prefix = 'MATERIAL-IN' WHERE system = 1 AND base = 'material_in' AND prefix = 'MIN' AND NOT EXISTS (SELECT 1 FROM vouchers WHERE vtype_id = voucher_types.id) AND NOT EXISTS (SELECT 1 FROM voucher_types x WHERE x.prefix = 'MATERIAL-IN' COLLATE NOCASE)",
+    "UPDATE voucher_types SET prefix = 'MATERIAL-OUT' WHERE system = 1 AND base = 'material_out' AND prefix = 'MOUT' AND NOT EXISTS (SELECT 1 FROM vouchers WHERE vtype_id = voucher_types.id) AND NOT EXISTS (SELECT 1 FROM voucher_types x WHERE x.prefix = 'MATERIAL-OUT' COLLATE NOCASE)",
+  ],
   25: { sql: () => [
     'ALTER TABLE ledgers ADD COLUMN tds_rate REAL NOT NULL DEFAULT 0',
     "ALTER TABLE ledgers ADD COLUMN tds_nature TEXT NOT NULL DEFAULT ''",

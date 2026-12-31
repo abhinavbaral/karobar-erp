@@ -24,12 +24,17 @@ language sql security definer set search_path = '' as $$
     (c, 'delivery_note', 'Delivery Note', 'DLN', true), (c, 'receipt_note', 'Receipt Note', 'GRN', true),
     (c, 'stock_journal', 'Stock Journal', 'SJ', true), (c, 'physical_stock', 'Physical Stock', 'PS', true),
     (c, 'sales_order', 'Sales Order', 'SO', true), (c, 'purchase_order', 'Purchase Order', 'PO', true),
-    (c, 'rejections_in', 'Rejections In', 'RJI', true), (c, 'rejections_out', 'Rejections Out', 'RJO', true),
-    (c, 'material_in', 'Material In', 'MIN', true), (c, 'material_out', 'Material Out', 'MOUT', true)
+    (c, 'rejections_in', 'Rejections In', 'REJECTION-IN', true), (c, 'rejections_out', 'Rejections Out', 'REJECTION-OUT', true),
+    (c, 'material_in', 'Material In', 'MATERIAL-IN', true), (c, 'material_out', 'Material Out', 'MATERIAL-OUT', true)
   on conflict do nothing;
 $$;
 revoke execute on function public.seed_voucher_types(uuid) from public, anon, authenticated;
 select public.seed_voucher_types(id) from public.companies;
+-- full words for these four (if an earlier copy of this file seeded the short ones and nothing is numbered with them yet)
+update public.voucher_types t set prefix = r.long_name
+from (values ('rejections_in', 'RJI', 'REJECTION-IN'), ('rejections_out', 'RJO', 'REJECTION-OUT'), ('material_in', 'MIN', 'MATERIAL-IN'), ('material_out', 'MOUT', 'MATERIAL-OUT')) as r(base, short, long_name)
+where t.system and t.base = r.base and t.prefix = r.short and t.next_no = 1
+  and not exists (select 1 from public.voucher_types x where x.company_id = t.company_id and x.prefix = r.long_name);
 
 -- the books send them as they are now
 create or replace function public.books_voucher_post(c uuid, ref text, v jsonb, allow_negative boolean) returns jsonb

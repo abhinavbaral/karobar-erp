@@ -694,7 +694,7 @@ export class Book {
     const narration = String(input.narration || '').trim();
     if (!name) throw new BookError('Give the voucher type a name.');
     if (name.length > 40) throw new BookError('Keep the name under 40 characters.');
-    if (!/^[A-Z0-9][A-Z0-9/-]{0,9}$/.test(prefix)) throw new BookError('Prefix is 1–10 letters or digits (/ and - allowed), like CS or BR-SI.');
+    if (!/^[A-Z0-9][A-Z0-9/-]{0,13}$/.test(prefix)) throw new BookError('Prefix is 1–14 letters or digits (/ and - allowed), like CS or BR-SI.');
     if (!Number.isInteger(width) || width < 1 || width > 8) throw new BookError('Digits must be between 1 and 8.');
     if (!Number.isInteger(startNo) || startNo < 1 || startNo > 99999999) throw new BookError('Starting number must be 1 or more.');
     const clash = this.get('SELECT name FROM voucher_types WHERE (name = ? OR prefix = ?) AND id != ?', [name, prefix, input.id || 0]);
