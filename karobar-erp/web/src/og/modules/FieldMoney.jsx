@@ -52,7 +52,7 @@ export function Collections() {
         <thead><tr><th>No.</th><th>Date</th><th>Customer</th><th>Station</th><th>Salesman</th><th>Mode</th><th className="r">Amount</th></tr></thead>
         <tbody>{[...list].sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no)).slice(0, 150).map(p => { const c = s.partners.find(x => x.id === p.partnerId)
           return <tr key={p.id} className="click" onClick={() => setOpen(p)}><td><b>{p.no}</b></td><td>{fmtDate(p.date)}</td><td>{c?.name}</td><td>{stationName(s, c)}</td><td>{userName(s, p.salesmanId)}</td>
-            <td>{p.mode === 'Cheque' ? <Badge tone={CHQ_TONE[p.cheque.status]}>{'Cheque · ' + p.cheque.status}</Badge> : 'Cash'}</td><td className="r">{rs(p.amount)}</td></tr> })}</tbody></table></div>}
+            <td>{p.mode === 'Cheque' ? <Badge tone={CHQ_TONE[p.cheque.status]}>{(['In hand', 'Deposited'].includes(p.cheque.status) ? 'PDC · ' : 'Cheque · ') + p.cheque.status}</Badge> : 'Cash'}</td><td className="r">{rs(p.amount)}</td></tr> })}</tbody></table></div>}
     </div>
     {open && <Drawer title={'Receipt ' + open.no} sub={`${fmtDate(open.date)} · ${userName(s, open.salesmanId)}`} onClose={() => setOpen(null)}>
       <p><b>{s.partners.find(x => x.id === open.partnerId)?.name}</b> · {rs(open.amount)} {open.mode.toLowerCase()}</p>

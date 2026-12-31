@@ -4,7 +4,7 @@ import { fyStart } from '../lib/bs.js'
 import { seedGroups, groupById, groupSubtree, groupOfLedger, groupDeleteBlock } from './groups.js'
 import { migrateStock, seedStockGroups, godownList, godownName, mainGodown, unitList, groupList as stockGroups, stockGroupSubtree, stockDeleteBlock, itemUsed } from './stock.js'
 import { makeSeed, USERS, seedSalesmen, seedRegions, seedPurchase, seedBanks } from './seed.js'
-import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT, docTotals, userName, commissionCost, insuranceLedger, INSURANCE_COST } from './calc.js'
+import { needsOwner, landed, totalStock, users, normalizeImport, stageOf, withCustomsVat, CUSTOMS_VAT, LOCAL_VAT, docTotals, userName, commissionCost, insuranceLedger, INSURANCE_COST } from './calc.js'
 import { todayISO, nowHM, setDateMode } from '../lib/format.js'
 import { orderRoute, routeOf, sendTarget, stepStatus, stepTitle, canActStep, routeError, enteredBy, placeOnRoute, DEFAULT_ROUTE, fmtQty } from './route.js'
 import { unitOf } from './stock.js'
@@ -134,7 +134,7 @@ const migrate = st0 => {
   closeOldVisits(st)
   const more = st.earnings ? {} : (() => { const x = seedVisitsAndEarnings({ ...st, partners }); return { visits: [...x.visits, ...(st.visits || [])], earnings: x.earnings } })()
   if (!st.fieldExpenses) { const f = seedField({ ...st, partners, stations, seq }); field = { payments: [...(st.payments || []), ...f.payments], fieldExpenses: f.fieldExpenses, handovers: f.handovers, targets: f.targets }; seq.RC = f.rc; seq.FE = f.fe; seq.HO = f.ho }
-  return { ...st, ...pur, trips: undefined, reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], stations, partners, fieldExpenses: st.fieldExpenses || [], handovers: st.handovers || [], targets: st.targets || [], earnings: st.earnings || [], ...field, ...more, notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, FE: 1, HO: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ['Docs received', 'Accepted'].includes(i.lc?.status) ? { ...i, lc: { ...i.lc, status: 'Opened' } } : i).map(i => ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
+  return { ...st, ...pur, trips: undefined, reminders: st.reminders || [], stockIns: st.stockIns || [], stockReqs: st.stockReqs || [], stations, partners, fieldExpenses: st.fieldExpenses || [], handovers: st.handovers || [], targets: st.targets || [], earnings: st.earnings || [], ...field, ...more, notifications: st.notifications || [], notifyOn: { step: true, rejected: true, qty: true, invoiced: true, ...(st.notifyOn || {}) }, orderRoute: route, regions, salesmen, docs, moves, items, clearings: st.clearings || [], bankAccounts: st.bankAccounts || seedBanks(), groups: st.groups || seedGroups(), ledgers: st.ledgers || [], ledgerGroups: st.ledgerGroups || {}, journals: st.journals || [], seq: { EXP: 20, PRQ: 3, RFQ: 2, JV: 1, CLR: 1, SIN: 1, SA: 1, FE: 1, HO: 1, ...seq }, imports: (st.imports || []).map(i => normalizeImport(i, st)).map(i => ['Docs received', 'Accepted'].includes(i.lc?.status) ? { ...i, lc: { ...i.lc, status: 'Opened' } } : i).map(i => i.kind === 'local' ? i : ({ ...i, expenses: withCustomsVat(i.expenses || []) })), ...migrateStock(st) }
 }
 
 // saved JSON (or nothing) → a ready state. The phone app passes what it read from its own storage.
@@ -283,6 +283,19 @@ export const PAYMENT_TERMS = ['L/C at sight', 'Usance L/C', 'TT in advance', 'TT
 function createPO(s, f) {
   if (!f.supplierId) throw new Error('Choose a vendor')
   const no = 'IMP-' + String(s.seq.IMP++).padStart(3, '0')
+  if (f.kind === 'local') { // a local purchase: PO → goods received (GRN no.) → purchase entry, in rupees, VAT on the vendor's bill
+    s.imports.unshift({
+      id: 'im' + Date.now(), no, flow: 2, kind: 'local', date: todayISO(), supplierId: f.supplierId, border: '', godown: f.godown || mainGodown(s).id, eta: f.expected || '',
+      stage: 'PO sent', inrRate: 1, costBasis: 'value', lines: f.lines || [], poLines: [],
+      po: { status: 'Draft', sentOn: '', terms: 'Delivered to our godown', payment: 'Credit 30 days', expected: f.expected || '', notes: '' },
+      pi: { no: '', date: '', validTill: '', accepted: false },
+      lc: { mode: 'Local', no: '', bank: '', amountInr: 0, status: 'Local', margin: 0, loanAmt: 0, interest: 0, ttPaidOn: '' },
+      tracking: { invoiceNo: '', invoices: [], files: [], docs: {}, events: {} },
+      expenses: [{ name: LOCAL_VAT, amt: 0, vat: true }, { name: 'Freight & cartage', amt: 0, vat: false }],
+      grn: null, costLocked: false, entry: null, returns: [],
+    })
+    return no
+  }
       s.imports.unshift({
         id: 'im' + Date.now(), no, flow: 2, date: todayISO(), supplierId: f.supplierId, border: f.border || 'Kakarbhitta', godown: f.godown || mainGodown(s).id, eta: f.expected || '',
         stage: 'PO sent', inrRate: s.company.inrRate, costBasis: 'value', lines: f.lines || [], poLines: [],
@@ -867,7 +880,7 @@ export function makeActions(run, user) {
     sendPO: (id) => run('PO sent', s => {
       const i = s.imports.find(x => x.id === id)
       if (!i.lines.length) throw new Error('Add at least one part to the purchase order')
-      if (i.lines.some(l => !(l.qty > 0) || !(l.inrRate > 0))) throw new Error('Every line needs a quantity and a ₹ rate')
+      if (i.lines.some(l => !(l.qty > 0) || !(l.inrRate > 0))) throw new Error(i.kind === 'local' ? 'Every line needs a quantity and a rate' : 'Every line needs a quantity and a ₹ rate')
       i.po = { ...i.po, status: 'Sent', sentOn: todayISO() }; i.poLines = i.lines.map(l => ({ ...l })); i.stage = stageOf(i)
       return `${i.no} sent to ${s.partners.find(p => p.id === i.supplierId)?.name}`
     }),
@@ -880,10 +893,25 @@ export function makeActions(run, user) {
       i.stage = stageOf(i)
       return `Proforma ${i.pi.no} accepted — L/C amount set to ₹${Math.round(i.lc.amountInr).toLocaleString('en-IN')}`
     }),
+    // a local purchase: the goods came with the vendor's challan; the GRN number and the bill's VAT and freight are noted
+    recordGRN: (id, g) => run('Goods received', s => {
+      const imp = s.imports.find(x => x.id === id)
+      if (imp.kind !== 'local') throw new Error('Goods received notes are for local purchases')
+      if (imp.po?.status !== 'Sent') throw new Error('Send the purchase order first')
+      if (imp.stage === 'Received') throw new Error('Purchase entry is already posted')
+      if (!String(g.no || '').trim()) throw new Error('Enter the GRN number')
+      if (!g.date) throw new Error('Enter the date the goods came')
+      imp.grn = { no: String(g.no).trim(), date: g.date, challan: g.challan || '', by: user.name }
+      if (g.expenses) imp.expenses = g.expenses
+      imp.costLocked = true
+      imp.tracking = { ...imp.tracking, events: { ...(imp.tracking?.events || {}), cleared: g.date } }
+      imp.stage = stageOf(imp)
+      return `GRN ${imp.grn.no} noted for ${imp.no} — post the purchase entry next`
+    }),
     postEntry: (id, e) => run('Purchase entry', s => {
       if (!STOCK_DECIDERS.includes(user.role)) throw new Error('Only the owner or the supervisor can take stock in')
       const imp = s.imports.find(x => x.id === id)
-      if (!imp.costLocked) throw new Error('Lock the custom sheet first (step 5)')
+      if (!imp.costLocked) throw new Error(imp.kind === 'local' ? 'Note the goods received (GRN) first' : 'Lock the custom sheet first (step 5)')
       if (imp.stage === 'Received') throw new Error('Purchase entry is already posted')
       if (!e.billNo) throw new Error('Enter the vendor bill number')
       const missing = imp.lines.filter(l => e.received[l.itemId] == null || e.received[l.itemId] === '')
@@ -901,7 +929,7 @@ export function makeActions(run, user) {
       const ev = imp.tracking.events = { ...(imp.tracking.events || {}) }
       for (const k of ['dispatched', 'transit', 'border', 'customs', 'cleared']) if (!ev[k]) ev[k] = e.date
       const short = L.rows.reduce((a, r) => a + Math.max(0, r.qty - (e.received[r.itemId] ?? r.qty)), 0)
-      return `${imp.no} received into ${godownName(s, e.godown)}; stock and average costs updated` + (short ? ` · ${short} pcs short — raise a return/claim in step 8` : '')
+      return `${imp.no} received into ${godownName(s, e.godown)}; stock and average costs updated` + (short ? (imp.kind === 'local' ? ` · ${short} pcs didn't come — the vendor is owed only for what came` : ` · ${short} pcs short — raise a return/claim in step 8`) : '')
     }),
     postReturn: (id, r) => run('Purchase return', s => {
       const imp = s.imports.find(x => x.id === id)
@@ -1040,6 +1068,46 @@ export function makeActions(run, user) {
       const i = s.routes.findIndex(r => r.id === route.id)
       if (i >= 0) s.routes[i] = route; else s.routes.push({ ...route, id: 'r' + Date.now() })
       return 'Route "' + route.name + '" saved'
+    }),
+    // FOC: free goods from vendors — their own vendors and their own stock, received and given out as FOC supply; no money moves
+    focSave: (kind, rec) => run('FOC saved', s => {
+      if (!['Owner', 'Supervisor', 'Store'].includes(user.role)) throw new Error('Only the owner, supervisor or store keeper changes FOC')
+      const f = s.foc = { vendors: [], items: [], receipts: [], supplies: [], seq: { FIN: 1, FOUT: 1 }, ...(s.foc || {}) }
+      f.seq = { FIN: 1, FOUT: 1, ...(f.seq || {}) }
+      const list = { vendor: 'vendors', item: 'items', receipt: 'receipts', supply: 'supplies' }[kind]
+      if (!list) throw new Error('Unknown FOC record')
+      f[list] = f[list] || []
+      if (kind === 'vendor') {
+        const name = String(rec.name || '').trim(); if (!name) throw new Error('Enter the vendor name')
+        if (f.vendors.some(v => v.id !== rec.id && v.name.toLowerCase() === name.toLowerCase())) throw new Error(`FOC vendor “${name}” already exists`)
+        const v = { ...rec, name, id: rec.id || 'fv' + Date.now() }
+        f.vendors = rec.id ? f.vendors.map(x => x.id === rec.id ? v : x) : [...f.vendors, v]
+        return `FOC vendor ${name} saved`
+      }
+      if (kind === 'item') {
+        const name = String(rec.name || '').trim(); if (!name) throw new Error('Enter the item name')
+        const code = String(rec.code || '').trim()
+        if (f.items.some(x => x.id !== rec.id && (x.name.toLowerCase() === name.toLowerCase() || (code && x.code && x.code.toLowerCase() === code.toLowerCase())))) throw new Error(`FOC item “${code || name}” already exists`)
+        const old = f.items.find(x => x.id === rec.id)
+        const it = { unit: 'pcs', ...old, ...rec, name, code, id: rec.id || 'fi' + Date.now(), qty: old?.qty || 0 }
+        f.items = old ? f.items.map(x => x.id === rec.id ? it : x) : [...f.items, it]
+        return `FOC item ${code || name} saved`
+      }
+      // a receipt adds to FOC stock, a supply takes from it
+      const lines = (rec.lines || []).filter(l => l.itemId && +l.qty > 0).map(l => ({ itemId: l.itemId, qty: +l.qty }))
+      if (!lines.length) throw new Error('Add at least one item with a quantity')
+      if (!rec.date) throw new Error('Enter the date')
+      if (kind === 'receipt' && !rec.vendorId) throw new Error('Choose the FOC vendor')
+      if (kind === 'supply' && !rec.partnerId && !String(rec.to || '').trim()) throw new Error('Choose who it is given to')
+      const sign = kind === 'receipt' ? 1 : -1
+      for (const l of lines) {
+        const it = f.items.find(x => x.id === l.itemId); if (!it) throw new Error('FOC item not found')
+        if (sign < 0 && (it.qty || 0) < l.qty) throw new Error(`${it.code || it.name}: only ${it.qty || 0} in FOC stock`)
+      }
+      lines.forEach(l => { const it = f.items.find(x => x.id === l.itemId); it.qty = (it.qty || 0) + sign * l.qty })
+      const k = kind === 'receipt' ? 'FIN' : 'FOUT', no = k + '-' + String(f.seq[k]++).padStart(4, '0')
+      f[list] = [{ ...rec, id: 'fc' + Date.now(), no, lines, by: user.name, at: new Date().toISOString() }, ...f[list]]
+      return kind === 'receipt' ? `${no}: FOC received, stock added` : `${no}: FOC supplied, stock reduced`
     }),
     saveSalesman: (m, customerIds) => run('Salesman saved', s => {
       const name = m.name.trim(), code = m.code.trim().toUpperCase(), phone = m.phone.replace(/\D/g, '')

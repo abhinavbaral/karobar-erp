@@ -3,7 +3,8 @@ import { useMemo, useState } from 'react'
 import { DateInput } from '../components/DateInput.jsx'
 import { stationOf, stationName, SHOP_TYPE_LIST, SEGMENTS, WEEKDAYS } from '@shared/store/field.js'
 import { useStore } from '@shared/store/store.jsx'
-import { aging, customerBalance, docTotals, salesmen, userName, visibleCustomers } from '@shared/store/calc.js'
+import { aging, customerBalance, docTotals, salesmen, userName, visibleCustomers, isPdc, pdcOf } from '@shared/store/calc.js'
+import { PdcLine } from '../components/Pdc.jsx'
 import { rs, short, fmtDate, sum, todayISO } from '@shared/lib/format.js'
 import { Btn, Drawer, Search, Stat, Badge, Bars, Empty, Tabs } from '../components/ui.jsx'
 import { WhatsAppPanel, lastReminder, ago } from '../components/WhatsApp.jsx'
@@ -50,12 +51,12 @@ export default function Customers() {
       <select value={area} onChange={e => setArea(e.target.value)} aria-label="Area"><option value="">All areas</option>{(s.regions || []).map(r => <option key={r.id} value={r.id}>{r.name}</option>)}<option value="none">No area</option></select>
     </div>
     <div className="scroll"><table className="tbl stack">
-      <thead><tr><th>Customer</th><th>Area</th><th>Salesman</th><th className="r">Credit limit</th><th className="r">Outstanding</th><th>Limit used</th>{B.map(k => <th key={k} className="r">{BL[k]}</th>)}<th>Last reminded</th></tr></thead>
+      <thead><tr><th>Customer</th><th>Area</th><th>Salesman</th><th className="r">Credit limit</th><th className="r">Outstanding</th><th className="r" title="Cheques not cleared yet — not counted as paid">PDC</th><th>Limit used</th>{B.map(k => <th key={k} className="r">{BL[k]}</th>)}<th>Last reminded</th></tr></thead>
       <tbody>{rows.map(({ p, area: ar, bal, ag }) => <tr key={p.id} className="click" onClick={() => setOpen(p.id)}>
         <td><b>{p.name}</b> {p.active === false && <Badge tone="mute">Inactive</Badge>}<br /><small className="muted">{p.town}</small></td>
         <td>{ar?.name || <span className="muted">—</span>}</td>
         <td>{userName(s, p.salesmanId) || <span className="muted">Unassigned</span>}</td>
-        <td className="r">{p.creditLimit ? short(p.creditLimit) : <span className="muted">Not set</span>}</td><td className="r">{rs(bal)}</td>
+        <td className="r">{p.creditLimit ? short(p.creditLimit) : <span className="muted">Not set</span>}</td><td className="r">{rs(bal)}</td><td className="r">{(x => x ? short(x) : '')(pdcOf(s, p.id).total)}</td>
         <td>{p.creditLimit > 0 && <span className="meter"><i style={{ width: Math.min(100, bal / p.creditLimit * 100) + '%' }} className={bal > p.creditLimit ? 'over' : ''} /></span>}</td>
         {B.map(k => <td key={k} className={'r ' + ((k === '90+' || k === '61-90') && ag[k] ? 'red' : '')}>{ag[k] ? short(ag[k]) : '—'}</td>)}<td>{(() => { const l = lastReminder(s, p.id); return l ? <small>{ago(l.at)}<br /><span className="muted">{l.by}</span></small> : <span className="muted">—</span> })()}</td></tr>)}</tbody>
     </table></div>
@@ -71,7 +72,7 @@ function Statement({ id, onClose, onEdit }) {
   const entries = [
     ...s.docs.filter(d => d.kind === 'INV' && d.partnerId === id).map(d => ({ date: d.date, ref: d.no, dr: docTotals(d, s.company.vat).total, cr: 0 })),
     ...s.docs.filter(d => d.kind === 'SR' && d.partnerId === id).map(d => ({ date: d.date, ref: d.no + ' · return', dr: 0, cr: docTotals(d, s.company.vat).total })),
-    ...s.payments.filter(x => x.kind === 'in' && x.partnerId === id).map(x => ({ date: x.date, ref: x.no + ' · ' + x.mode, dr: 0, cr: x.amount })),
+    ...s.payments.filter(x => x.kind === 'in' && x.partnerId === id && x.cheque?.status !== 'Bounced' && !isPdc(x)).map(x => ({ date: x.date, ref: x.no + ' · ' + x.mode, dr: 0, cr: x.amount })),
   ].sort((a, b) => a.date.localeCompare(b.date))
   let run = 0; entries.forEach(e => { run += e.dr - e.cr; e.bal = run })
   const orders = s.docs.filter(d => d.kind === 'SO' && d.partnerId === id && d.status !== 'Invoiced' && d.status !== 'Rejected')
@@ -79,6 +80,7 @@ function Statement({ id, onClose, onEdit }) {
   return <Drawer wide title={p.name} sub={[p.town, stationName(s, p) + ' station', areaOf(s, p)?.name, p.pan && 'PAN ' + p.pan, phone, (p.terms || 45) + '-day credit'].filter(Boolean).join(' · ')} onClose={onClose}>
     <p className="row">{onEdit && <Btn onClick={() => onEdit(p)}>Edit customer</Btn>}<a className="maplink" href={gmapsPlace(latLngOf(s, p), p.name + ' ' + p.town)} target="_blank" rel="noreferrer">Open in Google Maps ↗</a></p>
     <div className="stats"><Stat label="Outstanding" value={rs(run)} /><Stat label="Credit limit" value={p.creditLimit ? rs(p.creditLimit) : 'Not set'} /><Stat label="Over 60 days" value={rs(ag['61-90'] + ag['90+'])} tone={ag['61-90'] + ag['90+'] ? 'down' : ''} /></div>
+    <PdcLine partnerId={id} />
     <Bars rows={B.map(k => ({ label: BL[k], value: ag[k] }))} fmt={rs} accent />
     <PartyBills partnerId={id} />
     {orders.length > 0 && <p>Open orders: {orders.map(o => <span key={o.id}> <b>{o.no}</b> <Badge>{o.status}</Badge></span>)}</p>}
@@ -184,6 +186,7 @@ function RemindQueue({ ids, onClose }) {
     foot={<><Btn disabled={i === 0} onClick={() => setI(i - 1)}>← Previous</Btn><Btn kind="primary" disabled={i === ids.length - 1} onClick={() => setI(i + 1)}>Next party →</Btn></>}>
     <h3>{p.name} <small className="muted">· {p.town}</small></h3>
     <div className="stats"><Stat label="Outstanding" value={rs(customerBalance(s, p.id))} /><Stat label="Over 30 days" value={rs(ag['31-60'] + ag['61-90'] + ag['90+'])} tone="down" /></div>
+    <PdcLine partnerId={p.id} />
     <WhatsAppPanel key={p.id} partner={p} kinds={['remind', 'confirm']} onSent={() => i < ids.length - 1 && setI(i + 1)} />
   </Drawer>
 }

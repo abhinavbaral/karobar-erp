@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '@shared/store/store.jsx'
-import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, withCustomsDuty, CUSTOMS_VAT, CUSTOMS_DUTY, isInputVat, isFixedCost, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, isClaim, receivedValue, supplierBalance } from '@shared/store/calc.js'
+import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, withCustomsDuty, CUSTOMS_VAT, CUSTOMS_DUTY, isInputVat, isFixedCost, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, isClaim, receivedValue, supplierBalance, isLocal, LOCAL_STEPS, localStep, LOCAL_STAGES, LOCAL_STAGE_NAMES, LOCAL_VAT, localBilled } from '@shared/store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '@shared/lib/format.js'
 import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
 import { godownList, godownName, mainGodown } from '@shared/store/stock.js'
@@ -47,37 +47,52 @@ const USUAL = { transit: 2, border: 6, customs: 2, cleared: 4 } // usual days fr
 const RETURN_REASONS = ['None', 'Damaged in transit', 'Wrong part supplied', 'Quality defect', 'Short received'] // None: nothing to return or claim on that part
 const editRoles = { po: ['Owner', 'Accountant'], track: ['Owner', 'Accountant', 'Store'], entry: ['Owner', 'Supervisor'], ret: ['Owner', 'Store', 'Accountant'] }
 
-export default function Purchasing() {
+export default function Purchasing({ kind = 'import' }) {
   const { state: s, user, actions } = useStore()
+  const local = kind === 'local', mine = i => isLocal(i) === local
   const [open, setOpen] = useState(null), [create, setCreate] = useState(() => takeKept('new-import')), [tab, setTab] = useState('active'), [q, setQ] = useState('')
   const [wantNew, setWantNew] = useState(false), [claims, setClaims] = useState(false), [detail, setDetail] = useState(null)
-  useEffect(() => { if (wantNew && s.imports[0]?.po?.status === 'Draft') { setOpen(s.imports[0].id); setWantNew(false) } }, [s.imports, wantNew])
+  useEffect(() => { const n = s.imports.find(i => isLocal(i) === (kind === 'local')); if (wantNew && n?.po?.status === 'Draft' && !n.lines.length) { setOpen(n.id); setWantNew(false) } }, [s.imports, wantNew, kind])
   const P = partnerMap(s), today = todayISO()
   if (open && s.imports.some(i => i.id === open)) return <PODetail id={open} onBack={() => setOpen(null)} />
 
-  const active = s.imports.filter(i => i.stage !== 'Received')
-  const list = s.imports.filter(i => tab === 'all' || (tab === 'active' ? i.stage !== 'Received' : i.stage === 'Received'))
+  const all = s.imports.filter(mine)
+  const active = all.filter(i => i.stage !== 'Received')
+  const list = all.filter(i => tab === 'all' || (tab === 'active' ? i.stage !== 'Received' : i.stage === 'Received'))
     .filter(i => !q || (i.no + ' ' + P[i.supplierId]?.name + ' ' + i.pi?.no + ' ' + i.lc?.no).toLowerCase().includes(q.toLowerCase()))
   const exposure = sum(active.filter(i => ['Opened', 'Amended'].includes(i.lc.status)), i => i.lc.amountInr * (i.inrRate || s.company.inrRate))
-  const loans = s.imports.filter(i => i.lc.loanAmt && i.lc.status !== 'Retired')
+  const loans = all.filter(i => i.lc.loanAmt && i.lc.status !== 'Retired')
   const soon = active.filter(i => i.lc.expiry && i.lc.mode !== 'TT' && daysBetween(today, i.lc.expiry) < 30)
-  const openRets = s.imports.flatMap(i => (i.returns || []).filter(r => r.status === 'Claimed').map(r => ({ v: returnValue(s, i, r), claim: isClaim(r) })))
+  const openRets = all.flatMap(i => (i.returns || []).filter(r => r.status === 'Claimed').map(r => ({ v: returnValue(s, i, r), claim: isClaim(r) })))
   const openClaims = openRets.map(x => x.v), nClaim = openRets.filter(x => x.claim).length
 
   return <div className="page">
     <div className="ph">
-      <div><h1>Purchase orders</h1></div>
-      {editRoles.po.includes(user.role) && <Btn kind="primary" onClick={() => setCreate(true)}>New purchase order</Btn>}
+      <div><h1>{local ? 'Local purchase' : 'Import purchase'}</h1><p className="muted">{local ? 'Buying in Nepal: purchase order → goods received (GRN no.) → purchase entry. Rates in rupees, VAT on the vendor’s bill.' : 'Buying from another country: purchase order → proforma → L/C or TT → tracking → custom sheet → purchase entry → L/C closed.'}</p></div>
+      {editRoles.po.includes(user.role) && <Btn kind="primary" onClick={() => setCreate(true)}>{local ? 'New local purchase order' : 'New import purchase order'}</Btn>}
     </div>
-    <div className="stats">
+    {local ? <div className="stats">
+      <Stat label="Waiting for goods" value={active.filter(i => localStep(i) <= 1).length} sub={short(sum(active.filter(i => localStep(i) <= 1), i => landed(s, i).goods)) + ' on order'} />
+      <Stat label="Goods in, entry not posted" value={active.filter(i => localStep(i) === 2).length} sub="post the purchase entry" tone={active.some(i => localStep(i) === 2) ? 'down' : ''} />
+      <Stat label="Entered this month" value={all.filter(i => i.stage === 'Received' && (i.receivedOn || '').slice(0, 7) === today.slice(0, 7)).length} sub={short(sum(all.filter(i => i.stage === 'Received' && (i.receivedOn || '').slice(0, 7) === today.slice(0, 7)), i => landed(s, i).goods + landed(s, i).vatPaid)) + ' incl. VAT'} />
+      <Stat label="Open vendor claims" value={short(sum(openClaims))} sub={`${nClaim} shortage claim${nClaim === 1 ? '' : 's'}, ${openClaims.length - nClaim} return${openClaims.length - nClaim === 1 ? '' : 's'} not settled · details`} onClick={() => setClaims(true)} />
+    </div> : <div className="stats">
       <Stat label="Open purchase orders" value={active.length} sub={short(sum(active, i => landed(s, i).goods)) + ' goods value · details'} onClick={() => setDetail('po')} />
       <Stat label="Open L/C exposure" value={short(exposure)} sub={(soon.length ? `${soon.length} expiring within 30 days` : 'none expiring soon') + ' · details'} tone={soon.length ? 'down' : ''} onClick={() => setDetail('lc')} />
       <Stat label="TR / import loans" value={short(sum(loans, i => i.lc.loanAmt))} sub={`≈ ${short(sum(loans, i => i.lc.loanAmt * i.lc.interest / 1200))} interest a month · details`} onClick={() => setDetail('loan')} />
       <Stat label="Open vendor claims" value={short(sum(openClaims))} sub={`${nClaim} shortage claim${nClaim === 1 ? '' : 's'}, ${openClaims.length - nClaim} return${openClaims.length - nClaim === 1 ? '' : 's'} not settled · details`} onClick={() => setClaims(true)} />
-    </div>
+    </div>}
     <div className="filters"><Search value={q} onChange={setQ} placeholder="PO, vendor, PI or L/C number" /></div>
-    <Tabs value={tab} onChange={setTab} tabs={[['active', 'Active', active.length], ['done', 'Received', s.imports.length - active.length], ['all', 'All']]} />
+    <Tabs value={tab} onChange={setTab} tabs={[['active', 'Active', active.length], ['done', 'Received', all.length - active.length], ['all', 'All']]} />
     <div className="implist">{list.map(i => {
+      if (local) { const k = localStep(i), L = landed(s, i)
+        return <button className="imp" key={i.id} onClick={() => setOpen(i.id)}>
+          <div className="imp-h"><b>{i.no}</b><span>{P[i.supplierId]?.name}</span>
+            {i.po.status === 'Draft' ? <Badge tone="mute">Draft PO</Badge> : <Badge>{LOCAL_STAGE_NAMES[i.stage] || i.stage}</Badge>}
+            <span className="muted">{fmtDate(i.date)}{i.grn?.no ? ' · GRN ' + i.grn.no : ''}{i.entry?.billNo ? ' · bill ' + i.entry.billNo : ''}</span><b className="r">{rs(L.goods)}{L.vatPaid ? <small className="muted"> + VAT {short(L.vatPaid)}</small> : null}</b></div>
+          <Steps steps={LOCAL_STAGES.map(x => LOCAL_STAGE_NAMES[x])} current="" at={i.po.status === 'Draft' ? -1 : LOCAL_STAGES.indexOf(i.stage)} compact />
+          <small className="muted">{k < 3 && <span className="nextstep">Next: {LOCAL_STEPS[k]}</span>}{i.eta && k < 2 ? 'Expected ' + fmtDate(i.eta) : ''}{i.returns?.length ? ` · ${i.returns.length} return${i.returns.length > 1 ? 's' : ''}` : ''}</small>
+        </button> }
       const step = poStep(i), L = landed(s, i), left = i.lc.expiry && i.lc.mode !== 'TT' ? daysBetween(today, i.lc.expiry) : null
       return <button className="imp" key={i.id} onClick={() => setOpen(i.id)}>
         <div className="imp-h"><b>{impTitle(i)}</b>{byLC(i) && <small className="muted">{i.no}</small>}<span>{P[i.supplierId]?.name}</span>
@@ -92,23 +107,24 @@ export default function Purchasing() {
     {detail === 'lc' && <LcExposure list={active.filter(i => ['Opened', 'Amended'].includes(i.lc.status))} onClose={() => setDetail(null)} onOpen={id => { setDetail(null); setOpen(id) }} />}
     {detail === 'loan' && <ImportLoans list={loans} onClose={() => setDetail(null)} onOpen={id => { setDetail(null); setOpen(id) }} />}
     {claims && <SupplierClaims onClose={() => setClaims(false)} onOpen={id => { setClaims(false); setOpen(id) }} />}
-    {create && <NewPO onClose={() => setCreate(false)} onCreated={() => { setCreate(false); setWantNew(true) }} />}
+    {create && <NewPO kind={kind} onClose={() => setCreate(false)} onCreated={() => { setCreate(false); setWantNew(true) }} />}
   </div>
 }
 
-function NewPO({ onClose, onCreated }) {
+function NewPO({ onClose, onCreated, kind = 'import' }) {
   const { state: s, actions } = useStore()
-  const sups = s.partners.filter(p => p.type === 'S' && p.active !== false)
-  const [f, setF] = useState({ supplierId: sups[0]?.id || '', border: 'Kakarbhitta', godown: mainGodown(s).id, expected: addDays(todayISO(), 45) })
+  const local = kind === 'local'
+  const sups = s.partners.filter(p => p.type === 'S' && p.active !== false && !p.foc)
+  const [f, setF] = useState({ kind, supplierId: sups[0]?.id || '', border: local ? '' : 'Kakarbhitta', godown: mainGodown(s).id, expected: addDays(todayISO(), local ? 7 : 45) })
   const [newVendor, setNewVendor] = useState(false), [before, setBefore] = useState(null)
   // after the vendor master saves, pick the vendor that was just added
   useEffect(() => { if (before == null) return; const added = s.partners.filter(p => p.type === 'S' && !before.includes(p.id)); if (added.length) { setF(x => ({ ...x, supplierId: added[added.length - 1].id })); setBefore(null) } }, [s.partners, before])
   if (newVendor) return <div className="overlay-page" role="dialog" aria-label="New vendor"><SupplierForm backLabel="New purchase order" onDone={() => setNewVendor(false)} /></div>
-  return <Drawer title="New purchase order" sub="Starts as a draft — add parts on the next screen" onClose={onClose}
+  return <Drawer title={local ? 'New local purchase order' : 'New import purchase order'} sub="Starts as a draft — add parts on the next screen" onClose={onClose}
     foot={<><Btn onClick={onClose}>Cancel</Btn><Btn kind="primary" onClick={() => actions.newImport(f) && onCreated()}>Create draft</Btn></>}>
     <Field label="Vendor"><div className="row gap"><select value={f.supplierId} onChange={e => setF({ ...f, supplierId: e.target.value })} aria-label="Vendor">{sups.map(x => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
       <Btn onClick={() => { setBefore(s.partners.map(p => p.id)); setNewVendor(true) }} title="Vendor master">+ New vendor</Btn></div></Field>
-    <Field label="Border point"><select value={f.border} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>
+    {!local && <Field label="Border point"><select value={f.border} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>}
     <Field label="Receive into"><GodownSelect value={f.godown} onChange={v => setF({ ...f, godown: v })} /></Field>
     <Field label="Expected arrival"><DateInput value={f.expected} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
   </Drawer>
@@ -116,6 +132,12 @@ function NewPO({ onClose, onCreated }) {
 
 // ---------- detail page with the 7 steps ----------
 function PODetail({ id, onBack }) {
+  const { state: s } = useStore()
+  const imp0 = s.imports.find(i => i.id === id)
+  if (isLocal(imp0)) return <LocalDetail id={id} onBack={onBack} />
+  return <ImportDetail id={id} onBack={onBack} />
+}
+function ImportDetail({ id, onBack }) {
   const { state: s } = useStore()
   const imp = s.imports.find(i => i.id === id), cur = poStep(imp)
   const [step, setStep] = useState(Math.min(cur, 6)), [lcDraft, setLcDraft] = useState(null)
@@ -155,6 +177,7 @@ const useCan = key => { const { user } = useStore(); return editRoles[key].inclu
 
 // lines table used by PO (editable while draft) and PI (editable until accepted)
 function LinesEditor({ imp, lines, onChange, editable, compare, rate, onNewItem }) {
+  if (isLocal(imp)) return <LocalLines lines={lines} onChange={onChange} editable={editable} onNewItem={onNewItem} />
   const { state: s } = useStore()
   const I = itemMap(s)
   const set = (k, p) => onChange(lines.map((l, j) => j === k ? { ...l, ...p } : l))
@@ -199,7 +222,7 @@ function StepPO({ imp, next }) {
         {can && <button type="button" className="btn" onClick={() => setAlterV(true)} title="Edit this vendor's details">Alter</button>}</div></Field>
       {alterV && createPortal(<div className="overlay-page" role="dialog" aria-label="Alter vendor"><SupplierForm sup={s.partners.find(p => p.id === (f.supplierId || imp.supplierId))} backLabel="Purchase order" onDone={() => setAlterV(false)} /></div>, portalRoot())}
       <Field label="Expected arrival"><DateInput value={f.expected} disabled={!draft} onChange={e => setF({ ...f, expected: e.target.value })} /></Field>
-      <Field label="Border point"><select value={f.border} disabled={!draft} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>
+      {!isLocal(imp) && <Field label="Border point"><select value={f.border} disabled={!draft} onChange={e => setF({ ...f, border: e.target.value })}>{BORDERS.map(x => <option key={x}>{x}</option>)}</select></Field>}
       <Field label="Receive into"><GodownSelect value={f.godown} disabled={!draft} onChange={v => setF({ ...f, godown: v })} /></Field>
       <Field label="Delivery terms"><input value={f.terms} disabled={!draft} onChange={e => setF({ ...f, terms: e.target.value })} /></Field>
       <Field label="Payment terms"><input value={f.payment} disabled={!draft} onChange={e => setF({ ...f, payment: e.target.value })} /></Field>
@@ -214,6 +237,7 @@ function StepPO({ imp, next }) {
     <LinesEditor onNewItem={draft ? code => setMaster(code || true) : undefined} imp={imp} lines={draft ? f.lines : imp.poLines.length ? imp.poLines : imp.lines} onChange={lines => setF({ ...f, lines })} editable={draft} rate={rate} />
     <div className="endbar">
       {draft ? <><Btn onClick={save}>Save draft</Btn><Btn kind="primary" onClick={() => { if (save()) actions.sendPO(imp.id) && next() }}>Send purchase order</Btn></>
+        : isLocal(imp) ? <><span className="muted small">Sent POs are fixed. What actually came is entered on the purchase entry (step 3).</span><Btn kind="primary" onClick={next}>Next: goods received →</Btn></>
         : <><span className="muted small">Sent POs are fixed. Changes the vendor makes go on the proforma invoice (step 2).</span><Btn kind="primary" onClick={next}>Next: proforma invoice →</Btn></>}
     </div>
   </Card>
@@ -828,33 +852,34 @@ function StepCost({ imp, next }) {
 }
 
 // 6 · Purchase entry (GRN + vendor bill)
-function StepEntry({ imp, next }) {
+function StepEntry({ imp, next, title = '6 · Purchase entry', nextLabel = 'Next: L/C closed →', qtyLabel = 'Proforma qty' }) {
   const { state: s, actions } = useStore(), can = useCan('entry'), { post, modal } = usePost()
   const L = landed(s, imp), I = itemMap(s), posted = imp.stage === 'Received'
   const [e, setE] = useState(imp.entry || { billNo: invoicesOf(imp).map(v => v.no).filter(Boolean).join(', ') || imp.tracking.invoiceNo || '', date: todayISO(), godown: imp.godown, received: {} })
   const got = id => +(e.received[id] || 0), typed = id => e.received[id] != null && e.received[id] !== ''
   const left = posted ? [] : L.rows.filter(r => !typed(r.itemId))
   const shortQty = sum(L.rows, r => posted || (e.received[r.itemId] != null && e.received[r.itemId] !== '') ? Math.max(0, r.qty - +(e.received[r.itemId] || 0)) : 0)
-  return <Card title="6 · Purchase entry" action={posted ? <Badge tone="ok">Posted {fmtDate(imp.entry.date)}</Badge> : <Badge tone="warn">Not posted</Badge>}>
+  return <Card title={title} action={posted ? <Badge tone="ok">Posted {fmtDate(imp.entry.date)}</Badge> : <Badge tone="warn">Not posted</Badge>}>
     <div className="form2">
       <Field label="Vendor bill / invoice no."><input value={e.billNo} disabled={posted || !can} onChange={x => setE({ ...e, billNo: x.target.value })} /></Field>
       <Field label="Received on"><DateInput value={e.date} disabled={posted || !can} onChange={x => setE({ ...e, date: x.target.value })} /></Field>
       <Field label="Into godown"><GodownSelect value={e.godown} disabled={posted || !can} onChange={v => setE({ ...e, godown: v })} /></Field>
     </div>
     <div className="scroll"><table className="tbl lines">
-      <thead><tr><th>Part</th><th className="r">Proforma qty</th><th className="r">Received</th><th className="r">Short</th><th className="r">Landed / pc</th><th className="r">Stock value</th></tr></thead>
+      <thead><tr><th>Part</th><th className="r">{qtyLabel}</th><th className="r">Received</th><th className="r">Short</th><th className="r">Landed / pc</th><th className="r">Stock value</th></tr></thead>
       <tbody>{L.rows.map(r => { const sh = typed(r.itemId) || posted ? Math.max(0, r.qty - got(r.itemId)) : 0; return <tr key={r.itemId}>
         <td><b>{I[r.itemId]?.code}</b><br /><small className="muted">{I[r.itemId]?.name}</small></td><td className="r">{r.qty}</td>
         <td className="r">{posted || !can ? got(r.itemId) : <input type="number" min="0" max={r.qty} value={e.received[r.itemId] ?? ''} placeholder="Enter" onChange={x => setE({ ...e, received: { ...e.received, [r.itemId]: x.target.value === '' ? '' : Math.min(r.qty, Math.max(0, +x.target.value)) } })} aria-label={I[r.itemId]?.code + ' received'} />}</td>
         <td className={'r ' + (sh ? 'red' : '')}>{sh || '—'}</td><td className="r">{rs2(r.unit)}</td><td className="r">{rs(got(r.itemId) * r.unit)}</td></tr> })}</tbody>
       <tfoot><tr className="big"><td>Total</td><td className="r">{sum(L.rows, r => r.qty)}</td><td className="r">{sum(L.rows, r => got(r.itemId))}</td><td className="r">{shortQty || '—'}</td><td /><td className="r">{rs(sum(L.rows, r => got(r.itemId) * r.unit))}</td></tr></tfoot>
     </table></div>
-    {shortQty > 0 && <p className="warn">{shortQty} pcs short. After posting, raise a "Short received" claim in step 8 so the vendor's bill is reduced.</p>}
-    {posted && <p className="info">Posted: stock added to {godownName(s, imp.entry.godown)}, average costs updated, vendor owed {rs(L.goods)}{imp.returns.length ? ' less returns' : ''}. Vendor balance now {rs(supplierBalance(s, imp.supplierId))}.</p>}
+    {shortQty > 0 && (isLocal(imp) ? <p className="warn">{shortQty} pcs didn't come. The vendor is owed only for what came (the bill should say the same); the rest of the order stays unfilled.</p>
+      : <p className="warn">{shortQty} pcs short. After posting, raise a "Short received" claim in step 8 so the vendor's bill is reduced.</p>)}
+    {posted && <p className="info">Posted: stock added to {godownName(s, imp.entry.godown)}, average costs updated, vendor owed {rs(isLocal(imp) ? localBilled(s, imp) + L.vatPaid : L.goods)}{imp.returns.length ? ' less returns' : ''}. Vendor balance now {rs(supplierBalance(s, imp.supplierId))}.</p>}
     <div className="endbar">
       {!posted && can && left.length > 0 && <span className="muted small">Enter what arrived for {left.length} part{left.length > 1 ? 's' : ''} (0 if none came)</span>}
       {!posted && can && <Btn kind="primary" disabled={left.length > 0} onClick={() => post('postEntry', [imp.id, e], { done: next })}>Post purchase entry</Btn>}{modal}
-      {posted && <Btn kind="primary" onClick={next}>Next: L/C closed →</Btn>}
+      {posted && <Btn kind="primary" onClick={next}>{nextLabel}</Btn>}
     </div>
   </Card>
 }
@@ -930,7 +955,7 @@ function StepClose({ imp, next }) {
 }
 
 // 8 · Purchase return (goods sent back: PR, stock out) / shortage claim (goods never came: CLM, no stock)
-function StepReturn({ imp }) {
+function StepReturn({ imp, title = '8 · Purchase return / shortage claim' }) {
   const { state: s, actions } = useStore(), can = useCan('ret'), { post, modal } = usePost()
   const L = landed(s, imp), I = itemMap(s), rate = L.rate
   const blank = () => ({ lines: imp.lines.map(l => ({ itemId: l.itemId, qty: 0, reason: 'None' })), note: '' })
@@ -939,7 +964,7 @@ function StepReturn({ imp }) {
   const avail = l => { if (l.reason === 'None') return 0; const ord = imp.lines.find(x => x.itemId === l.itemId).qty, got = imp.entry.received[l.itemId] ?? ord; return l.reason === 'Short received' ? ord - got - done(l.itemId, true) : got - done(l.itemId, false) }
   const value = sum(r.lines, l => l.qty * imp.lines.find(x => x.itemId === l.itemId).inrRate * rate)
   const nShort = r.lines.filter(l => l.qty > 0 && l.reason === 'Short received').length, nBack = r.lines.filter(l => l.qty > 0 && l.reason !== 'Short received').length
-  return <Card title="8 · Purchase return / shortage claim" action={<Badge tone={imp.returns.length ? 'info' : 'mute'}>{imp.returns.length ? imp.returns.length + ' posted' : 'None'}</Badge>}>
+  return <Card title={title} action={<Badge tone={imp.returns.length ? 'info' : 'mute'}>{imp.returns.length ? imp.returns.length + ' posted' : 'None'}</Badge>}>
     {imp.returns.length > 0 && <div className="scroll"><table className="tbl">
       <thead><tr><th>No.</th><th>Type</th><th>Date</th><th>Parts</th><th className="r">Value</th><th>Status</th><th></th></tr></thead>
       <tbody>{imp.returns.map(x => <tr key={x.no}><td><b>{x.no}</b></td><td>{isClaim(x) ? <Badge tone="info">Shortage claim</Badge> : <Badge tone="mute">Return</Badge>}</td><td>{fmtDate(x.date)}</td>
@@ -954,7 +979,7 @@ function StepReturn({ imp }) {
         <thead><tr><th>Part</th><th>Reason</th><th className="r">Can return</th><th className="r">Qty</th><th className="r">Claim value</th></tr></thead>
         <tbody>{r.lines.map((l, k) => { const a = Math.max(0, avail(l)), it = I[l.itemId]; return <tr key={l.itemId}>
           <td><b>{it?.code}</b><br /><small className="muted">{it?.name} · in {imp.godown}: {it?.stock[imp.godown] || 0}</small></td>
-          <td><select value={l.reason} onChange={e => setR({ ...r, lines: r.lines.map((x, j) => j === k ? { ...x, reason: e.target.value, qty: 0 } : x) })} aria-label={it?.code + ' reason'}>{RETURN_REASONS.map(x => <option key={x}>{x}</option>)}</select></td>
+          <td><select value={l.reason} onChange={e => setR({ ...r, lines: r.lines.map((x, j) => j === k ? { ...x, reason: e.target.value, qty: 0 } : x) })} aria-label={it?.code + ' reason'}>{RETURN_REASONS.filter(x => !(isLocal(imp) && x === 'Short received')).map(x => <option key={x}>{x}</option>)}</select></td>
           <td className="r">{a}</td>
           <td className="r"><input type="number" min="0" max={a} value={l.qty} disabled={!a} onChange={e => setR({ ...r, lines: r.lines.map((x, j) => j === k ? { ...x, qty: Math.min(a, Math.max(0, +e.target.value)) } : x) })} aria-label={it?.code + ' return quantity'} /></td>
           <td className="r">{rs(l.qty * imp.lines.find(x => x.itemId === l.itemId).inrRate * rate)}</td></tr> })}</tbody>
@@ -1111,4 +1136,87 @@ function ImportLoans({ list, onClose, onOpen }) {
     </table></div>
     {!rows.length && <Empty>No import loans outstanding.</Empty>}
   </DetailShell>
+}
+
+// ---------- local purchase: Purchase order → Goods received (GRN) → Purchase entry → Purchase return ----------
+function LocalDetail({ id, onBack }) {
+  const { state: s } = useStore()
+  const imp = s.imports.find(i => i.id === id), cur = localStep(imp)
+  const [step, setStep] = useState(Math.min(cur, 2))
+  const P = partnerMap(s), L = landed(s, imp)
+  const sub = k => k === 0 ? (imp.po.status === 'Sent' ? 'Sent ' + fmtDate(imp.po.sentOn) : 'Draft')
+    : k === 1 ? (imp.grn?.no ? 'GRN ' + imp.grn.no : '—')
+    : k === 2 ? (imp.entry ? fmtDate(imp.entry.date) : '—')
+    : (imp.returns.length ? imp.returns.length + ' posted' : 'Optional')
+  const go = () => setStep(k => Math.min(3, k + 1))
+  return <div className="page">
+    <div className="ph">
+      <div><button className="back" onClick={onBack}>← Local purchase</button>
+        <h1>{imp.no} · {P[imp.supplierId]?.name} <Badge tone="info">Local</Badge></h1>
+        <p className="vendue">{P[imp.supplierId]?.name}: <DueLine s={s} v={P[imp.supplierId]} /></p>
+        <p className="muted">Ordered {fmtDate(imp.date)} · into {godownName(s, imp.godown)} · goods {rs(L.goods)}{L.vatPaid ? ` + VAT ${rs(L.vatPaid)}` : ''}</p></div>
+    </div>
+    <ol className="postep" role="tablist">{LOCAL_STEPS.map((n, k) => {
+      const st = k < cur || (k === 3 && imp.returns.length) ? 'done' : k === cur ? 'now' : 'todo'
+      return <li key={n}><button role="tab" aria-selected={step === k} className={st + (step === k ? ' sel' : '')} onClick={() => setStep(k)}>
+        <span className="n">{st === 'done' ? '✓' : k + 1}</span><span className="t">{n}<small>{sub(k)}</small></span></button></li>
+    })}</ol>
+    {step > cur && step < 3 ? <div className="na-box"><h3>Step {step + 1} isn't open yet</h3><p>Finish <b>step {cur + 1}: {LOCAL_STEPS[cur]}</b> first.</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
+      : step === 3 && imp.stage !== 'Received' ? <div className="na-box"><h3>Returns open after the purchase entry</h3><p>Damaged, wrong or short parts are returned or claimed once the purchase entry is posted (step 3).</p><Btn kind="primary" onClick={() => setStep(cur)}>Go to step {cur + 1}</Btn></div>
+      : step === 0 ? <StepPO key="po" imp={imp} next={go} />
+      : step === 1 ? <StepGRN key="grn" imp={imp} next={go} />
+      : step === 2 ? <StepEntry key="entry" imp={imp} next={go} title="3 · Purchase entry" nextLabel="Next: purchase return →" qtyLabel="Ordered qty" />
+      : <StepReturn key="ret" imp={imp} title="4 · Purchase return / shortage claim" />}
+  </div>
+}
+
+// lines of a local order: rupee rates, no foreign currency
+function LocalLines({ lines, onChange, editable, onNewItem }) {
+  const { state: s } = useStore()
+  const I = itemMap(s)
+  const set = (k, p) => onChange(lines.map((l, j) => j === k ? { ...l, ...p } : l))
+  const tot = sum(lines, l => l.qty * l.inrRate)
+  return <>
+    {editable && <div className="addline"><ItemPicker label="Add part" placeholder="Add part: type part no. or description…" exclude={lines.map(l => l.itemId)} onNew={onNewItem}
+      onPick={i => onChange([...lines, { itemId: i.id, qty: Math.max(1, (+i.reorder || 1) * 3), inrRate: Math.round(i.cost || 0) }])} /></div>}
+    <div className="scroll"><table className="tbl lines">
+      <thead><tr><th>Part no · description</th><th className="r">In stock</th><th className="r">Qty</th><th className="r">Rate (Rs, before VAT)</th><th className="r">Amount</th>{editable && <th></th>}</tr></thead>
+      <tbody>{lines.map((l, k) => { const it = I[l.itemId]; return <tr key={l.itemId}>
+        <td><b>{it?.code}</b> <span>{it?.name}</span><br /><small className="muted">{[it?.brand, it?.company].filter(Boolean).join(' · ')}</small></td>
+        <td className="r muted">{it ? Object.values(it.stock || {}).reduce((a, b) => a + (+b || 0), 0) : '—'}</td>
+        <td className="r">{editable ? <input type="number" min="1" value={l.qty} onChange={e => set(k, { qty: Math.max(0, +e.target.value) })} aria-label={it?.code + ' quantity'} /> : l.qty}</td>
+        <td className="r">{editable ? <input type="number" min="0" step="0.01" value={l.inrRate} onChange={e => set(k, { inrRate: +e.target.value })} aria-label={it?.code + ' rate'} /> : rs2(l.inrRate)}</td>
+        <td className="r">{rs2(l.qty * l.inrRate)}</td>
+        {editable && <td><button className="x" aria-label={'Remove ' + it?.code} onClick={() => onChange(lines.filter((_, j) => j !== k))}>×</button></td>}
+      </tr> })}</tbody>
+      {lines.length > 0 && <tfoot><tr className="big"><td>Total</td><td /><td className="r">{sum(lines, l => l.qty)}</td><td /><td className="r">{rs2(tot)}</td>{editable && <td />}</tr></tfoot>}
+    </table></div>
+    {!lines.length && <Empty>No parts yet.</Empty>}
+  </>
+}
+
+// 2 · Goods received: the GRN number, the vendor's challan, and the bill's VAT and freight (they go into stock cost / input VAT)
+function StepGRN({ imp, next }) {
+  const { state: s } = useStore(), can = useCan('entry'), { post, modal } = usePost()
+  const L = landed(s, imp), vatRate = +s.company.vat || 0.13
+  const vatE = imp.expenses.find(e => e.name === LOCAL_VAT) || { name: LOCAL_VAT, amt: 0, vat: true }
+  const others = imp.expenses.filter(e => e.name !== LOCAL_VAT)
+  const done = !!imp.grn?.no
+  const [g, setG] = useState(() => ({ no: imp.grn?.no || '', date: imp.grn?.date || todayISO(), challan: imp.grn?.challan || '',
+    vat: vatE.amt || Math.round(L.goods * (vatRate > 1 ? vatRate / 100 : vatRate) * 100) / 100, others: others.map(e => ({ ...e })) }))
+  const save = () => post('recordGRN', [imp.id, { no: g.no, date: g.date, challan: g.challan, expenses: [{ ...vatE, amt: +g.vat || 0, vat: true }, ...g.others.map(e => ({ ...e, amt: +e.amt || 0, vat: false }))] }], { done: next })
+  return <Card title="2 · Goods received (GRN)" action={done ? <Badge tone="ok">GRN {imp.grn.no} · {fmtDate(imp.grn.date)}</Badge> : <Badge tone="warn">Not received</Badge>}>
+    <div className="form2">
+      <Field label="GRN no."><input value={g.no} disabled={done || !can} onChange={e => setG({ ...g, no: e.target.value })} placeholder="e.g. GRN-0012" /></Field>
+      <Field label="Goods came on"><DateInput value={g.date} disabled={done || !can} onChange={e => setG({ ...g, date: e.target.value })} /></Field>
+      <Field label="Vendor challan / delivery note"><input value={g.challan} disabled={done || !can} onChange={e => setG({ ...g, challan: e.target.value })} /></Field>
+      <Field label="VAT on the vendor's bill" hint={`Input VAT, owed to the vendor with the bill · ${rs(L.goods)} goods`}><input type="number" min="0" step="0.01" value={g.vat} disabled={done || !can} onChange={e => setG({ ...g, vat: e.target.value })} /></Field>
+      {g.others.map((e, k) => <Field key={e.name} label={e.name} hint="Adds to the stock cost, spread by value"><input type="number" min="0" step="0.01" value={e.amt} disabled={done || !can} onChange={x => setG({ ...g, others: g.others.map((o, j) => j === k ? { ...o, amt: x.target.value } : o) })} /></Field>)}
+    </div>
+    <p className="muted small">Quantities that actually came are entered on the purchase entry (step 3). Short parts become a shortage claim (step 4).</p>
+    <div className="endbar">
+      {!done && can && <Btn kind="primary" onClick={save}>Save GRN</Btn>}{modal}
+      {done && <Btn kind="primary" onClick={next}>Next: purchase entry →</Btn>}
+    </div>
+  </Card>
 }

@@ -43,14 +43,14 @@ export async function loadSales(cid) {
 }
 
 // bill by bill (0017): open bills and advances, and money left On Account. null before 0017 is run.
+// 0023: the "gross" views leave out what an uncleared cheque (PDC) settled, so a bill stays open until the cheque clears
 async function loadBills(cid) {
-  try {
-    const [bills, onAcc] = await Promise.all([
-      all('bill_outstanding', 'ledger_id,ledger,party_kind,bill,bill_date,due,voucher_no,original,pending,advance', cid, (q) => q.order('ledger_id'), 'bill'),
-      all('bill_on_account', 'ledger_id,ledger,party_kind,amount,last_date', cid, (q) => q, 'ledger_id'),
-    ]);
-    return { bills, onAcc };
-  } catch { return null; }
+  const read = (suffix) => Promise.all([
+    all('bill_outstanding' + suffix, 'ledger_id,ledger,party_kind,bill,bill_date,due,voucher_no,original,pending,advance', cid, (q) => q.order('ledger_id'), 'bill'),
+    all('bill_on_account' + suffix, 'ledger_id,ledger,party_kind,amount,last_date', cid, (q) => q, 'ledger_id'),
+  ]);
+  try { const [bills, onAcc] = await read('_gross'); return { bills, onAcc }; } catch { /* before 0023 */ }
+  try { const [bills, onAcc] = await read(''); return { bills, onAcc }; } catch { return null; }
 }
 /** cloud bills in the board's terms: rupees; open > 0 is still to be paid (by them or by us), < 0 is paid ahead */
 function mapBills(c, m) {

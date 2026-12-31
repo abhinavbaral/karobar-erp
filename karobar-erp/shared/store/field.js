@@ -2,7 +2,7 @@
 // Pure functions on the state — shared by the office web app and the salesman phone app.
 import { toBS, fromBS, fiscalYear, bsMonthKey, bsMonthLabel } from '../lib/bs.js'
 import { sum, todayISO, addDays } from '../lib/format.js'
-import { docTotals, customerBalance, aging, routeCustomerIds } from './calc.js'
+import { docTotals, customerBalance, aging, routeCustomerIds, pdcOf } from './calc.js'
 
 export const EXP_CATS = ['Fuel', 'Bus / taxi fare', 'Food', 'Lodging', 'Phone / internet', 'Vehicle repair', 'Loading / porter', 'Other']
 export const CHEQUE_STATES = ['In hand', 'Deposited', 'Cleared', 'Bounced']
@@ -77,7 +77,7 @@ export function topCustomers(s, smId, n = 5) {
 export function toCollect(s, smId) {
   return [...routeCustomerIds(s, smId)].map(id => { const p = s.partners.find(x => x.id === id); if (!p) return null
     const bal = customerBalance(s, id), ag = aging(s, id)
-    return { p, bal, overdue: ag['31-60'] + ag['61-90'] + ag['90+'], old: ag['61-90'] + ag['90+'], station: stationName(s, p) } })
+    return { p, bal, pdc: pdcOf(s, id).total, overdue: ag['31-60'] + ag['61-90'] + ag['90+'], old: ag['61-90'] + ag['90+'], station: stationName(s, p) } })
     .filter(x => x && x.bal > 0).sort((a, b) => b.old - a.old || b.overdue - a.overdue || b.bal - a.bal)
 }
 
@@ -157,7 +157,7 @@ export function customerSummary(s, pid, inactiveDays = 90) {
     paid: sum(rec, p => p.amount), receipts: rec.length, lastPaid: rec[rec.length - 1]?.date,
     avgDays: avgPaymentDays(s, pid), qty: sum(lines, l => l.qty), items: new Set(lines.map(l => l.itemId)).size,
     inactive: inactiveItemsOf(s, pid, inactiveDays), visits: visits.length, lastVisit: visits[0],
-    balance: customerBalance(s, pid),
+    balance: customerBalance(s, pid), pdc: pdcOf(s, pid),
   }
 }
 export const billsOf = (s, pid) => invoicesOf(s, pid).slice().reverse()

@@ -1,3 +1,4 @@
+import { BooksPdc } from '../components/BooksPdc.jsx';
 import { useMemo, useState } from 'react';
 import { useApp } from '../state/app.jsx';
 import { Amount, Kbd, LedgerPicker, Empty, useRowNav, Foreign } from '../components/ui.jsx';
@@ -100,6 +101,7 @@ export function LedgerStatement({ params }) {
       </div>
       {st && <>
         <Figures items={[{ label: 'Opening', value: st.opening, kind: 'drcr' }, { label: 'Debit', value: st.dr }, { label: 'Credit', value: st.cr }, { label: 'Closing', value: st.closing, kind: 'drcr' }]} />
+        <BooksPdc ledgerName={book.ledger(ledgerId)?.name} balance={st.closing} />
         {lines.length > 1 && <BalanceTrend title="Balance over the period" points={(() => { const step = Math.max(1, Math.ceil(lines.length / 60)); const pts = [{ label: toBS(st.from), value: st.opening }];
           lines.forEach((l, i) => { if (i % step === 0 || i === lines.length - 1) pts.push({ label: toBS(l.date), value: l.balance, tip: `${toBS(l.date)} · ${l.particulars} · ${l.no} · balance ${drcr(l.balance) || '0.00'}` }); }); return pts; })()} />}
       </>}

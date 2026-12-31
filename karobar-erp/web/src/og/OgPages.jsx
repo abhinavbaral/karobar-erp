@@ -16,6 +16,7 @@ import Purchase from '@og/modules/Purchase.jsx';
 import Salesmen, { SalesmanForm } from '@og/modules/Salesmen.jsx';
 import FieldSales from '@og/modules/FieldSales.jsx';
 import Reports from '@og/modules/Reports.jsx';
+import Foc from '@og/modules/Foc.jsx';
 import Hit from '@og/modules/Hit.jsx';
 import { StockCreation } from '@og/modules/Inventory.jsx';
 import { useEffect } from 'react';
@@ -66,13 +67,14 @@ function Frame({ title, children }) {
 
 export function OgCockpit() { const go = useGo(); return <Frame title="Cockpit"><Dashboard go={go} /></Frame>; }
 export function OgSales({ params }) { const go = useGo(); return <Frame title="Sales"><Sales go={go} start={params?.start} key={params?.start} /></Frame>; }
-export function OgPurchase({ params }) { const go = useGo(); return <Frame title={["expenses", "recurring"].includes(params?.start) ? "Expenses" : "Purchase"}><Purchase go={go} start={params?.start} key={params?.start} /></Frame>; }
+export function OgPurchase({ params }) { const go = useGo(); return <Frame title={["expenses", "recurring", "requests", "rfq"].includes(params?.start) ? "Office Purchases" : "Purchase"}><Purchase go={go} start={params?.start} key={params?.start} /></Frame>; }
 export function OgSalesmen() { const go = useGo(); return <Frame title="Salesmen"><Salesmen go={go} /></Frame>; }
 export function OgSalesmanNew() { const go = useGo(); return <Frame title="New salesman"><SalesmanForm go={go} /></Frame>; }
 export function OgField() { const go = useGo(); return <Frame title="Field sales"><FieldSales go={go} /></Frame>; }
 export function OgStockCreation() { return <Frame title="Stock creation"><StockCreation /></Frame>; }
 export function OgHit() { return <Frame title="Hit"><Hit /></Frame>; }
-export function OgReports() { const go = useGo(); return <Frame title="Reports"><Reports go={go} /></Frame>; }
+export function OgReports({ params }) { const go = useGo(); return <Frame title="Reports"><Reports go={go} report={params?.report} key={params?.report || 'all'} /></Frame>; }
+export function OgFoc({ params }) { return <Frame title="FOC"><Foc start={params?.start || 'stock'} key={params?.start || 'stock'} /></Frame>; }
 
 /** Web demo: the books open a sample company, so the business screens get Karobar Khata's sample data too (once). */
 const SEEDED = 'kk.ogDemoSeeded';

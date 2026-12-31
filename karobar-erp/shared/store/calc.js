@@ -19,9 +19,21 @@ export const itemMap = s => Object.fromEntries(s.items.map(i => [i.id, i]))
 export const partnerMap = s => Object.fromEntries(s.partners.map(p => [p.id, p]))
 export const totalStock = it => sum(Object.values(it.stock))
 
+// PDC: a customer's cheque not yet cleared (In hand or Deposited). It is kept and shown, but a customer has paid only
+// once it clears, so outstanding, aging, overdue bills and the credit limit leave it out.
+export const isPdc = p => p.kind === 'in' && p.mode === 'Cheque' && !!p.cheque && ['In hand', 'Deposited'].includes(p.cheque.status || 'In hand')
+const counted = p => p.kind === 'in' && p.cheque?.status !== 'Bounced' && !isPdc(p)
+/** the PDC a customer has given that hasn't cleared: { list, total } */
+export function pdcOf(s, pid) {
+  const list = (s.payments || []).filter(p => p.partnerId === pid && isPdc(p)).sort((a, b) => (a.cheque.date || '').localeCompare(b.cheque.date || ''))
+  return { list, total: sum(list, p => p.amount) }
+}
+/** every PDC on hand, cheque date first */
+export const allPdc = s => (s.payments || []).filter(isPdc).sort((a, b) => (a.cheque.date || '').localeCompare(b.cheque.date || ''))
+
 export function customerBalance(s, pid) {
   const inv = sum(s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
-  const paid = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid && p.cheque?.status !== 'Bounced'), p => p.amount)
+  const paid = sum(s.payments.filter(p => counted(p) && p.partnerId === pid), p => p.amount)
   const returned = sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
   return inv - paid - returned
 }
@@ -32,7 +44,8 @@ export const importJvPaid = (s, imp) => sum((s.journals || []).filter(j => j.imp
 export function supplierBalance(s, pid) {
   const opening = s.partners.find(p => p.id === pid)?.openingPayable || 0
   const mine = s.imports.filter(i => i.supplierId === pid && i.stage === 'Received')
-  const bought = sum(mine, i => landed(s, i).goods) - sum(mine, i => sum(i.returns || [], r => returnValue(s, i, r)))
+  // a local vendor is owed the bill's VAT as well (an importer's VAT goes to customs)
+  const bought = sum(mine, i => isLocal(i) ? localBilled(s, i) + landed(s, i).vatPaid : landed(s, i).goods) - sum(mine, i => sum(i.returns || [], r => returnValue(s, i, r) * (isLocal(i) ? 1 + localVatRate(s, i) : 1)))
   const paid = sum(s.payments.filter(p => p.kind === 'out' && p.partnerId === pid), p => p.amount)
   return opening + bought - paid - sum(s.imports.filter(i => i.supplierId === pid), i => importJvPaid(s, i))
 }
@@ -41,7 +54,7 @@ export function supplierBalance(s, pid) {
 export function aging(s, pid) {
   const today = todayISO()
   const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
-  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid && p.cheque?.status !== 'Bounced'), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
+  let credit = sum(s.payments.filter(p => counted(p) && p.partnerId === pid), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
   const b = { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 }
   invs.forEach(d => {
     let open = docTotals(d, s.company.vat).total
@@ -68,7 +81,7 @@ export const lastSoldTo = (s, partnerId, itemId) => priceHistory(s, itemId).sell
 export function openInvoices(s, pid) {
   const today = todayISO()
   const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
-  let credit = sum(s.payments.filter(p => p.kind === 'in' && p.partnerId === pid && p.cheque?.status !== 'Bounced'), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
+  let credit = sum(s.payments.filter(p => counted(p) && p.partnerId === pid), p => p.amount) + sum(s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid), d => docTotals(d, s.company.vat).total)
   const out = []
   invs.forEach(d => { let open = docTotals(d, s.company.vat).total; const used = Math.min(open, credit); open -= used; credit -= used; if (open > 0.5) out.push({ d, open, age: daysBetween(d.date, today) }) })
   return out
@@ -102,6 +115,9 @@ const addDaysISO = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDat
 // Customs VAT is fixed: always input VAT, an exact amount per shipment (from its PP), never spread into cost
 export const CUSTOMS_VAT = 'Customs VAT'
 export const isInputVat = e => e.name === CUSTOMS_VAT || !!e.vat
+// a local purchase's VAT is on the vendor's own bill (owed to the vendor, not to customs)
+export const LOCAL_VAT = 'VAT on bill'
+export const isLocal = imp => imp?.kind === 'local'
 // every import carries a Customs VAT line, first in its cost sheet
 export const withCustomsVat = exps => exps.some(e => e.name === CUSTOMS_VAT) ? exps.map(e => e.name === CUSTOMS_VAT ? { ...e, vat: true } : e) : [{ name: CUSTOMS_VAT, amt: 0, vat: true }, ...exps]
 // Customs duty is part of stock cost; it is a % of the goods value (assessable value), or a typed amount
@@ -115,7 +131,7 @@ export const isFixedCost = e => e.name === CUSTOMS_VAT || e.name === CUSTOMS_DUT
 export const COST_BASES = [['each', 'Each', 'Same amount on every part'], ['value', 'Value', 'Divide by value'], ['only', 'Only', 'Typed per part'], ['weight', 'Weight', 'Divide by weight'], ['ctn', 'Cartoon', 'Divide by cartons']]
 export const costBasis = (imp, e) => e.basis || (imp.costBasis === 'weight' ? 'weight' : imp.costBasis === 'qty' ? 'qty' : 'value')
 export function landed(s, imp) {
-  const rate = +imp.inrRate || s.company.inrRate
+  const rate = isLocal(imp) ? 1 : +imp.inrRate || s.company.inrRate
   const goods = sum(imp.lines, l => l.qty * l.inrRate * rate)
   const W = sum(imp.lines, l => +l.weight || 0), C = sum(imp.lines, l => +l.ctn || 0), Q = sum(imp.lines, l => l.qty)
   const costs = imp.expenses.filter(e => !isInputVat(e))
@@ -153,7 +169,19 @@ export const STEP_DONE = 7 // all required steps done; purchase return (index 7)
 export const lcClosed = imp => imp.lc?.mode === 'TT' || imp.lc?.status === 'Retired'
 export const TRACK = [['dispatched', 'Dispatched'], ['transit', 'In transit'], ['border', 'At border'], ['customs', 'Customs clearing'], ['cleared', 'Cleared']]
 // index of the step that needs doing next (7 = all done, returns optional)
+// a local purchase: Purchase order → Goods received (GRN no.) → Purchase entry → (Purchase return)
+export const LOCAL_STEPS = ['Purchase order', 'Goods received (GRN)', 'Purchase entry', 'Purchase return']
+export const LOCAL_DONE = 3
+export function localStep(imp) {
+  if (imp.po?.status !== 'Sent') return 0
+  if (!imp.grn?.no) return 1
+  if (imp.stage !== 'Received') return 2
+  return 3
+}
+export const LOCAL_STAGES = ['PO sent', 'Cleared', 'Received']
+export const LOCAL_STAGE_NAMES = { 'PO sent': 'Ordered', Cleared: 'Goods received', Received: 'Entered' }
 export function poStep(imp) {
+  if (isLocal(imp)) { const k = localStep(imp); return k === 3 ? STEP_DONE : k === 2 ? 5 : k } // in the import's numbering, for lists and the cockpit
   if (imp.po?.status !== 'Sent') return 0
   if (!imp.pi?.accepted) return 1
   if (!(imp.lc?.mode === 'TT' ? imp.lc.ttPaidOn : ['Opened', 'Amended', 'Retired'].includes(imp.lc?.status))) return 2
@@ -166,6 +194,7 @@ export function poStep(imp) {
 // keep the older single `stage` field in step with the flow (cockpit, reports and inventory read it)
 export function stageOf(imp) {
   if (imp.stage === 'Received') return 'Received'
+  if (isLocal(imp)) return imp.grn?.no ? 'Cleared' : 'PO sent'
   const e = imp.tracking?.events || {}
   if (e.cleared) return 'Cleared'
   if (e.border || e.customs) return 'At customs'
@@ -176,6 +205,10 @@ export function stageOf(imp) {
 }
 // a shortage claim (goods never received) as against a purchase return (goods sent back); older docs held both kinds of line
 export const isClaim = r => r.type === 'claim' || (!r.type && r.lines.every(l => l.reason === 'Short received'))
+// a local bill's VAT as a share of its goods (returns give the VAT back too)
+// a local vendor bills only what came: rupee value of the goods received
+export const localBilled = (s, imp) => sum(imp.lines, l => (imp.entry?.received?.[l.itemId] ?? l.qty) * l.inrRate)
+export const localVatRate = (s, imp) => { const L = landed(s, imp), b = imp.entry ? localBilled(s, imp) : L.goods; return b ? L.vatPaid / b : 0 }
 export const returnValue = (s, imp, r) => sum(r.lines, l => l.qty * (imp.lines.find(x => x.itemId === l.itemId)?.inrRate || 0) * (+imp.inrRate || s.company.inrRate))
 
 // fill in the step data for shipments made before the 7-step flow (safe to run repeatedly)
@@ -253,6 +286,17 @@ export function journal(s) {
     const comm = Math.min(sum(cjs, j => j.lines[0][1]), L.capitalised)
     const ij = (s.journals || []).find(j => j.importId === i.id && j.kind === 'insurance'), insL = insuranceLedger(i)
     const ins = ij ? Math.min(sum(ij.lines.filter(l => l[0] === insL), l => l[1]), L.capitalised - comm) : 0
+    if (isLocal(i)) { // local: the vendor is owed goods + the bill's VAT; freight and other costs go to their own payable
+      // the vendor bills what came (goods + the bill's VAT); freight and other costs on what came go to their own payable
+      const billed = localBilled(s, i)
+      rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Purchase entry (local) — ' + P[i.supplierId]?.name + (i.entry?.billNo ? ' · bill ' + i.entry.billNo : ''), lines: [['Inventory', got, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors', 0, billed + L.vatPaid], ['Freight & purchase expenses payable', 0, got - billed]] })
+      ;(i.returns || []).forEach(r => {
+        const sup = returnValue(s, i, r), vat = sup * localVatRate(s, i), unit = id => L.rows.find(x => x.itemId === id)?.unit || 0
+        const inv = sum(r.lines.filter(l => l.reason !== 'Short received'), l => l.qty * unit(l.itemId)), short = sum(r.lines.filter(l => l.reason === 'Short received'), l => l.qty * unit(l.itemId))
+        rows.push({ date: r.date, ref: r.no, text: (isClaim(r) ? 'Shortage claim — ' : 'Purchase return — ') + P[i.supplierId]?.name + ' (' + i.no + ')', lines: [['Sundry Creditors', sup + vat, 0], ['Loss on purchase returns', inv + short - sup, 0], ['Inventory', 0, inv], ['Shortage claim (supplier)', 0, short], ['VAT Receivable (Input)', 0, vat]] })
+      })
+      return
+    }
     rows.push({ date: i.receivedOn, ref: 'GRN ' + i.no, text: 'Purchase entry — ' + P[i.supplierId]?.name, lines: [['Inventory', got, 0], ['Shortage claim (supplier)', L.total - got, 0], ['VAT Receivable (Input)', L.vatPaid, 0], ['Sundry Creditors (Import)', 0, L.goods], ['Clearing & Duty Payable', 0, L.capitalised + L.vatPaid - comm - ins], ...(comm ? [[cjs[0].lines[0][0], 0, comm]] : []), ...(ins ? [[insL, 0, ins]] : [])] })
     ;(i.returns || []).forEach(r => {
       const sup = returnValue(s, i, r), unit = id => L.rows.find(x => x.itemId === id)?.unit || 0
@@ -291,7 +335,7 @@ export const ACCOUNT_TYPE = {
 export function settle(s, pid) {
   const invs = s.docs.filter(d => d.kind === 'INV' && d.partnerId === pid).sort((a, b) => a.date.localeCompare(b.date))
     .map(d => ({ d, amt: docTotals(d, s.company.vat).total, open: docTotals(d, s.company.vat).total, paidOn: null }))
-  const rcs = [...s.payments.filter(p => p.kind === 'in' && p.partnerId === pid && p.cheque?.status !== 'Bounced'), ...s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid).map(d => ({ date: d.date, amount: docTotals(d, s.company.vat).total }))].sort((a, b) => a.date.localeCompare(b.date))
+  const rcs = [...s.payments.filter(p => counted(p) && p.partnerId === pid), ...s.docs.filter(d => d.kind === 'SR' && d.partnerId === pid).map(d => ({ date: d.date, amount: docTotals(d, s.company.vat).total }))].sort((a, b) => a.date.localeCompare(b.date))
   let k = 0
   rcs.forEach(r => {
     let left = r.amount

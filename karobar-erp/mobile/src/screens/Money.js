@@ -61,7 +61,7 @@ function Collect({ partnerId }) {
     <Card onPress={() => setPicking(true)} accessibilityLabel={p ? 'Customer ' + p.name + '. Change' : 'Choose customer'}>
       <T mute size={13}>Customer</T>
       <T b size={16}>{p ? p.name : 'Choose customer…'}</T>
-      {p && <T mute size={13}>{stationName(st, p)} station · balance {owes(rs, row?.bal ?? 0)}{row?.overdue ? ` · ${rs(row.overdue)} over 30 days` : ''}</T>}
+      {p && <T mute size={13}>{stationName(st, p)} station · outstanding {owes(rs, row?.bal ?? 0)}{row?.pdc ? ` · PDC ${rs(row.pdc)} not cleared` : ''}{row?.overdue ? ` · ${rs(row.overdue)} over 30 days` : ''}</T>}
     </Card>
     <Label>Paid by</Label>
     <View style={S.wrap}>{['Cash', 'Cheque'].map(m => <Chip key={m} text={m} on={mode === m} onPress={() => setMode(m)} />)}</View>
@@ -81,11 +81,12 @@ function Collect({ partnerId }) {
     <Label>Note (optional)</Label>
     <Input value={note} onChangeText={setNote} placeholder="e.g. against Poush bills" accessibilityLabel="Note" />
     <Btn kind="primary" title={`Collect${amt ? ' Rs ' + (+amt || 0).toLocaleString('en-IN') : ''}`} onPress={submit} disabled={!pid} style={{ marginTop: 14 }} />
-    <T mute size={12} style={{ marginTop: 8 }}>The customer's balance drops now. The money stays with you until you hand it over at the office.</T>
+    <T mute size={12} style={{ marginTop: 8 }}>{mode === 'Cheque' ? 'A cheque is a PDC: the shop’s balance drops only when it clears at the bank. Hand it over at the office.' : 'The customer’s balance drops now. The money stays with you until you hand it over at the office.'}</T>
 
     <T style={S.h2}>To collect</T>
     {due.slice(0, 8).map(x => <Card key={x.p.id} onPress={() => setPid(x.p.id)} accessibilityLabel={'Collect from ' + x.p.name} style={x.p.id === pid ? { borderColor: c.navy } : null}>
       <View style={S.between}><T b style={{ flex: 1 }}>{x.p.name}</T><T b>{rs(x.bal)}</T></View>
+      {x.pdc > 0 && <T mute size={12}>PDC {rs(x.pdc)} not cleared</T>}
       <View style={S.between}><T mute size={13}>{x.station}</T>{x.old > 0 ? <T size={13} color={c.alert}>{rs(x.old)} over 60 days</T> : x.overdue > 0 ? <T size={13} color={c.warn}>{rs(x.overdue)} over 30 days</T> : null}</View>
     </Card>)}
     {!due.length && <Empty text="Nobody on your routes owes anything." />}
@@ -146,7 +147,7 @@ function History() {
       return <Card key={p.id} style={{ marginTop: 8 }}>
         <View style={S.between}><T b style={{ flex: 1 }}>{cust?.name}</T><T b>{rs(p.amount)}</T></View>
         <View style={[S.between, { marginTop: 2 }]}><T mute size={13}>{p.no} · {fmtDate(p.date)} · {stationName(st, cust)}</T>
-          {p.mode === 'Cheque' ? <Badge tone={TONE[p.cheque.status]} text={'Cheque · ' + p.cheque.status} /> : <Badge text="Cash" />}</View>
+          {p.mode === 'Cheque' ? <Badge tone={TONE[p.cheque.status]} text={(['In hand', 'Deposited'].includes(p.cheque.status) ? 'PDC · ' : 'Cheque · ') + p.cheque.status} /> : <Badge text="Cash" />}</View>
       </Card> })}
     {!list.length && <Empty text="No collections this month yet." />}
     <T style={S.h2}>Cash handed over</T>

@@ -29,7 +29,8 @@ export default function Insight({ pid }) {
     <Tile label="Total sales" value={rs(x.sales)} sub={`${x.bills} bills${x.lastBill ? ' · last ' + fmtDate(x.lastBill) : ''}`} onPress={() => nav.push('bills', { pid })} />
     <Tile label="Total payment" value={rs(x.paid)} sub={`${x.receipts} receipts${x.lastPaid ? ' · last ' + fmtDate(x.lastPaid) : ''}`} onPress={() => nav.push('receipts', { pid })} />
     <Tile label="Avg payment days" value={pace == null ? '—' : pace + ' days'} sub={pace == null ? 'no payments yet' : pace > 60 ? 'slow payer' : pace > 30 ? 'average' : 'pays quickly'} tone={pace > 60 ? 'alert' : pace > 30 ? 'warn' : undefined} onPress={x.bills ? () => nav.push('payDays', { pid }) : undefined} />
-    <Tile label="Balance" value={owes(rs, x.balance)} />
+    <Tile label="Outstanding" value={owes(rs, x.balance)} sub={x.pdc.total ? 'PDC not counted' : undefined} />
+    {x.pdc.total > 0 && <Tile label="PDC (not cleared)" value={rs(x.pdc.total)} sub={x.pdc.list.map(p => `${p.cheque.no || 'cheque'} · ${p.cheque.date ? fmtDate(p.cheque.date) : ''}`).join(', ')} tone="warn" />}
     <Tile label="Items sold" value={x.qty.toLocaleString('en-IN') + ' pcs'} sub={`${x.items} different parts`} onPress={() => nav.push('bills', { pid, items: true })} />
     <Tile label="Inactive items" value={String(x.inactive.length)} sub="not bought in 90+ days" onPress={x.inactive.length ? () => nav.push('inactiveItems', { pid }) : undefined} tone={x.inactive.length ? 'warn' : undefined} />
     <Tile label="Total visits" value={String(x.visits)} sub={x.lastVisit ? `last ${fmtDate(x.lastVisit.date)}${x.lastVisit.outcome ? ' · ' + x.lastVisit.outcome : ''}` : 'first visit'} />

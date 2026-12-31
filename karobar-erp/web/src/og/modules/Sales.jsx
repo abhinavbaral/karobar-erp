@@ -6,6 +6,7 @@ import { sendTarget } from '@shared/store/route.js'
 import { StockReqCard } from './StockFlow.jsx'
 import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '@shared/store/store.jsx'
+import { PdcLine } from '../components/Pdc.jsx'
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging, overdueBills } from '@shared/store/calc.js'
 import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '@shared/lib/format.js'
 import { Btn, Badge, Drawer, Field, Search, Steps, Empty, Tabs } from '../components/ui.jsx'
@@ -372,13 +373,14 @@ function DocEditor({ doc: init, onClose }) {
       </Field>}
     </div>
     {cust?.creditCheck && doc.payMode !== 'cash' && (() => { const od = overdueBills(s, cust); return od.length > 0 && <p className="notice small">{cust.name} has {od.length} bill{od.length === 1 ? '' : 's'} past {cust.terms ?? 45} credit days ({od.slice(0, 3).map(b => `${b.bill} ${b.late} d`).join(', ')}{od.length > 3 ? '…' : ''}) — this order goes to the owner.</p> })()}
-    {cust && !cust.creditLimit && <div className="credit"><span>Balance <b>{rs(bal)}</b></span><span className="muted">No credit limit set for this customer</span></div>}
+    {cust && !cust.creditLimit && <div className="credit"><span>Outstanding <b>{rs(bal)}</b></span><span className="muted">No credit limit set for this customer</span></div>}
     {cust && cust.creditLimit > 0 && doc.payMode !== 'cash' && <div className="credit">
-      <span>Balance <b>{rs(bal)}</b></span><span>Limit <b>{rs(cust.creditLimit)}</b></span>
+      <span>Outstanding <b>{rs(bal)}</b></span><span>Limit <b>{rs(cust.creditLimit)}</b></span>
       <span>Available <b className={cust.creditLimit - bal - t.total < 0 ? 'red' : ''}>{rs(cust.creditLimit - bal - t.total)}</b></span>
       <span className="meter"><i style={{ width: Math.min(100, (bal + t.total) / cust.creditLimit * 100) + '%' }} className={bal + t.total > cust.creditLimit ? 'over' : ''} /></span>
     </div>}
 
+    {cust && <PdcLine partnerId={cust.id} />}
     {cust && <CustomerHistory cust={cust} />}
     <div className="picker">
       <Search value={q} onChange={setQ} placeholder="Add part: type part no., name, brand or vehicle (e.g. Bolero, Gabriel)" />

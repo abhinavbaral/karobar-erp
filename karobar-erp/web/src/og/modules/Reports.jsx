@@ -16,9 +16,9 @@ const RANGES = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 da
 const toRange = (k, first) => { const t = todayISO(); return k === 'month' ? { from: t.slice(0, 8) + '01', to: t } : k === 'all' ? { from: first, to: t } : { from: addDays(t, -Number(k) + 1), to: t } }
 const available = r => !r.run.isNA
 
-export default function Reports() {
+export default function Reports({ report }) {
   const [cat, setCat] = useState('all'), [q, setQ] = useState(''), [onlyData, setOnlyData] = useState(false)
-  const [open, setOpen] = useState(() => REPORTS.find(r => takeIntent('report:' + r.name))?.id || null), [visits, setVisits] = useState(readVisits)
+  const [open, setOpen] = useState(() => (report && REPORTS.some(r => r.id === report) ? report : null) || REPORTS.find(r => takeIntent('report:' + r.name))?.id || null), [visits, setVisits] = useState(readVisits)
   const counts = useMemo(() => Object.fromEntries(CATEGORIES.map(([id]) => { const rs = REPORTS.filter(r => r.cat === id); return [id, [rs.length, rs.filter(available).length]] })), [])
   const catName = Object.fromEntries(CATEGORIES)
   const list = REPORTS.filter(r => (cat === 'all' || r.cat === cat) && (!onlyData || available(r)) && (!q || (r.name + ' ' + catName[r.cat]).toLowerCase().includes(q.toLowerCase())))

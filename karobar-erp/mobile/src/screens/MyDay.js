@@ -161,6 +161,7 @@ function CollectCard() {
     {due.slice(0, 5).map(x => <Pressable key={x.p.id} onPress={() => nav.push('money', { partnerId: x.p.id })} accessibilityRole="button" accessibilityLabel={'Collect from ' + x.p.name}
       style={({ pressed }) => [{ paddingVertical: 8, borderTopWidth: 1, borderTopColor: c.line }, pressed && { opacity: 0.6 }]}>
       <View style={S.between}><T style={{ flex: 1 }}>{x.p.name}</T><T b>{rs(x.bal)}</T></View>
+      {x.pdc > 0 && <T mute size={12}>PDC {rs(x.pdc)} not cleared</T>}
       <View style={S.between}><T mute size={12}>{x.station}</T>{x.old > 0 ? <T size={12} color={c.alert}>{rs(x.old)} over 60 days</T> : x.overdue > 0 ? <T size={12} color={c.warn}>{rs(x.overdue)} over 30 days</T> : null}</View>
     </Pressable>)}
     {!due.length ? <T mute>Nothing to collect.</T> : <Btn small title="Collect payment" kind="primary" onPress={() => nav.push('money', {})} style={{ marginTop: 8 }} />}

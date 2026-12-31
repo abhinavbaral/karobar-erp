@@ -7,6 +7,7 @@ import { money, drcr } from '../lib/money.js';
 import { toBS } from '../lib/nepdate.js';
 import { VOUCHER_TYPES } from '../db/schema.js';
 import { Figures, BalanceTrend } from './Charts.jsx';
+import { BooksPdc } from './BooksPdc.jsx';
 
 const LAST = 10;
 
@@ -37,6 +38,7 @@ export function LedgerPeeks({ ledgerIds, asOf }) {
             <span className="peek-bal">Balance <b>{drcr(balance) || '0.00'}</b></span>
             <button className="ghost small" onClick={() => nav.go(kind === 'Ledger' ? 'ledger' : 'cashbank', { ledgerId: l.id })}>Full report</button>
           </header>
+          {kind === 'Ledger' && <BooksPdc ledgerName={l.name} balance={balance} />}
           {rows.length > 0 && (() => {
             // figures and the balance over these entries, beside the list
             const dr = rows.reduce((t, r) => t + Math.max(0, r.amount), 0), cr = rows.reduce((t, r) => t - Math.min(0, r.amount), 0);

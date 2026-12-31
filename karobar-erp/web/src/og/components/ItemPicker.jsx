@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '@shared/store/store.jsx'
 
 const MAX = 60
+const stockOf = i => Object.values(i.stock || {}).reduce((a, b) => a + (+b || 0), 0)
 export function rankItems(items, q) {
   const k = q.trim().toLowerCase()
   if (!k) return items.slice(0, MAX)
@@ -18,7 +19,7 @@ export function rankItems(items, q) {
   return out.sort((a, b) => a[0] - b[0] || a[1].code.localeCompare(b[1].code)).slice(0, MAX).map(x => x[1])
 }
 
-export default function ItemPicker({ onPick, onNew, exclude = [], placeholder = 'Search part no. or description…', label = 'Part no', autoFocus }) {
+export default function ItemPicker({ onPick, onNew, exclude = [], placeholder = 'Search part no. or description…', label = 'Part no', autoFocus, showStock = true }) {
   const { state: s } = useStore()
   const [q, setQ] = useState(''), [open, setOpen] = useState(false), [hi, setHi] = useState(0)
   const box = useRef(null), list = useRef(null)
@@ -41,7 +42,7 @@ export default function ItemPicker({ onPick, onNew, exclude = [], placeholder = 
         else if (onNew && e.altKey && (e.key === 'c' || e.key === 'C')) { e.preventDefault(); onNew(q.trim()) } }} />
     {open && <ul className="ipick-list" role="listbox" ref={list}>
       {found.map((i, n) => <li key={i.id} role="option" aria-selected={n === hi} className={n === hi ? 'hi' : ''} onMouseEnter={() => setHi(n)} onMouseDown={e => { e.preventDefault(); choose(n) }}>
-        <b>{mark(i.code)}</b> <span>{mark(i.name)}</span>{(i.brand || i.inr) ? <small>{[i.brand, i.inr ? '₹' + i.inr : ''].filter(Boolean).join(' · ')}</small> : null}</li>)}
+        <b>{mark(i.code)}</b> <span>{mark(i.name)}</span>{showStock && <small className={'ipick-stock' + (stockOf(i) > 0 ? '' : ' none')} title="Stock in hand, all godowns">{stockOf(i) > 0 ? `In stock ${stockOf(i).toLocaleString('en-IN')} ${i.unit || ''}`.trim() : 'No stock'}</small>}{(i.brand || i.inr) ? <small>{[i.brand, i.inr ? '₹' + i.inr : ''].filter(Boolean).join(' · ')}</small> : null}</li>)}
       {!found.length && <li className="none">No part matches "{q}"</li>}
       {found.length === MAX && <li className="none">Showing the first {MAX} — type more to narrow down</li>}
       {onNew && <li role="option" aria-selected={hi === found.length} className={'new' + (hi === found.length ? ' hi' : '')} onMouseEnter={() => setHi(found.length)} onMouseDown={e => { e.preventDefault(); choose(found.length) }}>

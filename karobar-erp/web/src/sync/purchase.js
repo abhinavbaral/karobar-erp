@@ -201,7 +201,7 @@ export function purchaseActions(cid, reload, ids) {
   };
 
   const out = {};
-  for (const n of ['updateImport', 'poAddItems', 'newImport', 'sendPO', 'acceptPI', 'postEntry', 'postReturn', 'settleReturn',
+  for (const n of ['updateImport', 'poAddItems', 'newImport', 'sendPO', 'acceptPI', 'recordGRN', 'postEntry', 'postReturn', 'settleReturn',
     'savePR', 'decidePR', 'prToRfq', 'prToPO', 'saveRfq', 'saveQuote', 'awardRfq']) out[n] = viaSim(n);
   // journals: the L/C posts of an import go to the cloud; other journals stay where they were
   out.postJournal = async (ctx, j) => (j.importId ? viaSim('postJournal')(ctx, j) : (ctx.local.postJournal(j), null));

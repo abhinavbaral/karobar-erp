@@ -5,7 +5,7 @@ import { AppProvider, useApp, IS_DEMO } from './state/app.jsx';
 import { useHotkeys } from './components/keys.js';
 import { Modal, Kbd, DateInput } from './components/ui.jsx';
 import Companies from './screens/Companies.jsx';
-import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgHit, OgPortal } from './og/OgPages.jsx';
+import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgHit, OgPortal, OgFoc } from './og/OgPages.jsx';
 import { OgCompanyBridge } from './sync/ogBridge.jsx';
 import { CloudChip, usePeople } from './sync/CloudUI.jsx';
 import Voucher from './screens/Voucher.jsx';
@@ -24,7 +24,7 @@ import { useStore } from '@shared/store/store.jsx';
 import { fyOf, fyRange, todayIso, toBS, toBSLong, toBSDay, bsMonthRange, addDays } from './lib/nepdate.js';
 
 const SCREENS = {
-  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation, 'og-hit': OgHit,
+  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation, 'og-hit': OgHit, 'og-foc': OgFoc,
   voucher: Voucher, daybook: DayBook, ledger: LedgerStatement,
   tb: TrialBalance, pl: ProfitLoss, bs: BalanceSheet,
   ledgers: Ledgers, 'ledger-edit': LedgerEdit, groups: Groups, stock: Stock, company: Company, import: Import, cashbank: CashBankBook, monthly: MonthlySummary, ratios: RatioAnalysis, registers: Registers, outstandings: Outstandings, multiprint: MultiPrint, vtypes: VoucherTypes, multiledgers: MultiLedgers, multigroups: MultiGroups, inventory: InventoryMasters, stocksummary: StockSummary, godownsummary: GodownSummary, itemvouchers: ItemVouchers, currencies: Currencies, orders: OrdersOutstanding, multiitems: MultiItems, copyalloc: CopyAllocation,
@@ -37,12 +37,21 @@ const NAV = [
   { key: 'home', id: 'home', label: 'Cockpit', hotkey: 'Alt+H' },
   { key: 'purchase', label: 'Purchase', children: [
     { key: 'og-vendors', id: 'og-purchase', params: { start: 'suppliers' }, label: 'Vendors' },
+    { key: 'og-orders', id: 'og-purchase', params: { start: 'orders' }, label: 'Import Purchase' },
+    { key: 'og-local', id: 'og-purchase', params: { start: 'local' }, label: 'Local Purchase' },
+    { key: 'og-shortsupply', id: 'og-reports', params: { report: 'payables:short-supply-report' }, label: 'Short Supply Report' },
+  ] },
+  // FOC: free goods from vendors, kept as their own stock and given out as FOC supply
+  { key: 'foc', label: 'FOC', children: [
+    { key: 'og-foc-stock', id: 'og-foc', params: { start: 'stock' }, label: 'FOC Stock' },
+    { key: 'og-foc-in', id: 'og-foc', params: { start: 'in' }, label: 'FOC Received' },
+    { key: 'og-foc-out', id: 'og-foc', params: { start: 'out' }, label: 'FOC Supply' },
+    { key: 'og-foc-vendors', id: 'og-foc', params: { start: 'vendors' }, label: 'FOC Vendors' },
+  ] },
+  // office purchases: stationery and other things the office buys, recurring bills and expenses — not stock for sale
+  { key: 'expenses', label: 'Office Purchases', children: [
     { key: 'og-requests', id: 'og-purchase', params: { start: 'requests' }, label: 'Purchase Request' },
     { key: 'og-rfq', id: 'og-purchase', params: { start: 'rfq' }, label: 'Request for Quotes' },
-    { key: 'og-orders', id: 'og-purchase', params: { start: 'orders' }, label: 'Purchase Orders' },
-  ] },
-  // expenses are their own thing, not part of buying stock
-  { key: 'expenses', label: 'Expenses', children: [
     { key: 'og-expenses', id: 'og-purchase', params: { start: 'expenses' }, label: 'Expenses' },
     { key: 'og-recurring', id: 'og-purchase', params: { start: 'recurring' }, label: 'Recurring Expenses' },
   ] },
@@ -122,6 +131,8 @@ const isOn = (n, cur) => {
   if (n.id !== cur.screen) return false;
   if (n.id === 'inventory') return (cur.params?.tab || 'items') === n.params.tab;
   if (n.id === 'voucher') return (cur.params?.type === 'stock_journal') === (n.params.type === 'stock_journal');
+  if (n.id === 'og-foc') return (cur.params?.start || 'stock') === n.params.start;
+  if (n.id === 'og-reports' && n.params?.report) return cur.params?.report === n.params.report;
   if (n.id === 'og-sales' || n.id === 'og-purchase') return (cur.params?.start || (n.id === 'og-sales' ? 'sales' : 'orders')) === n.params.start;
   return true;
 };
