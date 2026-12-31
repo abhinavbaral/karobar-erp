@@ -32,14 +32,69 @@ export async function loadSales(cid) {
     sb().from('notifications').select('*').eq('company_id', cid).eq('to_user', uid).order('id', { ascending: false }).limit(200).then(must),
     sb().from('company_settings').select('*').eq('company_id', cid).maybeSingle().then(must),
     all('stock_items', 'id,part_no,description', cid),
-    all('ledgers', 'id,name,og_id,kind,system_key', cid),
+    all('ledgers', 'id,name,og_id,kind,system_key,opening', cid),
     all('godowns', 'id,name,is_main', cid),
     all('salesmen', 'id,name,phone', cid),
     // the stock view has no id column: it pages by item, then godown (a failed read here showed every part as 0 on the board)
     all('stock_on_hand', 'item_id,godown_id,qty', cid, (q) => q.neq('qty', 0).order('item_id'), 'godown_id'),
   ]);
-  const [purchase, money, bills, groups] = await Promise.all([loadPurchase(cid), loadMoney(cid), loadBills(cid), all('account_groups', 'id,name', cid).catch(() => [])]);
-  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase, money, bills, groups };
+  const [purchase, money, bills, groups, books] = await Promise.all([loadPurchase(cid), loadMoney(cid), loadBills(cid), all('account_groups', 'id,name', cid).catch(() => []), loadBooksSent(cid)]);
+  return { docs, lines, reqs, notes, settings, items, ledgers, godowns, salesmen, stock, purchase, money, bills, groups, books };
+}
+
+// what the books sent up (0027): F6 receipts and payments, and a year brought in from Tally. null before 0027 is run.
+// The goods on those invoices are read on the office screens only; the phone needs just the amounts.
+const onPhone = typeof navigator !== 'undefined' && navigator.product === 'ReactNative';
+async function loadBooksSent(cid) {
+  try {
+    const party = await all('books_party_vouchers', 'voucher_id,base,no,books_no,date,narration,ledger_id,party_kind,amount,vat', cid, (q) => q.order('voucher_id'), 'ledger_id');
+    const lines = onPhone ? [] : await all('books_doc_lines', 'voucher_id,line,item_id,godown_id,qty,rate,amount', cid, (q) => q.order('voucher_id'), 'line').catch(() => []);
+    return { party, lines };
+  } catch { return null; }
+}
+
+const BOOK_LABEL = { sales: 'Sales', purchase: 'Purchase', receipt: 'Receipt', payment: 'Payment', contra: 'Contra', journal: 'Journal', credit_note: 'Credit note', debit_note: 'Debit note' };
+/**
+ * The books' vouchers in the board's terms, so balances, ageing and the salesman app count them:
+ *   a customer's sales and credit notes → invoices and returns (read-only, "Books"), everything else on a customer → money in,
+ *   everything on a vendor → money out (a purchase is money out below zero: it adds to what we owe),
+ *   a party's opening balance in the books → an opening invoice / opening money, unless the board already keeps one.
+ */
+function injectBooks(state, c, m) {
+  const out = { docs: [], payments: [] };
+  if (!c.books) return out;
+  const linesOf = new Map();
+  c.books.lines.forEach((l) => { if (!linesOf.has(l.voucher_id)) linesOf.set(l.voucher_id, []); linesOf.get(l.voucher_id).push(l); });
+  for (const r of c.books.party) {
+    const pid = m.partner(r.ledger_id), amt = Number(r.amount) / 100, vat = Number(r.vat) / 100;
+    const base = { cloud: true, books: true, date: r.date, partnerId: pid, no: r.books_no || r.no };
+    if (r.party_kind === 'customer' && (r.base === 'sales' || r.base === 'credit_note')) {
+      const total = r.base === 'sales' ? amt : -amt;
+      out.docs.push({ ...base, id: 'bk-' + r.voucher_id + '-' + r.ledger_id, kind: r.base === 'sales' ? 'INV' : 'SR', salesmanId: '', godown: m.godown(null), status: 'Posted',
+        note: r.narration || '', approvals: [], fixed: { gross: total - vat, disc: 0, sub: total - vat, tax: vat, total },
+        lines: (linesOf.get(r.voucher_id) || []).sort((a, b) => a.line - b.line).map((l) => ({ itemId: m.item(l.item_id), qty: Number(l.qty) / Q, price: Number(l.rate) / 100, disc: 0 })) });
+    } else {
+      out.payments.push({ ...base, id: 'bk-' + r.voucher_id + '-' + r.ledger_id, kind: r.party_kind === 'vendor' ? 'out' : 'in',
+        amount: r.party_kind === 'vendor' ? amt : -amt, mode: BOOK_LABEL[r.base] || 'Books',
+        // a purchase, journal or note counts in the balance but isn't money: kept off the money lists
+        ...(['receipt', 'payment'].includes(r.base) ? {} : { notMoney: true }), ref: `${BOOK_LABEL[r.base] || r.base} ${r.books_no || r.no} (books)${r.narration ? ' — ' + r.narration : ''}`, auto: true });
+    }
+  }
+  // opening balances kept in the books (Tally's included)
+  const hasOpening = new Set(state.docs.filter((d) => d.opening != null && !d.cloud).map((d) => d.partnerId));
+  for (const l of c.ledgers) {
+    const o = Number(l.opening) || 0;
+    if (!o || !['customer', 'vendor'].includes(l.kind)) continue;
+    const pid = m.partner(l.id);
+    if (l.kind === 'customer') {
+      if (hasOpening.has(pid)) continue;
+      out.docs.push({ id: 'bo-' + l.id, cloud: true, books: true, kind: 'INV', no: 'Opening', date: '2000-01-01', partnerId: pid, salesmanId: '', godown: m.godown(null), lines: [], opening: o / 100, status: 'Invoiced', approvals: [] });
+    } else {
+      if (+(state.partners.find((p) => p.id === pid)?.openingPayable || 0)) continue;
+      out.payments.push({ id: 'bo-' + l.id, cloud: true, books: true, kind: 'out', no: 'Opening', date: '2000-01-01', partnerId: pid, amount: o / 100, mode: 'Opening', ref: 'Opening balance (books)', auto: true, notMoney: true });
+    }
+  }
+  return out;
 }
 
 // bill by bill (0017): open bills and advances, and money left On Account. null before 0017 is run.
@@ -133,6 +188,7 @@ export function inject(state, c, userId) {
     at: new Date(n.at).toLocaleString('sv-SE', { timeZone: 'Asia/Kathmandu' }).slice(0, 16), read: n.read }));
   const purch = injectPurchase(state, c.purchase, m); // before the item list is made: its parts may add to it
   const money = injectMoney(state, c.money, m);
+  const fromBooks = injectBooks(state, c, m); // before the partner list is made: it may add parties
   // stock per godown, from the cloud's vouchers
   const stockBy = new Map();
   c.stock.forEach((r) => { const it = m.item(r.item_id), g = m.godown(r.godown_id); if (!stockBy.has(it)) stockBy.set(it, {}); stockBy.get(it)[g] = (stockBy.get(it)[g] || 0) + r.qty / Q; });
@@ -150,9 +206,9 @@ export function inject(state, c, userId) {
   return {
     ...state,
     salesArchive: state.salesArchive || (local.length ? local : undefined),
-    docs: [...state.docs.filter((d) => !SALES_KINDS.includes(d.kind) || d.opening != null).filter((d) => !d.cloud), ...docs],
+    docs: [...state.docs.filter((d) => !SALES_KINDS.includes(d.kind) || d.opening != null).filter((d) => !d.cloud), ...docs, ...fromBooks.docs],
     stockReqs: [...(state.stockReqs || []).filter((q) => !q.cloud && !['out', 'back'].includes(q.kind)), ...stockReqs],
-    payments: [...(state.payments || []).filter((x) => !x.cloud), ...cashPaid], // money.js replaces this when 0016 is in
+    payments: [...(state.payments || []).filter((x) => !x.cloud), ...cashPaid, ...fromBooks.payments], // money.js replaces this when 0016 is in
     notifications: [...(state.notifications || []).filter((n) => !n.cloud), ...notifications],
     items, godowns, partners: [...state.partners.filter((p) => !p.cloudMade), ...m.extraPartners], salesCloudMoves: since,
     orderRoute: Array.isArray(s.order_route) && s.order_route[0]?.role && s.order_route[0].role !== 'supervisor' ? s.order_route : state.orderRoute,
@@ -170,7 +226,7 @@ export function inject(state, c, userId) {
     ...purch,
     ...money,
     seq: { ...state.seq, ...(purch.seq || {}), ...(money.seq || {}) },
-    ...(money.moneyCloud ? { payments: [...money.payments, ...cashPaid] } : {}),
+    ...(money.moneyCloud ? { payments: [...money.payments, ...cashPaid, ...fromBooks.payments] } : {}),
   };
 }
 

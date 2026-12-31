@@ -47,13 +47,13 @@ function onAudit(action, entity, id, before, after) {
   timer = setTimeout(flush, 800);
 }
 
-// the cloud's voucher kinds for the books' inventory ones it doesn't have
-const CLOUD_BASE = { rejections_in: 'receipt_note', material_in: 'receipt_note', rejections_out: 'delivery_note', material_out: 'delivery_note' };
-const GOES = new Set(['sales', 'purchase', 'receipt', 'payment', 'contra', 'journal', 'credit_note', 'debit_note', 'delivery_note', 'receipt_note', 'stock_journal']);
+// every kind the cloud keeps (0027 added the rejections and material ones). Orders, physical stock and memos stay in the books.
+const GOES = new Set(['sales', 'purchase', 'receipt', 'payment', 'contra', 'journal', 'credit_note', 'debit_note', 'delivery_note', 'receipt_note',
+  'stock_journal', 'rejections_in', 'rejections_out', 'material_in', 'material_out']);
 
 /** what the cloud is sent for one books voucher (null: this kind doesn't go up) */
 export function payload(b, v) {
-  const base = CLOUD_BASE[v.type] || v.type;
+  const base = v.type;
   if (!GOES.has(base)) return null;
   const name = (id) => b.ledger(id)?.name || '';
   const items = new Map(), godowns = new Map();

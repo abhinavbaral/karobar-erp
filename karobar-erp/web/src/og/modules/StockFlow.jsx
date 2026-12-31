@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { useStore, STOCK_DECIDERS, STOCK_IN_TYPES } from '@shared/store/store.jsx'
 import { godownList, godownName, mainGodown, unitList, unitOf } from '@shared/store/stock.js'
 import { rs, rs2, fmtDate, sum } from '@shared/lib/format.js'
-import { Btn, Badge, Drawer, Field, Empty } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Empty , negCls } from '../components/ui.jsx'
 
 const blankRow = () => ({ key: Math.random().toString(36).slice(2), code: '', qty: '', rate: '' })
 const itemByCode = (s, code) => s.items.find(i => i.code.toLowerCase() === String(code || '').trim().toLowerCase())
@@ -45,7 +45,7 @@ export function StockIn() {
           return <tr key={r.key}>
             <td><input list="partcodes" value={r.code} onChange={e => { const c = e.target.value, x = itemByCode(s, c); setRow(r.key, { code: c, rate: r.rate === '' && x ? String(Math.round((x.cost || 0) * 100) / 100) : r.rate }) }} aria-label="Part no." placeholder="Type or pick" /></td>
             <td>{it ? it.name : r.code ? <span className="bad">Not a stock item</span> : <span className="muted">—</span>}</td>
-            <td className="r">{it ? `${it.stock[f.godown] || 0} ${unitOf(s, it).symbol}` : ''}</td>
+            <td className={'r ' + negCls(it?.stock[f.godown])}>{it ? `${it.stock[f.godown] || 0} ${unitOf(s, it).symbol}` : ''}</td>
             <td className="r"><input className="num" inputMode="decimal" value={r.qty} onChange={e => setRow(r.key, { qty: e.target.value })} aria-label="Quantity" /></td>
             <td className="r"><input className="num" inputMode="decimal" value={r.rate} onChange={e => setRow(r.key, { rate: e.target.value })} aria-label="Rate" /></td>
             <td className="r">{rs2((+r.qty || 0) * (+r.rate || 0))}</td>

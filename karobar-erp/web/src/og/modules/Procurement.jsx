@@ -3,7 +3,7 @@ import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '@shared/store/store.jsx'
 import { itemMap, partnerMap, totalStock } from '@shared/store/calc.js'
 import { rs, inr, fmtDate, todayISO, addDays, sum, daysBetween } from '@shared/lib/format.js'
-import { Btn, Badge, Drawer, Field, Search, Empty, Tabs, Stat } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Search, Empty, Tabs, Stat , negCls } from '../components/ui.jsx'
 import { takeKept } from '../lib/intent.js'
 
 const TONE = { Pending: 'warn', Approved: 'info', Rejected: 'mute', Ordered: 'ok', Open: 'info', Awarded: 'ok' }
@@ -22,7 +22,7 @@ function LinePicker({ lines, onChange }) {
     {low.length > 0 && <button type="button" className="linkbtn" onClick={() => onChange([...lines, ...low.map(i => ({ itemId: i.id, qty: Math.max(1, i.reorder * 3 - totalStock(i)) }))])}>+ Add all {low.length} low-stock parts</button>}
     <div className="scroll"><table className="tbl lines"><thead><tr><th>Part</th><th className="r">In stock</th><th className="r">Reorder at</th><th className="r">Qty</th><th></th></tr></thead>
       <tbody>{lines.map((l, k) => { const it = I[l.itemId]; return <tr key={l.itemId}><td><b>{it?.code}</b><br /><small className="muted">{it?.name} · {it?.brand}</small></td>
-        <td className="r">{totalStock(it)}</td><td className="r">{it?.reorder}</td>
+        <td className={'r ' + negCls(totalStock(it))}>{totalStock(it)}</td><td className="r">{it?.reorder}</td>
         <td className="r"><input type="number" min="1" value={l.qty} onChange={e => onChange(lines.map((x, j) => j === k ? { ...x, qty: Math.max(0, +e.target.value) } : x))} aria-label={it?.code + ' quantity'} /></td>
         <td><button type="button" className="x" aria-label={'Remove ' + it?.code} onClick={() => onChange(lines.filter((_, j) => j !== k))}>×</button></td></tr> })}</tbody></table></div>
     {!lines.length && <Empty>No parts yet.</Empty>}
@@ -76,7 +76,7 @@ function PRView({ id, onClose }) {
     <Badge tone={TONE[pr.status]}>{pr.status}</Badge>
     {pr.note && <p className="info">{pr.note}</p>}
     <div className="scroll"><table className="tbl"><thead><tr><th>Part</th><th className="r">Qty</th><th className="r">In stock</th><th className="r">Last ₹ rate</th></tr></thead>
-      <tbody>{pr.lines.map(l => <tr key={l.itemId}><td><b>{I[l.itemId]?.code}</b> {I[l.itemId]?.name}</td><td className="r">{l.qty}</td><td className="r">{totalStock(I[l.itemId])}</td><td className="r">{inr(I[l.itemId]?.inr)}</td></tr>)}</tbody></table></div>
+      <tbody>{pr.lines.map(l => <tr key={l.itemId}><td><b>{I[l.itemId]?.code}</b> {I[l.itemId]?.name}</td><td className="r">{l.qty}</td><td className={'r ' + negCls(totalStock(I[l.itemId]))}>{totalStock(I[l.itemId])}</td><td className="r">{inr(I[l.itemId]?.inr)}</td></tr>)}</tbody></table></div>
     {pr.decidedBy && <p className="muted small">{pr.status === 'Rejected' ? 'Rejected' : 'Approved'} by {pr.decidedBy} on {fmtDate(pr.decidedOn)}{pr.reason ? ' — ' + pr.reason : ''}</p>}
     {pr.status === 'Approved' && !rfq && ['Owner', 'Accountant'].includes(user.role) && <>
       <h4>Ask vendors for quotes</h4>

@@ -9,7 +9,7 @@ import { useStore } from '@shared/store/store.jsx'
 import { PdcLine } from '../components/Pdc.jsx'
 import { docTotals, lineNet, needsOwner, customerBalance, partnerMap, itemMap, SO_FLOW, userName, visibleCustomers, aging, overdueBills } from '@shared/store/calc.js'
 import { rs, rs2, fmtDate, sum, todayISO, addDays, daysBetween } from '@shared/lib/format.js'
-import { Btn, Badge, Drawer, Field, Search, Steps, Empty, Tabs } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Search, Steps, Empty, Tabs , negCls } from '../components/ui.jsx'
 import { godownList, mainGodown, godownName, unitOf } from '@shared/store/stock.js'
 import { routeOf, curStep, canActStep, actLabel, stepTitle, orderStatuses, changeNote, enteredBy, fmtQty } from '@shared/store/route.js'
 import { totalStock, lastSoldTo } from '@shared/store/calc.js'
@@ -187,7 +187,7 @@ function SalesBoard({ go }) {
         {sug && sugs.items.length + sugs.customers.length > 0 && <div className="sug" role="listbox" aria-label="Matching parts and customers">
           {sugs.items.length > 0 && <div className="sug-h">Parts</div>}
           {sugs.items.map(it => <button type="button" key={it.id} className="sug-row" onMouseDown={e => e.preventDefault()} onClick={() => { setSug(false); if (canCreate) setEdit({ ...blank('SO'), lines: [{ itemId: it.id, qty: 1, price: +it.price > 0 ? it.price : '', disc: 0 }] }); else setQ(it.code) }}>
-            <b>{it.code}</b><span>{it.name}</span><small className="muted">{totalStock(it)} in stock{+it.price > 0 ? ' · ' + rs(it.price) : ' · no selling rate'}</small>{canCreate && <small className="sug-act">New order →</small>}</button>)}
+            <b>{it.code}</b><span>{it.name}</span><small className="muted"><span className={negCls(totalStock(it))}>{totalStock(it)}</span> in stock{+it.price > 0 ? ' · ' + rs(it.price) : ' · no selling rate'}</small>{canCreate && <small className="sug-act">New order →</small>}</button>)}
           {sugs.customers.length > 0 && <div className="sug-h">Customers</div>}
           {sugs.customers.map(c => <button type="button" key={c.id} className="sug-row" onMouseDown={e => e.preventDefault()} onClick={() => { setSug(false); setQ(c.name) }}>
             <b>{c.name}</b><span className="muted">{c.town || ''}</span><small className="sug-act">Show their sales</small></button>)}
@@ -326,7 +326,7 @@ function SalesDocs({ tab, setTab }) {
         <td><b>{d.no}</b></td><td>{fmtDate(d.date)}</td><td>{P[d.partnerId]?.name}<br /><small className="muted">{P[d.partnerId]?.town}</small></td>
         <td>{tab === 'DC' ? d.vehicle || '—' : tab === 'SR' ? s.docs.find(x => x.id === d.baseId)?.no : tab === 'QT' ? fmtDate(d.validTill) : userName(s, d.salesmanId) || '—'}</td>
         <td className="r">{rs(docTotals(d, v).total)}</td>
-        <td><Badge tone={STATUS_TONE[tab === 'QT' ? qtStatus(d) : d.status]}>{tab === 'QT' ? qtStatus(d) : tab === 'INV' && d.direct ? 'Direct' : d.status}</Badge>{tab === 'SO' && d.changes?.length > 0 && <> <Badge tone="warn">Qty changed</Badge></>}{d.payMode === 'cash' && <> <Badge>Cash</Badge></>}</td>
+        <td><Badge tone={STATUS_TONE[tab === 'QT' ? qtStatus(d) : d.status]}>{tab === 'QT' ? qtStatus(d) : tab === 'INV' && d.direct ? 'Direct' : d.status}</Badge>{tab === 'SO' && d.changes?.length > 0 && <> <Badge tone="warn">Qty changed</Badge></>}{d.payMode === 'cash' && <> <Badge>Cash</Badge></>}{d.books && <> <Badge tone="info">Books</Badge></>}</td>
         <td className="r">{tab === 'SO' && (() => { const st = curStep(s, d), q = st?.kind === 'pack' && openReq(s, d.id)
             if (q) return <Badge tone="warn">{q.status === 'Pending Owner' ? 'Stock out with owner' : 'Stock out with supervisor'}</Badge>
             if (!canActStep(user, st, d)) return null
@@ -384,14 +384,14 @@ function DocEditor({ doc: init, onClose }) {
     {cust && <CustomerHistory cust={cust} />}
     <div className="picker">
       <Search value={q} onChange={setQ} placeholder="Add part: type part no., name, brand or vehicle (e.g. Bolero, Gabriel)" />
-      {found.length > 0 && <ul className="hits inline">{found.map(i => <li key={i.id}><button onClick={() => add(i)}><b>{i.code}</b> {i.name} <small className="muted">{i.brand} · {i.fits} · {i.stock[doc.godown] || 0} in {doc.godown} · {+i.price > 0 ? rs(i.price) : 'no selling price'}</small></button></li>)}</ul>}
+      {found.length > 0 && <ul className="hits inline">{found.map(i => <li key={i.id}><button onClick={() => add(i)}><b>{i.code}</b> {i.name} <small className="muted">{i.brand} · {i.fits} · <span className={negCls(i.stock[doc.godown])}>{i.stock[doc.godown] || 0}</span> in {doc.godown} · {+i.price > 0 ? rs(i.price) : 'no selling price'}</small></button></li>)}</ul>}
     </div>
 
     <div className="scroll"><table className="tbl lines">
       <thead><tr><th>Part</th><th className="r">Stock</th><th className="r">Qty</th><th className="r">Rate</th><th className="r">Disc %</th><th className="r">Net</th><th></th></tr></thead>
       <tbody>{doc.lines.map((l, i) => { const it = I[l.itemId], st = it.stock[doc.godown] || 0; return <tr key={l.itemId}>
         <td><b>{it.code}</b><br /><small className="muted">{it.name} · {it.fits}</small></td>
-        <td className={'r ' + (st < l.qty ? 'red' : '')}>{st}</td>
+        <td className={'r ' + (st < l.qty ? 'red ' : '') + negCls(st)}>{st}</td>
         <td className="r"><input type="number" min="0" value={l.qty} onChange={e => setLine(i, { qty: e.target.value === '' ? '' : Math.max(0, +e.target.value) })} className={!(+l.qty > 0) ? 'invalid' : ''} aria-label={it.code + ' quantity'} /></td>
         <td className="r"><input type="number" min="0" value={l.price} onChange={e => setLine(i, { price: e.target.value === '' ? '' : Math.max(0, +e.target.value) })} className={!(+l.price > 0) ? 'invalid' : ''} placeholder="Rate" title={!(+it.price > 0) ? 'No selling price set for this part (set it on the part in Inventory)' : ''} aria-label={it.code + ' rate'} />{doc.partnerId && (() => { const ls = lastSoldTo(s, doc.partnerId, l.itemId); return ls && <><br /><small className="muted" title={`${ls.ref} · rate ${ls.list}, ${ls.disc}% off`}>last {rs(ls.net)} · {fmtDate(ls.date)}</small></> })()}</td>
         <td className="r"><input type="number" min="0" max="50" value={l.disc} onChange={e => setLine(i, { disc: e.target.value === '' ? '' : Math.max(0, +e.target.value) })} aria-label={it.code + ' discount'} /></td>
@@ -446,7 +446,8 @@ function DocView({ id, onClose, onEdit, onReturn, embed }) {
       </>}
       {d.kind === 'SO' && st && !mayAct && !sreq && <span className="muted">{d.askOwner && user.role === 'Supervisor' ? 'You asked the owner — waiting for the owner.' : `Waiting for ${stepTitle(st).replace(/ (approves|packs|invoices)$/, '')}. Switch role in the sidebar to act.`}</span>}
       {d.kind === 'DC' && d.status === 'Not invoiced' && canInvoice(user.role) && <Btn kind="primary" onClick={() => post('invoiceChallan', [d.id])}>Raise invoice</Btn>}
-      {d.kind === 'INV' && ['Owner', 'Supervisor', 'Store'].includes(user.role) && returned < sum(d.lines, l => l.qty) && <Btn onClick={() => onReturn(d.id)}>Sales return…</Btn>}
+      {d.books && <span className="muted">From the books{d.no ? ` (${d.no})` : ''}: change or cancel it there, in Karobar Khata's accounting side.</span>}
+      {d.kind === 'INV' && !d.books && ['Owner', 'Supervisor', 'Store'].includes(user.role) && returned < sum(d.lines, l => l.qty) && <Btn onClick={() => onReturn(d.id)}>Sales return…</Btn>}
     </>}>
     {sreq && <StockReqCard q={sreq} compact />}
     {d.kind === 'SO' && d.status !== 'Rejected' && <Steps steps={stepLabels} at={st ? d.step : d.status === 'Invoiced' ? R.length : -1} />}
@@ -466,7 +467,7 @@ function DocView({ id, onClose, onEdit, onReturn, embed }) {
       <thead><tr><th>Part</th>{showStock && <th className="r">In stock</th>}<th className="r">Qty</th>{showPrices && <><th className="r">Rate</th><th className="r">Disc</th><th className="r">Amount</th></>}{d.kind === 'SR' && <th>Condition</th>}</tr></thead>
       <tbody>{d.lines.map(l => { const it = I[l.itemId], here = it?.stock[d.godown] || 0, all = it ? totalStock(it) : 0, want = qty[l.itemId] !== undefined && qty[l.itemId] !== '' ? +qty[l.itemId] : l.qty
         return <tr key={l.itemId} className={showStock && here < want ? 'short' : ''}><td><b>{it?.code}</b> {it?.name}</td>
-        {showStock && <td className="r stockcell" data-l="In stock"><b>{fmtQty(here)}</b> <small className="muted gname">{godownName(s, d.godown)}</small>{all !== here && <><br /><small className="muted">{fmtQty(all)} all godowns</small></>}{here < want && <><br /><small className="bad">short {fmtQty(want - here)}</small></>}</td>}
+        {showStock && <td className="r stockcell" data-l="In stock"><b className={negCls(here)}>{fmtQty(here)}</b> <small className="muted gname">{godownName(s, d.godown)}</small>{all !== here && <><br /><small className="muted">{fmtQty(all)} all godowns</small></>}{here < want && <><br /><small className="bad">short {fmtQty(want - here)}</small></>}</td>}
         <td className="r" data-l="Qty">{editing ? <input className="qtyin" type="number" min="0" step={it ? 1 / 10 ** unitOf(s, it).decimals : 1} value={qty[l.itemId] ?? l.qty} onChange={e => setQty(q => ({ ...q, [l.itemId]: e.target.value }))} aria-label={`Qty ${it?.code}`} />
           : fmtQty(l.qty)}{editing && qty[l.itemId] !== undefined && qty[l.itemId] !== '' && +qty[l.itemId] !== l.qty && <><br /><small className="muted">was {fmtQty(l.qty)}</small></>}</td>
         {showPrices && <><td className="r" data-l="Rate">{rs2(l.price)}</td><td className="r" data-l="Disc">{l.disc ? l.disc + '%' : '—'}</td><td className="r" data-l="Amount">{rs2(lineNet(l))}</td></>}

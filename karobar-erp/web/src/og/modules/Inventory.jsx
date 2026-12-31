@@ -12,7 +12,7 @@ import { totalStock, stockValue, priceHistory } from '@shared/store/calc.js'
 import { groupOfLedger, groupSubtree as ledgerGroupSubtree, groupByName } from '@shared/store/groups.js'
 import { godownList, godownName, mainGodown, unitList, unitOf, groupList, stockGroupTree, stockGroupSubtree, stockDeleteBlock, itemUsed, stockSummary, itemVat, vatLabel, STD_VAT } from '@shared/store/stock.js'
 import { rs, short, fmtDate, sum, num, todayISO } from '@shared/lib/format.js'
-import { Btn, Badge, Drawer, Field, Search, Stat, Empty, Tabs } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Search, Stat, Empty, Tabs , negCls } from '../components/ui.jsx'
 import { takeIntent } from '../lib/intent.js'
 import { StockIn, StockApprovals, pendingFor } from './StockFlow.jsx'
 import { STOCK_DECIDERS } from '@shared/store/store.jsx'
@@ -81,7 +81,7 @@ function Items({ startNew }) {
       <thead><tr><th>Part no.</th><th>Description</th><th>Brand</th><th>Fits</th>{G.map(g => <th key={g.id} className="r" title={g.name}>{g.name.length > 12 ? g.name.slice(0, 11) + '…' : g.name}</th>)}<th className="r">Inbound</th>{showCost && <th className="r">Cost</th>}<th className="r">Dealer price</th><th></th></tr></thead>
       <tbody>{rows.map(i => { const t = totalStock(i), inb = inbound(i.id); return <tr key={i.id} className="click" onClick={() => setOpen(i.id)}>
         <td><b>{i.code}</b></td><td>{i.name}<br /><small className="muted">{i.cat || 'No group'} · {unitOf(s, i).symbol}{i.vatRate != null ? ' · VAT ' + vatLabel(i) : ''}</small></td><td>{i.brand}</td><td>{i.fits}</td>
-        {G.map(g => <td key={g.id} className="r">{i.stock[g.id] || 0}</td>)}
+        {G.map(g => <td key={g.id} className={'r ' + negCls(i.stock[g.id])}>{i.stock[g.id] || 0}</td>)}
         <td className="r">{inb || '—'}</td>{showCost && <td className="r">{rs(i.cost)}</td>}<td className="r">{rs(i.price)}</td>
         <td>{t <= i.reorder ? <Badge tone="alert">Low</Badge> : null}</td></tr> })}</tbody>
     </table></div>
@@ -104,7 +104,7 @@ function ItemView({ id, onClose, showCost }) {
   return <Drawer wide title={`${it.code} · ${it.name}`} sub={[it.brand, it.cat || 'No group', unitOf(s, it).symbol, it.fits && 'fits ' + it.fits].filter(Boolean).join(' · ')} onClose={onClose}
     foot={EDIT.includes(user.role) && <Btn onClick={() => setEdit(true)}>Alter item</Btn>}>
     <div className="stats">
-      {G.map(g => <Stat key={g.id} label={g.name} value={it.stock[g.id] || 0} />)}
+      {G.map(g => <Stat key={g.id} label={g.name} value={<span className={negCls(it.stock[g.id])}>{it.stock[g.id] || 0}</span>} />)}
       <Stat label="Sold last 90 days" value={sold90} sub={`≈ ${perMonth.toFixed(0)} a month`} />
       <Stat label="Stock cover" value={cover === Infinity ? '—' : cover.toFixed(1) + ' months'} tone={cover < 1 ? 'down' : ''} sub={`reorder at ${it.reorder}`} />
     </div>
@@ -445,7 +445,7 @@ function StockSummary() {
           <td className="r">{q(all, 'opening', g)}</td><td className="r">{q(all, 'inQ', g)}</td><td className="r">{q(all, 'outQ', g)}</td><td className="r">{q(all, 'closing', g)}</td>
           {showCost && <><td /><td className="r">{short(sum(all, r => r.value))}</td></>}</tr>,
         ...(isOpen ? own.map(r => <tr key={r.id} className={r.negative ? 'warnrow' : ''}><td style={{ paddingLeft: 30 + g.depth * 18 }}><i>{r.code}</i> <small className="muted">{r.name}</small> {r.reorder && <Badge tone="alert">Reorder</Badge>}</td>
-          <td className="r muted">{r.opening}</td><td className="r muted">{r.inQ || ''}</td><td className="r muted">{r.outQ || ''}</td><td className="r">{r.closing}</td>
+          <td className="r muted">{r.opening}</td><td className="r muted">{r.inQ || ''}</td><td className="r muted">{r.outQ || ''}</td><td className={'r ' + negCls(r.closing)}>{r.closing}</td>
           {showCost && <><td className="r muted">{rs2(r.cost)}</td><td className="r">{rs(r.value)}</td></>}</tr>) : [])]
       })}</tbody>
       <tfoot><tr className="big"><td>Grand total</td><td /><td /><td /><td />{showCost && <><td /><td className="r">{rs(sum(rows, r => r.value))}</td></>}</tr></tfoot>

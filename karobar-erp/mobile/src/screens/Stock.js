@@ -24,10 +24,10 @@ export default function Stock() {
     ListEmptyComponent={<Empty text="No part matches." />}
     renderItem={({ item: i }) => { const tot = totalStock(i), low = tot <= (i.reorder || 0), u = unitOf(st, i).symbol
       return <Card onPress={() => setOpen(open === i.id ? null : i.id)} accessibilityLabel={`${i.code}, ${i.name}, ${tot} ${u}`}>
-        <View style={S.between}><T style={{ flex: 1 }}><T b>{i.code}</T> {i.name}</T>{tot <= 0 ? <Badge tone="alert" text="Out of stock" /> : low ? <Badge tone="warn" text={`Low · ${tot} ${u}`} /> : <T b>{tot} {u}</T>}</View>
+        <View style={S.between}><T style={{ flex: 1 }}><T b>{i.code}</T> {i.name}</T>{tot < 0 ? <Badge tone="alert" text={`Negative · ${tot} ${u}`} /> : tot <= 0 ? <Badge tone="alert" text="Out of stock" /> : low ? <Badge tone="warn" text={`Low · ${tot} ${u}`} /> : <T b>{tot} {u}</T>}</View>
         <T mute size={13}>{[i.brand, i.fits].filter(Boolean).join(' · ')}</T>
         {open === i.id && <View style={{ marginTop: 8, borderTopWidth: 1, borderTopColor: c.line, paddingTop: 8 }}>
-          {gs.map(g => <View key={g.id} style={S.between}><T mute>{g.name}</T><T>{i.stock[g.id] || 0} {u}</T></View>)}
+          {gs.map(g => <View key={g.id} style={S.between}><T mute>{g.name}</T><T b={(i.stock[g.id] || 0) < 0} color={(i.stock[g.id] || 0) < 0 ? c.alert : undefined}>{i.stock[g.id] || 0} {u}</T></View>)}
           <View style={[S.between, { marginTop: 6 }]}><T mute>Dealer price</T><T b>{rs(i.price)}</T></View>
           {i.mrp ? <View style={S.between}><T mute>MRP</T><T>{rs(i.mrp)}</T></View> : null}
           {boss && i.cost ? <View style={S.between}><T mute>Average cost</T><T>{rs(i.cost)}</T></View> : null}

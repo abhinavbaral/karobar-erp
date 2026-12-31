@@ -640,3 +640,7 @@ input.invalid, select.invalid { border-color: var(--red) !important; box-shadow:
 .pdcline { margin: 8px 0; padding: 8px 12px; background: #fff7e6; border: 1px solid #f3d9a4; border-radius: 8px; color: #6b4a00 }
 .pdcline .pdc-sum { background: none; border: 0; padding: 0; color: inherit; cursor: pointer; text-align: left; font: inherit }
 .pdcline .pdc-list { margin-top: 8px; background: var(--bg) }
+
+/* stock below zero: red wherever a quantity in hand is shown */
+.negqty, td.negqty, b.negqty { color: var(--alert, #c0392b) !important; font-weight: 700; }
+.ipick-stock.negqty { color: var(--alert, #c0392b); }

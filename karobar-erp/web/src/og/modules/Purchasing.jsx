@@ -5,7 +5,7 @@ import { DateInput } from '../components/DateInput.jsx'
 import { useStore } from '@shared/store/store.jsx'
 import { landed, partnerMap, itemMap, PO_STEPS, TRACK, IMPORT_STAGES, poStep, STEP_DONE, lcClosed, withCustomsVat, withCustomsDuty, CUSTOMS_VAT, CUSTOMS_DUTY, isInputVat, isFixedCost, costBasis, COST_BASES, marginLedger, commissionLedger, bankFor, bankLedger, bankAccounts, bankLabel, returnValue, isClaim, receivedValue, supplierBalance, isLocal, LOCAL_STEPS, localStep, LOCAL_STAGES, LOCAL_STAGE_NAMES, LOCAL_VAT, localBilled } from '@shared/store/calc.js'
 import { rs, rs2, inr, short, fmtDate, daysBetween, todayISO, addDays, sum } from '@shared/lib/format.js'
-import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps } from '../components/ui.jsx'
+import { Btn, Badge, Drawer, Field, Tabs, Stat, Search, Empty, Card, Steps , negCls } from '../components/ui.jsx'
 import { godownList, godownName, mainGodown } from '@shared/store/stock.js'
 import BankSelect from '../components/BankSelect.jsx'
 import { exportLandingExcel, landingPrintHtml } from '../export/landingExport.js'
@@ -978,7 +978,7 @@ function StepReturn({ imp, title = '8 · Purchase return / shortage claim' }) {
       <div className="scroll"><table className="tbl lines">
         <thead><tr><th>Part</th><th>Reason</th><th className="r">Can return</th><th className="r">Qty</th><th className="r">Claim value</th></tr></thead>
         <tbody>{r.lines.map((l, k) => { const a = Math.max(0, avail(l)), it = I[l.itemId]; return <tr key={l.itemId}>
-          <td><b>{it?.code}</b><br /><small className="muted">{it?.name} · in {imp.godown}: {it?.stock[imp.godown] || 0}</small></td>
+          <td><b>{it?.code}</b><br /><small className="muted">{it?.name} · in {imp.godown}: <span className={negCls(it?.stock[imp.godown])}>{it?.stock[imp.godown] || 0}</span></small></td>
           <td><select value={l.reason} onChange={e => setR({ ...r, lines: r.lines.map((x, j) => j === k ? { ...x, reason: e.target.value, qty: 0 } : x) })} aria-label={it?.code + ' reason'}>{RETURN_REASONS.filter(x => !(isLocal(imp) && x === 'Short received')).map(x => <option key={x}>{x}</option>)}</select></td>
           <td className="r">{a}</td>
           <td className="r"><input type="number" min="0" max={a} value={l.qty} disabled={!a} onChange={e => setR({ ...r, lines: r.lines.map((x, j) => j === k ? { ...x, qty: Math.min(a, Math.max(0, +e.target.value)) } : x) })} aria-label={it?.code + ' return quantity'} /></td>

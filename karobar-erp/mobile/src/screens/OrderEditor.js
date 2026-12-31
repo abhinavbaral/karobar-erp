@@ -44,7 +44,7 @@ export default function OrderEditor({ partnerId }) {
       {found.map(it => <Pressable key={it.id} onPress={() => add(it)} accessibilityRole="button" accessibilityLabel={'Add ' + it.code}
         style={({ pressed }) => ({ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.line, opacity: pressed ? 0.6 : 1 })}>
         <T><T b>{it.code}</T> {it.name}</T>
-        <T mute size={13}>{it.brand} · {it.fits} · {it.stock[doc.godown] || 0} in {doc.godown} · {rs(it.price)}</T>
+        <T mute size={13}>{it.brand} · {it.fits} · <T size={13} b={(it.stock[doc.godown] || 0) < 0} color={(it.stock[doc.godown] || 0) < 0 ? c.alert : undefined}>{it.stock[doc.godown] || 0}</T> in {doc.godown} · {rs(it.price)}</T>
       </Pressable>)}
       {q.trim().length > 1 && !found.length && <T mute style={{ marginTop: 8 }}>No part matches “{q}”.</T>}
 

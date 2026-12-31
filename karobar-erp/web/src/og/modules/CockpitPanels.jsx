@@ -98,7 +98,7 @@ export function RecentActivity({ go }) {
       if (d.kind === 'QT') e(d.date, '', 'sales', `${d.no} quotation for ${P[d.partnerId]?.name}`, name(d.salesmanId), 'sales', docTotals(d).total)
       if (d.kind === 'SO' && d.status !== 'Invoiced') e(d.date, '', 'sales', `${d.no} order from ${P[d.partnerId]?.name} — now ${d.status.toLowerCase()}`, name(d.salesmanId), 'sales', docTotals(d).total)
     })
-    s.payments.filter(p => !logged.includes(p.no)).forEach(p => e(p.date, '', 'money', p.kind === 'in' ? `${p.no} received from ${P[p.partnerId]?.name} by ${p.mode.toLowerCase()}` : `${p.no} paid to ${P[p.partnerId]?.name} (${p.mode})`, p.kind === 'in' ? 'Accounts' : 'Owner', 'transactions', p.kind === 'in' ? p.amount : -p.amount))
+    s.payments.filter(p => !p.notMoney && !logged.includes(p.no)).forEach(p => e(p.date, '', 'money', p.kind === 'in' ? `${p.no} received from ${P[p.partnerId]?.name} by ${p.mode.toLowerCase()}` : `${p.no} paid to ${P[p.partnerId]?.name} (${p.mode})`, p.kind === 'in' ? 'Accounts' : 'Owner', 'transactions', p.kind === 'in' ? p.amount : -p.amount))
     s.imports.forEach(i => {
       if (!logged.includes(i.no)) e(i.date, '', 'stock', `${i.no} import order sent to ${P[i.supplierId]?.name}`, 'Owner', 'imports')
       if (i.receivedOn && !logged.includes('GRN ' + i.no) && !logged.includes(i.no + ' received')) e(i.receivedOn, '', 'stock', `${i.no} received into ${i.godown}`, 'Store', 'imports')

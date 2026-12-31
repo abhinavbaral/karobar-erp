@@ -17,7 +17,7 @@ export default function Transactions() {
   const [rcpt, setRcpt] = useState(init === 'receipt'), [pay, setPay] = useState(init === 'payment' && canPay)
   const P = partnerMap(s), month = todayISO().slice(0, 7)
   const seen = new Set(visibleCustomers(s, user).map(c => c.id))
-  const money = kind => s.payments.filter(p => p.kind === kind && (kind === 'out' || user.role !== 'Salesman' || seen.has(p.partnerId)))
+  const money = kind => s.payments.filter(p => p.kind === kind && !p.notMoney && (kind === 'out' || user.role !== 'Salesman' || seen.has(p.partnerId)))
   const list = money(tab === 'PV' ? 'out' : 'in').filter(p => !q || (p.no + ' ' + P[p.partnerId]?.name + ' ' + p.ref).toLowerCase().includes(q.toLowerCase())).sort((a, b) => b.date.localeCompare(a.date) || b.no.localeCompare(a.no))
   const tiles = [['RC', 'Receipts this month', rs(sum(money('in').filter(p => p.date.startsWith(month)), p => p.amount))], ...(canPay ? [['PV', 'Payments this month', rs(sum(money('out').filter(p => p.date.startsWith(month)), p => p.amount))]] : [])]
   return <div className="page">

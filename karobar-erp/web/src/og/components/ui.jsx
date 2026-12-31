@@ -94,3 +94,6 @@ export function Steps({ steps, current, compact, at: atIdx }) {
     <li key={i} className={i < at ? 'done' : i === at ? 'now' : ''}><span>{s}</span></li>)}</ol>
 }
 
+
+/** stock below zero shows in red */
+export const negCls = (n) => (Number(n) < 0 ? 'negqty' : '')

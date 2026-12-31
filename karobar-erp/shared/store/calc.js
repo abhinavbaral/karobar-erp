@@ -8,6 +8,7 @@ export const lineNet = l => l.qty * l.price * (1 - (l.disc || 0) / 100)
 
 export function docTotals(doc, vat = 0.13) {
   if (doc.opening != null) return { sub: doc.opening, disc: 0, tax: 0, total: doc.opening }
+  if (doc.fixed) return doc.fixed // a voucher from the books: its own totals (Tally's discounts and rounding included)
   const gross = sum(doc.lines, l => l.qty * l.price)
   const sub = sum(doc.lines, lineNet)
   // a line carries its item's own VAT rate when it isn't the standard one (exempt items: 0)
