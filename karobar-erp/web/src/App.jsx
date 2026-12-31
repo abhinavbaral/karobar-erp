@@ -195,7 +195,19 @@ function Shell() {
   // beside it, and the choice is remembered
   const [navPop, setNavPopRaw] = useState(() => { try { return localStorage.getItem('kk.navPinned') !== '0'; } catch { return true; } });
   const setNavPop = (fn) => setNavPopRaw((x) => { const v = typeof fn === 'function' ? fn(x) : fn; try { localStorage.setItem('kk.navPinned', v ? '1' : '0'); } catch { /* not kept */ } return v; });
-  const navShown = navPop;
+  // on a phone the menu lies over the screen instead (there's no room beside it): closed at first, closed again after
+  // a pick or a tap outside it
+  const [narrow, setNarrow] = useState(() => typeof matchMedia === 'function' && matchMedia('(max-width: 900px)').matches);
+  useEffect(() => {
+    if (typeof matchMedia !== 'function') return undefined;
+    const mq = matchMedia('(max-width: 900px)'), on = () => setNarrow(mq.matches);
+    mq.addEventListener?.('change', on);
+    return () => mq.removeEventListener?.('change', on);
+  }, []);
+  const [phoneNav, setPhoneNav] = useState(false);
+  useEffect(() => { setPhoneNav(false); }, [current.screen, JSON.stringify(current.params || {})]); // eslint-disable-line react-hooks/exhaustive-deps
+  const navShown = narrow ? phoneNav : navPop;
+  const toggleNav = () => (narrow ? setPhoneNav((x) => !x) : setNavPop((x) => !x));
   const openMenu = (n) => (n.id === 'home' ? nav.home() : nav.go(n.id, n.params || {}));
   const scrollTo = (key) => document.querySelector(`.nav-item[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' });
   const stepMenu = (dir) => (e) => {
@@ -288,8 +300,9 @@ function Shell() {
   const company = book.company();
 
   return (
-    <div className={'shell' + (navPop ? ' nav-pop' : ' nav-shut')}>
-      <button className={'nav-tab no-print' + (navPop ? ' open' : '')} onClick={() => setNavPop((x) => !x)} aria-expanded={navShown} aria-label={navPop ? 'Hide the menu' : 'Show the menu'} title="Menu">
+    <div className={'shell' + (narrow ? (phoneNav ? ' nav-over' : ' nav-shut') : navPop ? ' nav-pop' : ' nav-shut')}>
+      {narrow && phoneNav && <div className="nav-veil no-print" onClick={() => setPhoneNav(false)} />}
+      <button className={'nav-tab no-print' + (navShown ? ' open' : '')} onClick={toggleNav} aria-expanded={navShown} aria-label={navShown ? 'Hide the menu' : 'Show the menu'} title="Menu">
         <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button>
       <aside className="sidebar" aria-hidden={!navShown}>
         <div className="brand"><Logo variant="onDark" size={28} /> Karobar Khata</div>

@@ -1,26 +1,20 @@
 # Karobar Khata mobile app (React Native / Expo)
 
-One app for the people who work on the phone. Each person picks their name once; the tabs depend on their role.
+The app for salesmen, on the company's cloud (the same data as the office website).
 
-**Salesman:** My day, Orders, Money, Shops, Reports, Stock (unchanged).
+**Sign in:** with the username and password the owner made on the website (People → New login, role Salesman,
+"Which salesman"). The login must be linked to a salesman who is on the Salesmen list with the same name.
 
-- **My day:** today's route, check in at each shop, record the outcome, take an order, check out.
-- **Orders, Money, Shops, Reports, Stock:** his orders and their approval route, collections and expenses, shop balances and dues, his targets and reports, stock search without buying costs.
+**Tabs:** My day, Orders, Money, Shops, Reports, Stock.
 
-**Owner and supervisor:** Today, Approve, Dues, Stock, Office.
+- **My day:** today's route (or any shop), check in, record the outcome, take an order, check out.
+- **Orders:** his orders and where they are on their approval route; rejected or changed orders show in the bell.
+- **Money:** collections and expenses; what he is holding until he hands it in.
+- **Shops, Reports, Stock:** shop balances and dues, his targets and reports, stock search without buying costs.
 
-- **Today:** sales, collections and new orders today, what is waiting for you, receivables and over-60-day dues, each salesman's visits, orders and collections.
-- **Approve:** orders at your approval step (change quantities, reject with a reason, approve; the supervisor can also ask the owner) and the store keeper's stock out / stock back requests. The owner also sees what is waiting on the supervisor and can decide it. The tab shows how many are waiting.
-- **Dues:** every shop by what it owes, over 60 days or over limit, filter by salesman.
-- **Stock:** same search, plus average cost.
-- **Office:** the whole office web app inside the app (purchase, L/C, accounts, reports, settings). Enter the address where it is hosted once. Until the backend is live it keeps its own data, like a separate PC.
-
-Billing and the store keeper are not in the app: they work on the office PC.
-
-Other details:
-- A notification bell lists what needs you. Tapping one opens the order.
-- Light, dark or phone setting. "Switch person" is in the initials menu.
-- The Android back button closes a sheet, then goes back a page, then returns to the first tab, then leaves the app.
+Everything goes to the cloud through the same code the website uses (`web/src/sync/sales.js`, `money.js`,
+`purchase.js`); `metro.config.js` points their `./cloud.js` at `src/cloud.js` (the phone's sign-in and Supabase
+client). Owners, supervisors, billing and the store work on the website. Without internet the app shows its last copy.
 
 ## Shared logic
 

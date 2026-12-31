@@ -1,16 +1,18 @@
-// Karobar Khata mobile app (Expo / React Native).
-// One app, screens by role: salesmen work their route; the owner and supervisor approve, watch the day,
-// chase dues and open the full office app. Billing and the store keeper work on the office PC.
-// Business rules come from the shared store in ../shared, the same code the office web app runs.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+// Karobar Khata mobile app (Expo / React Native) — for salesmen.
+// A salesman signs in with the login the owner made for him (People on the office website). The app then works on the
+// company's cloud data: his route, check-ins, orders and their approval, collections, expenses and stock all come from
+// and go to the cloud, through the same code the website uses (web/src/sync). Owners, supervisors and the office use
+// the website.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { NavCtx, useNav } from './src/nav.js'
-import { View, Pressable, Text, BackHandler, Modal, FlatList, useColorScheme, ActivityIndicator, Platform } from 'react-native'
+import { View, Pressable, Text, TextInput, BackHandler, Modal, FlatList, useColorScheme, ActivityIndicator, Platform, KeyboardAvoidingView } from 'react-native'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { StatusBar } from 'expo-status-bar'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { StoreProvider, useStore, hydrate, STORE_KEY } from '../shared/store/store.jsx'
-import { users } from '../shared/store/calc.js'
+import { StoreProvider, useStore, hydrate } from '../shared/store/store.jsx'
 import { ThemeCtx, LIGHT, DARK, useTheme, T, Card, Btn, s as S } from './src/ui.js'
+import * as cloud from './src/cloud.js'
+import { loadSales, inject, cloudActions, watchSales } from '../web/src/sync/sales.js'
 import MyDay from './src/screens/MyDay.js'
 import Orders, { OrderView } from './src/screens/Orders.js'
 import OrderEditor from './src/screens/OrderEditor.js'
@@ -20,80 +22,162 @@ import Money from './src/screens/Money.js'
 import Reports, { Report, Earnings } from './src/screens/Reports.js'
 import { Bills, Receipts, InactiveItems, ProductSales, PayDays } from './src/screens/Insight.js'
 import { TodayOrders, TodayCollections } from './src/screens/Today.js'
-import { Home, Approvals, ApproveOrder, StockReq, Dues, Office, waitingFor } from './src/screens/Boss.js'
 
-const ME_KEY = 'karobar-salesman:me', THEME_KEY = 'karobar-salesman:theme'
+const THEME_KEY = 'karobar-salesman:theme', CACHE_KEY = 'karobar-salesman:cloud-copy'
 const TABS = [['day', 'My day', '◎'], ['orders', 'Orders', '▤'], ['money', 'Money', '₨'], ['customers', 'Shops', '◉'], ['reports', 'Reports', '▥'], ['stock', 'Stock', '▣']]
 const ROOTS = { day: MyDay, orders: Orders, money: Money, customers: Customers, reports: Reports, stock: Stock }
-// owner and supervisor
-const BOSS_TABS = [['home', 'Today', '◎'], ['approve', 'Approve', '✓'], ['dues', 'Dues', '₨'], ['stock', 'Stock', '▣'], ['office', 'Office', '▦']]
-const BOSS_ROOTS = { home: Home, approve: Approvals, dues: Dues, stock: Stock, office: Office }
-const APP_ROLES = ['Owner', 'Supervisor', 'Salesman']
-const PAGES = { approveOrder: ApproveOrder, stockReq: StockReq, order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money, bills: Bills, receipts: Receipts, inactiveItems: InactiveItems, report: Report, earnings: Earnings, productSales: ProductSales, payDays: PayDays, todayOrders: TodayOrders, todayCollections: TodayCollections }
+const PAGES = { order: OrderView, newOrder: OrderEditor, customer: CustomerView, money: Money, bills: Bills, receipts: Receipts, inactiveItems: InactiveItems, report: Report, earnings: Earnings, productSales: ProductSales, payDays: PayDays, todayOrders: TodayOrders, todayCollections: TodayCollections }
 
-// saving: the whole state as JSON, written a moment after the last change so typing stays smooth
+// the phone keeps a copy of the last cloud data, only to show something when there's no internet (it is never sent back)
 let saveTimer = null
 const persist = {
-  save: st => { clearTimeout(saveTimer); saveTimer = setTimeout(() => AsyncStorage.setItem(STORE_KEY, JSON.stringify(st)).catch(() => {}), 400) },
+  save: st => { clearTimeout(saveTimer); saveTimer = setTimeout(() => AsyncStorage.setItem(CACHE_KEY, JSON.stringify(st)).catch(() => {}), 1500) },
   saveUser: () => {},
 }
 
-
 export default function App() {
   const sys = useColorScheme()
-  const [boot, setBoot] = useState(null)
   const [mode, setModeRaw] = useState('system')
-  useEffect(() => {
-    AsyncStorage.multiGet([STORE_KEY, ME_KEY, THEME_KEY]).then(([[, raw], [, me], [, th]]) => {
-      if (th) setModeRaw(th)
-      setBoot({ state: hydrate(raw), me: me || '' })
-    }).catch(() => setBoot({ state: hydrate(null), me: '' }))
-  }, [])
+  useEffect(() => { AsyncStorage.getItem(THEME_KEY).then(th => { if (th) setModeRaw(th) }).catch(() => {}) }, [])
   const setMode = m => { setModeRaw(m); AsyncStorage.setItem(THEME_KEY, m).catch(() => {}) }
   const c = (mode === 'system' ? sys === 'dark' : mode === 'dark') ? DARK : LIGHT
   const theme = useMemo(() => ({ c, mode, setMode }), [c, mode])
-
   return <SafeAreaProvider><ThemeCtx.Provider value={theme}>
     <StatusBar style={c.dark ? 'light' : 'dark'} backgroundColor={c.card} />
-    {!boot ? <View style={{ flex: 1, backgroundColor: '#012766', alignItems: 'center', justifyContent: 'center' }}><ActivityIndicator color="#fff" size="large" /></View>
-      : <StoreProvider initialState={boot.state} initialUser={boot.me || 'u3'} persist={persist}><Root me={boot.me} /></StoreProvider>}
+    <Gate />
   </ThemeCtx.Provider></SafeAreaProvider>
 }
 
-function Root({ me: saved }) {
-  const { state, setUserId } = useStore()
-  const [me, setMe] = useState(() => (saved && users(state).some(u => u.id === saved && APP_ROLES.includes(u.role)) ? saved : ''))
-  const pick = id => { setMe(id); setUserId(id); AsyncStorage.setItem(ME_KEY, id).catch(() => {}) }
-  return me ? <Shell key={me} onSwitch={() => pick('')} /> : <PickUser onPick={pick} />
+const Splash = ({ text }) => <View style={{ flex: 1, backgroundColor: '#012766', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+  <ActivityIndicator color="#fff" size="large" />{text ? <Text style={{ color: '#c7d3ee', marginTop: 14, textAlign: 'center' }}>{text}</Text> : null}</View>
+
+/** signed in? → which company → the salesman this login is → his data from the cloud */
+function Gate() {
+  const [step, setStep] = useState({ name: 'boot' }) // boot | signin | pick | load | problem | ready
+  const start = useCallback(async () => {
+    setStep({ name: 'boot' })
+    let ses = null
+    try { ses = await cloud.session() } catch { /* no internet: shown below */ }
+    if (!ses) return setStep({ name: 'signin' })
+    try {
+      const cos = (await cloud.myCompanies()).filter(x => x.role === 'salesman')
+      if (!cos.length) return setStep({ name: 'problem', text: 'This login isn\'t a salesman in any company. The app is for salesmen; owners and the office use the website.', signOut: true })
+      if (cos.length > 1) return setStep({ name: 'pick', cos })
+      setStep({ name: 'load', co: cos[0] })
+    } catch (e) { setStep({ name: 'problem', text: e.message, retry: true }) }
+  }, [])
+  useEffect(() => { start() }, [start])
+  const out = async () => { await cloud.signOut().catch(() => {}); await AsyncStorage.removeItem(CACHE_KEY).catch(() => {}); start() }
+
+  if (step.name === 'boot') return <Splash />
+  if (step.name === 'signin') return <SignIn onDone={start} />
+  if (step.name === 'pick') return <PickCompany cos={step.cos} onPick={co => setStep({ name: 'load', co })} onOut={out} />
+  if (step.name === 'problem') return <Problem text={step.text} onRetry={step.retry ? start : null} onOut={out} />
+  if (step.name === 'load') return <Loader co={step.co} onReady={r => setStep({ name: 'ready', ...r })} onProblem={(text, retry) => setStep({ name: 'problem', text, retry })} />
+  return <StoreProvider initialState={step.state} initialUser={step.me} persist={persist}>
+    <CloudLink co={step.co} me={step.me} />
+    <Shell key={step.me} onSwitch={out} />
+  </StoreProvider>
 }
 
-function PickUser({ onPick }) {
-  const { state } = useStore(), { c } = useTheme()
-  const office = users(state).filter(u => ['Owner', 'Supervisor'].includes(u.role) && u.active !== false).map(u => ({ ...u, office: true }))
-  const list = [...office, ...(state.salesmen || []).filter(m => m.active !== false)]
+function SignIn({ onDone }) {
+  const [login, setLogin] = useState(''), [pw, setPw] = useState(''), [busy, setBusy] = useState(false), [err, setErr] = useState('')
+  const go = async () => {
+    if (!login.trim() || !pw) { setErr('Enter your username and password.'); return }
+    setBusy(true); setErr('')
+    try { await cloud.signIn(login, pw); onDone() } catch (e) { setErr(e.message); setBusy(false) }
+  }
+  const box = { backgroundColor: '#fff', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, fontSize: 17, color: '#101828', marginTop: 6 }
   return <SafeAreaView style={{ flex: 1, backgroundColor: '#012766' }}>
-    <FlatList contentContainerStyle={{ padding: 20, paddingTop: 48 }} data={list} keyExtractor={m => m.id}
-      ListHeaderComponent={<View style={{ marginBottom: 18 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 28 }}>
-          <View style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: '#c8102e', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 17 }}>KK</Text></View>
-          <View><Text style={{ color: '#fff', fontSize: 19, fontWeight: '700' }}>Karobar Khata</Text><Text style={{ color: '#c7d3ee' }}>{state.company?.name || 'Mobile app'}</Text></View>
-        </View>
-        <Text style={{ color: '#fff', fontSize: 26, fontWeight: '700' }}>Who are you?</Text>
-        <Text style={{ color: '#c7d3ee', marginTop: 6 }}>Pick your name. Billing and the store keeper work on the office PC.</Text>
-      </View>}
-      renderItem={({ item: m }) => <Card onPress={() => onPick(m.id)} accessibilityLabel={m.name}>
-        <T b size={17}>{m.name}</T>
-        <T mute>{m.office ? m.role : (state.routes || []).filter(r => r.salesmanId === m.id).map(r => r.name).join(' · ') || 'No route yet'}</T>
-      </Card>}
-      ListEmptyComponent={<Text style={{ color: '#fff' }}>No one is set up yet. The office adds salesmen under Field sales.</Text>} />
+    <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, padding: 24, justifyContent: 'center' }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 32 }}>
+        <View style={{ width: 44, height: 44, borderRadius: 10, backgroundColor: '#c8102e', alignItems: 'center', justifyContent: 'center', marginRight: 12 }}><Text style={{ color: '#fff', fontWeight: '800', fontSize: 17 }}>KK</Text></View>
+        <View><Text style={{ color: '#fff', fontSize: 19, fontWeight: '700' }}>Karobar Khata</Text><Text style={{ color: '#c7d3ee' }}>For salesmen</Text></View>
+      </View>
+      <Text style={{ color: '#fff', fontSize: 26, fontWeight: '700' }}>Sign in</Text>
+      <Text style={{ color: '#c7d3ee', marginTop: 6, marginBottom: 18 }}>Use the username and password the owner made for you.</Text>
+      <Text style={{ color: '#c7d3ee' }}>Username</Text>
+      <TextInput value={login} onChangeText={setLogin} autoCapitalize="none" autoCorrect={false} textContentType="username" autoComplete="username" style={box} accessibilityLabel="Username" returnKeyType="next" />
+      <Text style={{ color: '#c7d3ee', marginTop: 14 }}>Password</Text>
+      <TextInput value={pw} onChangeText={setPw} secureTextEntry textContentType="password" autoComplete="password" style={box} accessibilityLabel="Password" returnKeyType="go" onSubmitEditing={go} />
+      {err ? <Text style={{ color: '#ffb4b4', marginTop: 12, fontWeight: '600' }} accessibilityLiveRegion="polite">{err}</Text> : null}
+      <Pressable onPress={go} disabled={busy} accessibilityRole="button" accessibilityLabel="Sign in"
+        style={{ backgroundColor: '#c8102e', borderRadius: 10, paddingVertical: 14, alignItems: 'center', marginTop: 22, opacity: busy ? 0.6 : 1 }}>
+        {busy ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700', fontSize: 17 }}>Sign in</Text>}
+      </Pressable>
+      <Text style={{ color: '#8fa3cc', marginTop: 18, fontSize: 13 }}>Forgot it? Ask the owner to set a new password for you (People, on the website).</Text>
+    </KeyboardAvoidingView>
   </SafeAreaView>
+}
+
+function PickCompany({ cos, onPick, onOut }) {
+  return <SafeAreaView style={{ flex: 1, backgroundColor: '#012766' }}>
+    <FlatList contentContainerStyle={{ padding: 20, paddingTop: 48 }} data={cos} keyExtractor={x => x.id}
+      ListHeaderComponent={<Text style={{ color: '#fff', fontSize: 24, fontWeight: '700', marginBottom: 16 }}>Which company?</Text>}
+      renderItem={({ item }) => <Card onPress={() => onPick(item)} accessibilityLabel={item.name}><T b size={17}>{item.name}</T></Card>}
+      ListFooterComponent={<Btn title="Sign out" onPress={onOut} style={{ marginTop: 12 }} />} />
+  </SafeAreaView>
+}
+
+function Problem({ text, onRetry, onOut }) {
+  return <SafeAreaView style={{ flex: 1, backgroundColor: '#012766', padding: 24, justifyContent: 'center' }}>
+    <Text style={{ color: '#fff', fontSize: 20, fontWeight: '700', marginBottom: 10 }}>Can't open the app yet</Text>
+    <Text style={{ color: '#c7d3ee', fontSize: 16, lineHeight: 22 }}>{text}</Text>
+    {onRetry && <Pressable onPress={onRetry} accessibilityRole="button" style={{ backgroundColor: '#c8102e', borderRadius: 10, paddingVertical: 13, alignItems: 'center', marginTop: 22 }}><Text style={{ color: '#fff', fontWeight: '700' }}>Try again</Text></Pressable>}
+    <Pressable onPress={onOut} accessibilityRole="button" style={{ paddingVertical: 13, alignItems: 'center', marginTop: 10 }}><Text style={{ color: '#c7d3ee', fontWeight: '600' }}>Sign out</Text></Pressable>
+  </SafeAreaView>
+}
+
+/** the company's data and this salesman's place in it; offline, the last copy on the phone */
+function Loader({ co, onReady, onProblem }) {
+  useEffect(() => {
+    let gone = false
+    ;(async () => {
+      try {
+        const [og, link] = await Promise.all([cloud.loadOg(co.id), cloud.mySalesman(co.id)])
+        const base = hydrate(og ? JSON.stringify(og) : null)
+        const mine = link && (base.salesmen || []).find(m => m.name.trim().toLowerCase() === link.name.trim().toLowerCase())
+        if (!link) return !gone && onProblem('This login isn\'t linked to a salesman yet. Ask the owner: on the website, People → your login → "Which salesman".', true)
+        if (!mine) return !gone && onProblem(`The salesman "${link.name}" isn't on the Salesmen list of ${co.name}. Ask the owner to add him there with the same name.`, true)
+        const c = await loadSales(co.id)
+        if (gone) return
+        onReady({ co, me: mine.id, state: inject(base, c, mine.id) })
+      } catch (e) {
+        const raw = await AsyncStorage.getItem(CACHE_KEY).catch(() => null)
+        if (raw && !gone) {
+          try { const st = JSON.parse(raw), me = st._me; if (me) return onReady({ co, me, state: st, offline: true }) } catch { /* bad copy */ }
+        }
+        if (!gone) onProblem(e.message, true)
+      }
+    })()
+    return () => { gone = true }
+  }, [co.id])
+  return <Splash text={`Opening ${co.name}…`} />
+}
+
+/** every action goes to the cloud; others' changes (approvals, invoices, stock) come in by themselves */
+function CloudLink({ co, me }) {
+  const { patch, setOverrides, setToast } = useStore()
+  const meRef = useRef(me); meRef.current = me
+  useEffect(() => {
+    let gone = false, off = () => {}
+    const reload = async () => {
+      const c = await loadSales(co.id)
+      if (!gone) patch(st => ({ ...inject(st, c, meRef.current), _me: meRef.current }))
+    }
+    patch(st => ({ ...st, _me: me }))
+    setOverrides(cloudActions(co.id, reload))
+    cloud.session().then(ses => { if (!gone) off = watchSales(co.id, ses?.user?.id, () => reload().catch(() => {})) })
+    // a fresh copy whenever the app comes back to the front is handled by realtime; a slow refresh as a safety net
+    const t = setInterval(() => reload().catch(() => {}), 120000)
+    return () => { gone = true; off(); clearInterval(t); setOverrides(null) }
+  }, [co.id])
+  return null
 }
 
 function Shell({ onSwitch }) {
   const { c } = useTheme(), { state, user, toast, setToast } = useStore()
-  const boss = user.role !== 'Salesman', home = boss ? 'home' : 'day'
-  const tabs = boss ? BOSS_TABS : TABS, roots = boss ? BOSS_ROOTS : ROOTS
-  const badge = boss ? { approve: waitingFor(state, user).count } : {}
+  const home = 'day', tabs = TABS, roots = ROOTS, badge = {}
   const [tab, setTab] = useState(home)
   const [stack, setStack] = useState([]) // pages opened on top of the tab: [{ name, props }]
   const [sheet, setSheet] = useState(null) // 'notes' | 'me'
@@ -176,8 +260,8 @@ function Notes({ open, onClose }) {
   const list = (state.notifications || []).filter(n => n.to === user.id).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)))
   return <Sheet open={open} onClose={onClose} title="Notifications">
     {list.some(n => !n.read) && <Btn small title="Mark all read" onPress={() => actions.readAllNotes()} style={{ alignSelf: 'flex-start', marginBottom: 10 }} />}
-    <FlatList data={list} keyExtractor={n => n.id} ListEmptyComponent={<T mute>{user.role === 'Salesman' ? "Nothing yet. You'll hear here when an order is rejected, its quantity changes or it's invoiced." : "Nothing yet. You'll hear here when an order or stock request needs you."}</T>}
-      renderItem={({ item: n }) => <Card onPress={() => { actions.readNote(n.id); onClose(); if (n.docId) { if (user.role === 'Salesman') { nav.goTab('orders'); nav.push('order', { id: n.docId }) } else { nav.goTab('approve'); nav.push('approveOrder', { id: n.docId }) } } }} style={!n.read ? { borderLeftWidth: 4, borderLeftColor: '#c8102e' } : null}>
+    <FlatList data={list} keyExtractor={n => n.id} ListEmptyComponent={<T mute>Nothing yet. You'll hear here when an order is rejected, its quantity changes or it's invoiced.</T>}
+      renderItem={({ item: n }) => <Card onPress={() => { actions.readNote(n.id); onClose(); if (n.docId) { nav.goTab('orders'); nav.push('order', { id: n.docId }) } }} style={!n.read ? { borderLeftWidth: 4, borderLeftColor: '#c8102e' } : null}>
         <T b={!n.read}>{n.text}</T><T mute size={12} style={{ marginTop: 4 }}>{n.at}</T>
       </Card>} />
   </Sheet>
@@ -190,7 +274,7 @@ function Me({ open, onClose, onSwitch, name }) {
     <View style={{ flexDirection: 'row', marginBottom: 16 }}>
       {[['system', 'Phone setting'], ['light', 'Light'], ['dark', 'Dark']].map(([m, l]) => <Btn key={m} small kind={mode === m ? 'primary' : 'plain'} title={l} onPress={() => setMode(m)} style={{ marginRight: 8 }} />)}
     </View>
-    <Btn title="Not you? Switch person" onPress={onSwitch} />
+    <Btn title="Sign out" onPress={onSwitch} />
     <T mute size={12} style={{ marginTop: 14 }}>Karobar Khata mobile app · {Platform.OS}</T>
   </Sheet>
 }

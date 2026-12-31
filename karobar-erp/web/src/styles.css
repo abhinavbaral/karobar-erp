@@ -697,3 +697,9 @@ table.copy-list tr.edited { background: #fbf8ec; }
 .palette-hint.top { margin: 2px 0 6px; }
 .peek table.mini td, .peek table.mini th { white-space: nowrap; }
 .peek-body { grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr); }
+/* on a phone the menu lies over the screen, with a veil behind it */
+.shell.nav-over { grid-template-columns: minmax(0, 1fr); }
+.shell.nav-over .sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: min(300px, 84vw); z-index: 73; overflow-y: auto; box-shadow: 8px 0 30px rgba(0,0,0,.3); }
+.shell.nav-over .sidebar .brand { padding-left: 42px; }
+.nav-veil { position: fixed; inset: 0; z-index: 72; background: rgba(10, 20, 40, .35); }
+@media (max-width: 900px) { .shell.nav-shut .main { padding-left: 0; } .shell.nav-shut .main .topbar { padding-left: 54px; } }
