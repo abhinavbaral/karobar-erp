@@ -1,6 +1,7 @@
 // Global keyboard shortcuts. Higher-priority layers go first, then the most recently
 // mounted. A { block: true } layer (an open popup) hides every layer below it.
 import { useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 
 const layers = [];
 
@@ -13,14 +14,23 @@ function comboOf(e) {
 if (typeof window !== 'undefined') {
   window.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
-    // one of the business screens' own pop-ups or drawers is open: its keys (Esc closes it) win over the books' keys
-    if (document.querySelector('.og .veil, .og .overlay-page, #og-portal > *')) return;
     const combo = comboOf(e);
+    // never let the browser's own "Save page as" open: Ctrl+S always means this app's Save
+    if (combo === 'Ctrl+s') e.preventDefault();
+    // one of the business screens' own pop-ups or drawers is on screen: its keys (Esc closes it) win over the books' keys
+    // (only one actually showing counts: a hidden, still-mounted one must not swallow the keys)
+    if ([...document.querySelectorAll('.og .veil, .og .overlay-page, #og-portal > *')].some((el) => el.getClientRects().length)) return;
     const ordered = [...layers].sort((a, b) => b.prio - a.prio || b.seq - a.seq);
     for (const layer of ordered) {
-      const fn = layer.map.current[combo];
-      if (fn) {
-        const r = fn(e);
+      if (layer.map.current[combo]) {
+        if (combo === 'Ctrl+s' || combo === 'Ctrl+a') {
+          // a field still being typed in (amounts, rates) hands its value over only when it loses focus, as a click on
+          // Save does: do the same first, so the save sees what was typed, then put the cursor back
+          const el = document.activeElement;
+          if (el && el !== document.body && el.matches?.('input, select, textarea')) { flushSync(() => el.blur()); el.focus?.(); }
+        }
+        const fn = layer.map.current[combo]; // read again: the screen re-drew with the field's value
+        const r = fn?.(e);
         if (r !== false) { e.preventDefault(); e.stopPropagation(); return; }
       }
       if (layer.block) return;

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 // Karobar cloud screens: sign in, the sync chip in the top bar, the "someone else saved" choice, and People.
 import { useEffect, useState } from 'react';
 import { useApp } from '../state/app.jsx';
@@ -102,11 +103,11 @@ const ROLES = [['supervisor', 'Supervisor'], ['accountant', 'Accountant'], ['bil
 const roleName = (r) => ROLES.find((x) => x[0] === r)?.[1] || r;
 
 /** owners make the logins of the people who may open a company */
-export function PeopleModal({ company, onClose }) {
+export function PeopleModal({ company, onClose, preset }) {
   // a company on this device only (the demo): same screen, the logins stay here and aren't real
   const preview = !company.cloud;
   const [list, setList] = useState(preview ? [{ user_id: 'me', email: 'you', role: 'owner' }] : null);
-  const [f, setF] = useState({ login: '', password: '', role: 'billing', salesman: '' });
+  const [f, setF] = useState({ login: '', password: '', role: 'billing', salesman: '', ...preset });
   const field = (useStore()?.state?.salesmen || []).filter((m) => m.active !== false); // the field team on the Salesmen screen
   const [existing, setExisting] = useState(false);
   const [reset, setReset] = useState(null); // { user_id, name, password }
@@ -192,7 +193,8 @@ export function PeopleModal({ company, onClose }) {
 }
 
 /** top bar: People for the open company (owners and managers; the demo shows it to try) */
-export function PeopleButton() {
+/** Who can open this company: whether this person may manage it, and the window to do it in */
+export function usePeople(preset) {
   const { meta, book } = useApp();
   const [open, setOpen] = useState(false);
   const [role, setRole] = useState(null);
@@ -201,11 +203,33 @@ export function PeopleButton() {
     setRole(null);
     if (isCloud) cloud.myRole(meta.id).then(setRole).catch(() => setRole(''));
   }, [meta?.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!meta || (isCloud && role !== 'owner')) return null;
+  const can = !!meta && (!isCloud || role === 'owner');
+  return {
+    can,
+    open: () => setOpen(true),
+    modal: can && open ? <PeopleModal preset={preset} company={{ id: meta.id, name: book?.company().name || meta.name, cloud: isCloud, role: isCloud ? role : 'owner' }} onClose={() => setOpen(false)} /> : null,
+  };
+}
+
+export function PeopleButton() {
+  const p = usePeople();
+  if (!p.can) return null;
   return (
     <>
-      <button className="ghost small" onClick={() => setOpen(true)} title="Who can open this company">People</button>
-      {open && <PeopleModal company={{ id: meta.id, name: book?.company().name || meta.name, cloud: isCloud, role: isCloud ? role : 'owner' }} onClose={() => setOpen(false)} />}
+      <button className="ghost small" onClick={p.open} title="Who can open this company">People</button>
+      {p.modal}
+    </>
+  );
+}
+
+/** Salesmen screen: make this salesman's phone-app login right there (the People window, set to him) */
+export function SalesmanLoginButton({ salesmanId, className = 'linkbtn' }) {
+  const p = usePeople({ role: 'salesman', salesman: salesmanId });
+  if (!p.can) return null;
+  return (
+    <>
+      <button type="button" className={className} onClick={(e) => { e.stopPropagation(); p.open(); }} title="Make the username and password he signs in to the phone app with">Phone login</button>
+      {p.modal && createPortal(<div className="kk-root-modal" onClick={(e) => e.stopPropagation()}>{p.modal}</div>, document.body)}
     </>
   );
 }

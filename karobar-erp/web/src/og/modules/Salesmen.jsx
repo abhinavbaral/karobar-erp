@@ -5,6 +5,7 @@ import { rs, short, sum, todayISO } from '@shared/lib/format.js'
 import { Btn, Badge, Empty } from '../components/ui.jsx'
 import { RegionPicker, regionCustomers } from './Regions.jsx'
 import { takeIntentPrefix } from '../lib/intent.js'
+import { SalesmanLoginButton } from '../../sync/CloudUI.jsx'
 
 // list of salesmen; "Add salesman" sits at the end of the page
 export default function Salesmen({ go }) {
@@ -18,14 +19,15 @@ export default function Salesmen({ go }) {
   const unassigned = s.partners.filter(p => p.type === 'C' && !s.salesmen.some(m => m.id === p.salesmanId))
 
   return <div className="page">
-    <div className="ph"><div><h1>Salesmen</h1><p className="muted">Each salesman's code, territory and the customers (sundry debtors) they look after. Click a row to edit.</p></div></div>
+    <div className="ph"><div><h1>Salesmen</h1><p className="muted">Each salesman's code, territory and the customers (sundry debtors) they look after. Click a row to edit; Phone login makes the username and password for his phone app.</p></div></div>
     {unassigned.length > 0 && <p className="warn">{unassigned.length} customer{unassigned.length > 1 ? 's have' : ' has'} no salesman: {unassigned.map(p => p.name).join(', ')}</p>}
     <div className="scroll"><table className="tbl stack">
-      <thead><tr><th>Code</th><th>Name</th><th>Territory</th><th>Phone</th><th className="r">Customers</th><th className="r">Sales this month</th><th className="r">Dues with customers</th><th>Status</th></tr></thead>
+      <thead><tr><th>Code</th><th>Name</th><th>Territory</th><th>Phone</th><th className="r">Customers</th><th className="r">Sales this month</th><th className="r">Dues with customers</th><th>Status</th><th /></tr></thead>
       <tbody>{rows.map(({ m, custs, sales, dues }) => <tr key={m.id} className={'click ' + (m.active ? '' : 'na')} onClick={() => go('salesman-new', 'edit:' + m.id)}>
         <td><b>{m.code}</b></td><td>{m.name}</td><td>{s.regions.find(r => r.id === m.regionId)?.name || <span className="muted">None</span>}</td><td>{m.phone || '—'}</td>
         <td className="r">{custs.length}</td><td className="r">{rs(sales)}</td><td className="r">{short(dues)}</td>
         <td>{m.active ? <Badge tone="ok">Active</Badge> : <Badge tone="mute">Inactive</Badge>}</td>
+        <td>{m.active && <SalesmanLoginButton salesmanId={m.id} />}</td>
       </tr>)}</tbody>
     </table></div>
     {!rows.length && <Empty>No salesmen yet.</Empty>}
@@ -92,6 +94,6 @@ export function SalesmanForm({ go }) {
     </div>
 
     {picker && <RegionPicker value={f.regionId} onClose={() => setPicker(false)} onPick={p => { if (p.newName) setNewRegion(p.newName); else { set('regionId', p.id); setPicker(false) } }} />}
-    <div className="endbar"><Btn type="button" onClick={() => go('salesmen')}>Cancel</Btn><Btn kind="primary" type="submit">{existing ? 'Save salesman' : 'Add salesman'}</Btn></div>
+    <div className="endbar">{existing && <SalesmanLoginButton salesmanId={existing.id} className="btn" />}<span style={{ flex: 1 }} /><Btn type="button" onClick={() => go('salesmen')}>Cancel</Btn><Btn kind="primary" type="submit">{existing ? 'Save salesman' : 'Add salesman'}</Btn></div>
   </form>
 }

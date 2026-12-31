@@ -424,7 +424,7 @@ export function ratioAnalysis(book, from, to) {
       { name: 'Gross Profit %', ratio: pct(pl.grossProfit, sales), unit: '%', note: 'Gross Profit ÷ Sales' },
       { name: 'Net Profit %', ratio: pct(netProfit, sales), unit: '%', note: 'Net Profit ÷ Sales' },
       { name: 'Operating Cost %', ratio: pct(sales - netProfit, sales), unit: '%', note: '(Sales − Net Profit) ÷ Sales' },
-      { name: 'Receivable Turnover in Days', ratio: sales ? (debtors / sales) * days : null, unit: 'days', note: `Debtors ÷ Sales × ${days} days` },
+      { name: 'Receivable Turnover in Days', ratio: sales ? (debtors / sales) * days : null, unit: 'days', note: `Debtors ÷ Sales × ${days} days (the days in the period shown; a full year gives 365). Same as Debtors ÷ the yearly sales pace × 365.` },
       { name: 'Return on Investment %', ratio: pct(netProfit, capital), unit: '%', note: 'Net Profit ÷ (Capital + Profit)' },
       { name: 'Return on Working Capital %', ratio: pct(netProfit, workingCapital), unit: '%', note: 'Net Profit ÷ Working Capital' },
     ],

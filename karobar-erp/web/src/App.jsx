@@ -7,7 +7,7 @@ import { Modal, Kbd, DateInput } from './components/ui.jsx';
 import Companies from './screens/Companies.jsx';
 import { OgCockpit, OgSales, OgPurchase, OgSalesmen, OgSalesmanNew, OgField, OgReports, OgStockCreation, OgHit, OgPortal } from './og/OgPages.jsx';
 import { OgCompanyBridge } from './sync/ogBridge.jsx';
-import { CloudChip, PeopleButton } from './sync/CloudUI.jsx';
+import { CloudChip, usePeople } from './sync/CloudUI.jsx';
 import Voucher from './screens/Voucher.jsx';
 import { DayBook, LedgerStatement, TrialBalance, ProfitLoss, BalanceSheet } from './screens/Reports.jsx';
 import { Ledgers, LedgerEdit, Groups, Stock, Company } from './screens/Masters.jsx';
@@ -96,6 +96,7 @@ const NAV = [
     { key: 'multiprint', id: 'multiprint', label: 'Multi Account Printing' },
   ] },
   { key: 'og-salesmen', id: 'og-salesmen', label: 'Salesmen' },
+  { key: 'people', id: 'people', label: 'People', action: 'people' },
   { key: 'og-field', id: 'og-field', label: 'Field sales' },
   { key: 'og-hit', id: 'og-hit', label: 'Hit' },
   { key: 'og-reports', id: 'og-reports', label: 'Reports' },
@@ -172,7 +173,8 @@ function Shell() {
   const [palette, setPalette] = useState(false);
   // Gateway-style menu: folders open and close; on the dashboard, arrows walk what is open,
   // → / ← open and close a folder, Enter opens a screen or toggles a folder.
-  const tree = visibleNav(allowed);
+  const people = usePeople();
+  const tree = visibleNav((id) => (id === 'people' ? people.can : allowed(id)));
   const [open, setOpen] = useState(() => { try { const v = JSON.parse(localStorage.getItem(NAV_OPEN_KEY)); if (Array.isArray(v)) return new Set(v); } catch { /* first run */ } return new Set(DEFAULT_OPEN); });
   const saveOpen = (next) => { setOpen(next); try { localStorage.setItem(NAV_OPEN_KEY, JSON.stringify([...next])); } catch { /* not kept */ } };
   const toggle = (key, to) => { const next = new Set(open); (to ?? !next.has(key)) ? next.add(key) : next.delete(key); saveOpen(next); };
@@ -208,7 +210,7 @@ function Shell() {
   useEffect(() => { setPhoneNav(false); }, [current.screen, JSON.stringify(current.params || {})]); // eslint-disable-line react-hooks/exhaustive-deps
   const navShown = narrow ? phoneNav : navPop;
   const toggleNav = () => (narrow ? setPhoneNav((x) => !x) : setNavPop((x) => !x));
-  const openMenu = (n) => (n.id === 'home' ? nav.home() : nav.go(n.id, n.params || {}));
+  const openMenu = (n) => (n.action === 'people' ? people.open() : n.id === 'home' ? nav.home() : nav.go(n.id, n.params || {}));
   const scrollTo = (key) => document.querySelector(`.nav-item[data-key="${key}"]`)?.scrollIntoView({ block: 'nearest' });
   const stepMenu = (dir) => (e) => {
     if (e.target.matches('input, select, textarea')) return false;
@@ -305,6 +307,7 @@ function Shell() {
       <button className={'nav-tab no-print' + (navShown ? ' open' : '')} onClick={toggleNav} aria-expanded={navShown} aria-label={navShown ? 'Hide the menu' : 'Show the menu'} title="Menu">
         <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button>
       <aside className="sidebar" aria-hidden={!navShown}>
+        <div className="side-top">
         <div className="brand"><Logo variant="onDark" size={28} /> Karobar Khata</div>
         <div className="company-card">
           <span className="ellipsis" title={company.name}>{company.name}</span>
@@ -312,6 +315,7 @@ function Shell() {
           <button className="company-switch" onClick={closeCompany} title="Save this company and go back to the company list">⇄ Change company</button>
         </div>
         <button className="palette-hint top" onClick={() => setPalette(true)}>Go To <kbd>Alt+G</kbd></button>
+        </div>
         <nav aria-label="Main">
           {menu.map((n) => n.children ? (
             <button key={n.key} data-key={n.key} className={`nav-item nav-folder depth-${n.depth} ${atHome && menuId === n.key ? 'hi' : ''}`} aria-expanded={open.has(n.key)}
@@ -327,6 +331,7 @@ function Shell() {
         </nav>
       </aside>
 
+      {people.modal}
       <main className="main">
         {IS_DEMO && <div className="demo-bar">Web demo · data stays in this browser · the desktop app keeps company files on your computer</div>}
         <ButtonBar />
@@ -336,7 +341,6 @@ function Shell() {
           </div>
           <div className="topbar-right">
             <CloudChip />
-            <PeopleButton />
             {book.user && (
               <span className="user-chip">
                 <strong>{book.user.username}</strong> {ROLES[book.user.role].label}
@@ -365,7 +369,7 @@ function Shell() {
         </div>
       </main>
 
-      {palette && <Palette onClose={() => setPalette(false)} />}
+      {palette && <Palette onClose={() => setPalette(false)} people={people} />}
       {periodOpen && <PeriodModal onClose={() => setPeriodOpen(false)} />}
       {dateOpen && <CurrentDateModal onClose={() => setDateOpen(false)} />}
       {toast && <div className={`toast ${toast.kind}`} role="status">{toast.msg}</div>}
@@ -375,7 +379,7 @@ function Shell() {
   );
 }
 
-function Palette({ onClose }) {
+function Palette({ onClose, people }) {
   const { book, nav, closeCompany } = useApp();
   const [q, setQ] = useState('');
   const [hi, setHi] = useState(0);
@@ -383,7 +387,8 @@ function Palette({ onClose }) {
     const cmds = [
       ...Object.entries(VOUCHER_TYPES).map(([k, v]) => ({ label: `${v.label} voucher`, hint: v.key, run: () => nav.go('voucher', { type: k }) })),
       ...book.voucherTypes({ activeOnly: true }).filter((t) => !t.system).map((t) => ({ label: `${t.name} voucher`, hint: t.prefix, run: () => nav.go('voucher', { type: t.base, vtypeId: t.id }) })),
-      ...NAV_LEAVES.filter((n) => n.id !== 'voucher' && n.key !== 'vtypes-inv' && (!SCREEN_NEEDS[n.id] || book.can(SCREEN_NEEDS[n.id]))).map((n) => ({ label: n.label, hint: n.hotkey, run: () => (n.id === 'home' ? nav.home() : nav.go(n.id, n.params || {})) })),
+      ...NAV_LEAVES.filter((n) => !n.action && n.id !== 'voucher' && n.key !== 'vtypes-inv' && (!SCREEN_NEEDS[n.id] || book.can(SCREEN_NEEDS[n.id]))).map((n) => ({ label: n.label, hint: n.hotkey, run: () => (n.id === 'home' ? nav.home() : nav.go(n.id, n.params || {})) })),
+      ...(people?.can ? [{ label: 'People (logins)', run: people.open }] : []),
       { label: 'Create ledger', hint: 'Alt+C', run: () => nav.go('ledger-edit', {}) },
       { label: 'Switch company', run: closeCompany },
     ];
