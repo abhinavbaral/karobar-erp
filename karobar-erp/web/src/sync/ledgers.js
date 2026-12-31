@@ -36,6 +36,11 @@ function rowOf(b, l, groups) {
   if (l.check_credit) row.credit_check = true;
   if (l.province) row.province = l.province;
   if (l.mailing_name) row.mailing_name = l.mailing_name;
+  // a party's opening balance bill by bill (from Tally): only when there are some, so other ledgers' fingerprints stay as they were
+  if (kind === 'customer' || kind === 'vendor') {
+    const bills = b.openingBills ? b.openingBills(l.id) : [];
+    if (bills.length) row.bills = bills.map((x) => ({ bill: x.bill, date: x.date || null, due: x.due || null, amount: x.amount }));
+  }
   return { ...row, h: hashOf(row), ...(old && old.toLowerCase() !== row.name.toLowerCase() ? { old_name: old } : {}) };
 }
 const groupMap = (b) => new Map(b.all('SELECT id, name, parent_id, nature FROM groups').map((g) => [g.id, g]));
@@ -51,6 +56,16 @@ async function cloudHashes(cid, col) {
 async function rpcChunks(fn, cid, rows) {
   for (let i = 0; i < rows.length; i += CHUNK) must(await sb().rpc(fn, { c: cid, rows: rows.slice(i, i + CHUNK) }));
 }
+/** after the ledgers: each party's opening bills (none clears them). A cloud without 0026 just keeps one opening line. */
+async function sendBills(cid, rows) {
+  const parties = rows.filter((r) => r.kind === 'customer' || r.kind === 'vendor').map((r) => ({ name: r.name, bills: r.bills || [] }));
+  if (!parties.length || (!parties.some((r) => r.bills.length) && noBills)) return;
+  try { await rpcChunks('set_opening_bills', cid, parties); } catch (e) {
+    if (/set_opening_bills|function/i.test(e.message) && !parties.some((r) => r.bills.length)) { noBills = true; return; }
+    throw e;
+  }
+}
+let noBills = false;
 
 // ---------- the books' ledgers ----------
 export function attachLedgers(book, cid, { reconcile = true } = {}) {
@@ -89,7 +104,7 @@ export async function flush() {
     set({ state: 'saving' });
     const groups = groupMap(b);
     const ls = ids.map((id) => b.ledger(id)).filter(Boolean);
-    if (ls.length) await rpcChunks('upsert_ledgers', cid, ls.map((l) => rowOf(b, l, groups)));
+    if (ls.length) { const rows = ls.map((l) => rowOf(b, l, groups)); await rpcChunks('upsert_ledgers', cid, rows); await sendBills(cid, rows); }
     ls.forEach((l) => sentName.set(l.id, l.name));
     const names = del.filter(([id]) => !b.ledger(id)).map(([, n]) => n);
     if (names.length) must(await sb().rpc('remove_ledgers', { c: cid, names }));
@@ -113,7 +128,7 @@ export async function compare() {
     if (cur.book !== b) return;
     const groups = groupMap(b);
     const rows = b.ledgers().filter((l) => !b._mirror?.ledgers.has(l.id)).map((l) => rowOf(b, l, groups)).filter((r) => have.get(r.name.toLowerCase()) !== r.h);
-    if (rows.length) { set({ state: 'saving', sending: rows.length }); await rpcChunks('upsert_ledgers', cid, rows); }
+    if (rows.length) { set({ state: 'saving', sending: rows.length }); await rpcChunks('upsert_ledgers', cid, rows); await sendBills(cid, rows); }
     set({ state: 'synced', at: new Date(), total: b.ledgers().length, sending: 0 });
   } finally { busy = false; }
   if (dirty.size || gone.size) flush();

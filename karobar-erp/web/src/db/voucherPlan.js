@@ -33,7 +33,7 @@ export function planVoucherImport(book, parsed) {
       if (v.item.raw) {
         const r = v.item.raw;
         if (r.entries.reduce((s, e) => s + e.amount, 0) !== 0) throw new Error('Debit and credit do not match');
-        if (r.entries.length < 2) throw new Error('Needs at least two entries');
+        if (r.entries.length < 2 && !(r.moves?.length && VOUCHER_TYPES[r.type]?.stockOnly)) throw new Error('Needs at least two entries');
       } else {
         v.total = book.buildEntries(v.item.input).total; // VAT included
       }
@@ -56,6 +56,11 @@ export function planVoucherImport(book, parsed) {
 
 // ---------- Tally: exact entries ----------
 function fromTally(parsed, need, book) {
+  const items = new Map(book.stockItems().map((it) => [key(it.name), it]));
+  for (const it of book.stockItems()) if (it.alias && !items.has(key(it.alias))) items.set(key(it.alias), it);
+  const godowns = new Map(book.godowns().map((g) => [key(g.name), g]));
+  const main = book.mainGodown().id;
+  const centres = new Map(book.costCentres().map((c) => [key(c.name), c]));
   return parsed.vouchers.filter((x) => !x.cancelled && !x.optional).map((x, i) => {
     const type = mapVoucherType(x.typeName) || 'journal';
     const v = {
@@ -69,7 +74,14 @@ function fromTally(parsed, need, book) {
       status: 'pending', message: '',
     };
     if (x.bad) { v.status = 'error'; v.message = 'An amount is not a number'; return v; }
-    if (!x.entries.length) { v.status = 'error'; v.message = 'No ledgers on this row'; return v; }
+    if (VOUCHER_TYPES[type]?.order || type === 'physical_stock') { v.status = 'error'; v.message = `${x.typeName} is not brought in (orders and physical stock counts move no books)`; return v; }
+    // stock lines: every item must be here (import the masters first); godown by name, else the main one
+    const xs = x.items || [];
+    const badItems = [...new Set(xs.filter((m) => !items.get(key(m.item))).map((m) => m.item))];
+    if (badItems.length) { v.status = 'error'; v.message = `Stock item not here: ${badItems.slice(0, 3).join(', ')}${badItems.length > 3 ? ` +${badItems.length - 3}` : ''}`; return v; }
+    const moves = xs.map((m) => ({ item_id: items.get(key(m.item)).id, godown_id: godowns.get(key(m.godown))?.id || main,
+      qty: Math.round(m.qty * 1000), rate: Math.round(m.rate * 100), amount: Math.round(m.amount), tracked: m.tracked && isTrade(type) ? 1 : 0 }));
+    if (!x.entries.length && !(moves.length && VOUCHER_TYPES[type]?.stockOnly)) { v.status = 'error'; v.message = 'No ledgers on this row'; return v; }
     const bad = x.entries.filter((e) => !need(e.ledger));
     if (bad.length) { v.status = 'error'; v.message = `Ledger not here: ${bad.map((e) => e.ledger).join(', ')}`; return v; }
     let entries = x.entries.map((e) => ({ ledgerId: need(e.ledger).id, amount: e.amount }));
@@ -101,7 +113,9 @@ function fromTally(parsed, need, book) {
     const note = asType !== type ? `[${x.typeName}] ` : '';
     v.item = {
       key: v.key,
-      raw: { type: asType, date: x.date, partyId, narration: note + (x.narration || ''), refNo: x.ref || (x.number ? `Tally ${x.typeName} ${x.number}` : ''), entries, bills: v.bills ? bills : null },
+      raw: { type: asType, date: x.date, partyId: partyId || (VOUCHER_TYPES[type]?.stockOnly && x.party ? need(x.party)?.id || null : null), narration: note + (x.narration || ''), refNo: x.ref || (x.number ? `Tally ${x.typeName} ${x.number}` : ''), entries, bills: v.bills ? bills : null,
+        moves: moves.length ? moves : null,
+        costCentres: Object.fromEntries(x.entries.filter((e) => e.costCentre && centres.get(key(e.costCentre))).map((e) => [need(e.ledger).id, centres.get(key(e.costCentre)).id])) },
     };
     return v;
   });

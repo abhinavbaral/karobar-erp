@@ -1,6 +1,9 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../state/app.jsx';
-import { readMastersFile, readVouchersFile, readTrialBalanceFile, VOUCHER_TEMPLATE } from '../lib/importers.js';
+import { readMastersFile, readVouchersFile, readTrialBalanceFile, VOUCHER_TEMPLATE, parseTallyXml, parseTallyInventoryXml, parseTallyVouchersXml, decodeText } from '../lib/importers.js';
+import { ExportPanel } from './ExportData.jsx';
+import { queueHistory, onHistory, historyStatus } from '../sync/booksHistory.js';
+import { isCloudId } from '../sync/cloud.js';
 import { tallyAvailable, tallyCompanies, tallyMasters, tallyVouchers, tallyTrialBalance } from '../lib/tallyGateway.js';
 import { compareTrialBalance } from '../db/tallyCheck.js';
 import { DateInput } from '../components/ui.jsx';
@@ -19,6 +22,7 @@ const STATUS = { new: 'New', exists: 'Already here', error: 'Error' };
 export default function Import({ params }) {
   const { book } = useApp();
   const [tab, setTab] = useState(params?.tab || 'masters');
+  useEffect(() => { if (params?.tab) setTab(params.tab); }, [params?.tab]);
   const [fmt, setFmt] = useState(!!params?.format);
   return (
     <div className="screen">
@@ -26,12 +30,14 @@ export default function Import({ params }) {
         {book.can('company.edit') && <div className="actions"><button className="primary" onClick={() => setFmt(true)}>Import format</button></div>}</div>
       {fmt && <FormatImport onClose={() => setFmt(false)} />}
       <div className="chips" role="tablist">
+        {book.can('voucher.create') && book.can('ledger.create') && <button role="tab" aria-selected={tab === 'all'} className={tab === 'all' ? 'on' : ''} onClick={() => setTab('all')}>Everything from Tally</button>}
         <button role="tab" aria-selected={tab === 'masters'} className={tab === 'masters' ? 'on' : ''} onClick={() => setTab('masters')}>Ledgers &amp; groups</button>
         {book.can('stock.edit') && <button role="tab" aria-selected={tab === 'items'} className={tab === 'items' ? 'on' : ''} onClick={() => setTab('items')}>Stock items (Excel)</button>}
         {book.can('voucher.create') && <button role="tab" aria-selected={tab === 'vouchers'} className={tab === 'vouchers' ? 'on' : ''} onClick={() => setTab('vouchers')}>Vouchers</button>}
         <button role="tab" aria-selected={tab === 'check'} className={tab === 'check' ? 'on' : ''} onClick={() => setTab('check')}>Check against Tally</button>
+        {book.can('company.edit') && <button role="tab" aria-selected={tab === 'export'} className={tab === 'export' ? 'on' : ''} onClick={() => setTab('export')}>Export (Excel, Tally, Busy)</button>}
       </div>
-      {tab === 'items' ? <div className="card" style={{ marginTop: 12 }}><ItemImportBody /></div> : tab === 'masters' ? <MastersImport /> : tab === 'vouchers' ? <VouchersImport /> : <TallyCheck />}
+      {tab === 'all' ? <TallyAll goTab={setTab} /> : tab === 'export' ? <ExportPanel /> : tab === 'items' ? <div className="card" style={{ marginTop: 12 }}><ItemImportBody /></div> : tab === 'masters' ? <MastersImport /> : tab === 'vouchers' ? <VouchersImport /> : <TallyCheck />}
     </div>
   );
 }
@@ -434,6 +440,148 @@ function TallyLive({ what, onData }) {
       )}
       {!companies && busy && <span className="muted small">{busy}</span>}
     </details>
+  );
+}
+
+// ---------------- Everything from Tally ----------------
+
+/** What is in one Tally XML file: ledgers and groups, inventory masters, vouchers (any of them) */
+function readTallyFile(text) {
+  if (!/<ENVELOPE/i.test(text)) throw new Error('This is not a Tally XML export.');
+  const out = {};
+  if (/<(LEDGER|GROUP)\s+NAME=/i.test(text)) out.masters = parseTallyXml(text);
+  if (/<(STOCKITEM|UNIT|GODOWN|STOCKGROUP|COSTCENTRE)\s+NAME=/i.test(text)) out.inventory = parseTallyInventoryXml(text);
+  if (/<VOUCHER\b/i.test(text)) out.vouchers = parseTallyVouchersXml(text);
+  if (!Object.keys(out).length) throw new Error('Nothing Karobar Khata can read in this file.');
+  return out;
+}
+const joinVouchers = (a, b) => (a ? { ...a, vouchers: [...a.vouchers, ...(b?.vouchers || [])] } : b);
+const joinInv = (a, b) => (a ? Object.fromEntries(Object.keys(a).map((k) => [k, Array.isArray(a[k]) ? [...a[k], ...(b?.[k] || [])] : a[k]])) : b);
+
+/**
+ * One go: ledgers and groups, then units, stock groups, godowns, items and cost centres,
+ * then every voucher with its stock lines. Each step reads the ones before it.
+ */
+function TallyAll({ goTab }) {
+  const { book, version, nav, showToast, meta } = useApp();
+  const cloud = !!meta?.id && isCloudId(meta.id);
+  const [hist, setHist] = useState(historyStatus());
+  useEffect(() => onHistory(setHist), []);
+  const [got, setGot] = useState(null); // { names: [], masters, inventory, vouchers }
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState('');
+  const [done, setDone] = useState(null);
+  const input = useRef(null);
+  const company = book.company();
+
+  const add = (part, label) => setGot((g) => ({
+    names: [...(g?.names || []), label],
+    masters: part.masters ? (g?.masters ? { ...g.masters, groups: [...g.masters.groups, ...part.masters.groups], ledgers: [...g.masters.ledgers, ...part.masters.ledgers] } : part.masters) : g?.masters,
+    inventory: part.inventory ? joinInv(g?.inventory, part.inventory) : g?.inventory,
+    vouchers: part.vouchers ? joinVouchers(g?.vouchers, part.vouchers) : g?.vouchers,
+  }));
+
+  const pick = async (files) => {
+    setErr(''); setDone(null); setBusy('Reading…');
+    try {
+      for (const f of files) add(readTallyFile(decodeText(await f.arrayBuffer())), f.name);
+    } catch (e) { setErr(e.message); } finally { setBusy(''); if (input.current) input.current.value = ''; }
+  };
+
+  const plan = useMemo(() => (got?.masters ? planImport(book, got.masters, {}) : null), [book, version, got]);
+  const inv = got?.inventory;
+  const vcount = got?.vouchers?.vouchers.filter((v) => !v.cancelled && !v.optional).length || 0;
+
+  const run = async () => {
+    setErr(''); setBusy('Bringing in…');
+    const r = { ledgers: null, inventory: null, vouchers: null, voucherErrors: [], missing: [] };
+    try {
+      await new Promise((ok) => setTimeout(ok, 30)); // let "Bringing in…" show
+      if (plan && (plan.counts.new || plan.counts.exists)) r.ledgers = book.importMasters(plan, { updateExisting: false });
+      if (inv) r.inventory = book.importTallyInventory(inv);
+      if (got.vouchers) {
+        const vp = planVoucherImport(book, got.vouchers);
+        r.voucherErrors = vp.vouchers.filter((v) => v.status === 'error');
+        r.duplicates = vp.vouchers.filter((v) => v.status === 'duplicate').length;
+        r.missing = vp.missing || [];
+        if (vp.items.length) r.vouchers = book.importVouchers(vp.items);
+      }
+      setDone(r); setGot(null);
+      showToast('Brought in from Tally');
+      // a cloud company: the vouchers go up as well, so the business screens and the salesman app match
+      if (cloud && r.vouchers?.ids.length) queueHistory(book, r.vouchers.ids).catch(() => {});
+    } catch (e) { setErr(e.message); } finally { setBusy(''); }
+  };
+
+  return (
+    <div className="card form" style={{ marginTop: 12 }}>
+      <p style={{ margin: 0 }}>Everything in one go: groups and ledgers with opening balances and bills, units, stock groups, godowns, stock items with opening stock, cost centres, and every voucher with its stock lines.</p>
+      <div className="import-how">
+        <div><strong>1. All masters</strong><span className="muted small">In Tally: Display More Reports → List of Accounts → Alt+E Export, Type of Masters “All Masters”, File Format XML.</span></div>
+        <div><strong>2. Day Book</strong><span className="muted small">In Tally: Day Book, Alt+F2 for the whole period, Alt+E Export, format XML, “Show inventory details” Yes.</span></div>
+        <div><strong>Then</strong><span className="muted small">Choose both files together (or one after the other). Opening balances are as on {toBSLong(company.books_from)}. Run it again later: what is here already is left alone.</span></div>
+      </div>
+      <TallyLiveAll onData={(part, label) => { setDone(null); add(part, label); }} />
+      <input ref={input} type="file" accept=".xml" multiple hidden onChange={(e) => pick([...(e.target.files || [])])} />
+      {got && (
+        <table className="grid compact">
+          <thead><tr><th>From {got.names.join(', ')}</th><th className="num">In the files</th><th>Note</th></tr></thead>
+          <tbody>
+            <tr><td>Groups</td><td className="num">{got.masters?.groups.filter((g) => !g.reserved).length || 0}</td><td className="muted small">{plan?.counts.groups ? `${plan.counts.groups} new` : ''}</td></tr>
+            <tr><td>Ledgers</td><td className="num">{got.masters?.ledgers.length || 0}</td><td className="muted small">{plan ? `${plan.counts.new} new, ${plan.counts.exists} already here${plan.counts.error ? `, ${plan.counts.error} with an error` : ''}` : 'none'}</td></tr>
+            <tr><td>Units</td><td className="num">{inv?.units.length || 0}</td><td /></tr>
+            <tr><td>Stock groups</td><td className="num">{inv?.stockGroups.length || 0}</td><td /></tr>
+            <tr><td>Godowns</td><td className="num">{inv?.godowns.length || 0}</td><td /></tr>
+            <tr><td>Stock items</td><td className="num">{inv?.items.length || 0}</td><td className="muted small">{inv ? `${inv.items.filter((i) => i.openingQty).length} with opening stock` : ''}</td></tr>
+            <tr><td>Cost centres</td><td className="num">{inv?.costCentres.length || 0}</td><td /></tr>
+            <tr><td>Vouchers</td><td className="num">{vcount}</td><td className="muted small">{got.vouchers ? `${got.vouchers.vouchers.filter((v) => v.items?.length).length} with stock lines` : 'no Day Book yet'}</td></tr>
+          </tbody>
+        </table>
+      )}
+      {plan?.unresolved?.length > 0 && (
+        <div className="error" role="alert">Some Tally groups need a place here first: {plan.unresolved.slice(0, 4).map((g) => g.name).join(', ')}{plan.unresolved.length > 4 ? '…' : ''}. <button className="link" onClick={() => goTab('masters')}>Place them under Ledgers &amp; groups</button>, then come back.</div>
+      )}
+      {err && <div className="error" role="alert">{err}</div>}
+      {cloud && got?.vouchers && <p className="muted small" style={{ margin: 0 }}>This is a cloud company: the vouchers also go to the cloud, with their bills and stock, so Outstanding, stock in hand and the salesman app match. Best done on a new, empty company, before anyone starts entering.</p>}
+      {cloud && hist.state !== 'idle' && (
+        <div className={hist.state === 'error' ? 'error' : 'ok-box'} role="status">
+          {hist.state === 'saving' || hist.state === 'pending' ? <>Sending vouchers to the cloud… {hist.left} left. Keep this open; if it closes, it carries on the next time this company opens.</>
+            : hist.state === 'error' ? <>Sending to the cloud stopped: {hist.error} ({hist.left} left; it tries again when the company opens).</>
+            : <>Cloud: {hist.sent} vouchers sent{hist.skipped ? `, ${hist.skipped} were there already` : ''}.</>}
+        </div>
+      )}
+      {done && (
+        <div className="ok-box">
+          {done.ledgers && <div>Ledgers: <strong>{done.ledgers.created}</strong> new, {done.ledgers.groups} new groups.</div>}
+          {done.inventory && <div>Stock: <strong>{done.inventory.made.items}</strong> items, {done.inventory.made.units} units, {done.inventory.made.stockGroups} stock groups, {done.inventory.made.godowns} godowns, {done.inventory.made.costCentres} cost centres.</div>}
+          {done.vouchers && <div>Vouchers: <strong>{done.vouchers.created}</strong> brought in{done.duplicates ? `, ${done.duplicates} were here already` : ''}.</div>}
+          {[...(done.inventory?.notes || []), ...(done.inventory?.errors || [])].slice(0, 8).map((n) => <div key={n} className="muted small">{n}</div>)}
+          {done.missing.length > 0 && <div className="muted small">Ledgers the vouchers name that are not here: {done.missing.slice(0, 6).map(([n, c]) => `${n} (${c})`).join(', ')}{done.missing.length > 6 ? '…' : ''}. Bring in the All Masters file too.</div>}
+          {done.voucherErrors.length > 0 && (
+            <details><summary>{done.voucherErrors.length} vouchers not brought in</summary>
+              {done.voucherErrors.slice(0, 50).map((v, i) => <div key={i} className="muted small">{v.date ? toBS(v.date) : '?'} · {v.typeName} {v.number || ''}: {v.message}</div>)}
+            </details>
+          )}
+          <button className="link" onClick={() => goTab('check')}>Check against Tally’s Trial Balance</button> · <button className="link" onClick={() => nav.go('tb')}>Trial Balance</button>
+        </div>
+      )}
+      <div className="actions">
+        {busy && <span className="muted small">{busy}</span>}
+        {got && <button className="ghost" disabled={!!busy} onClick={() => setGot(null)}>Clear</button>}
+        <button className={got ? 'ghost' : 'primary'} disabled={!!busy} onClick={() => input.current?.click()}>{got ? 'Add another file' : 'Choose Tally XML files'}</button>
+        {got && <button className="primary" disabled={!!busy || plan?.unresolved?.length > 0} onClick={run}>Bring in everything</button>}
+      </div>
+    </div>
+  );
+}
+
+/** The live gateway, both parts at once */
+function TallyLiveAll({ onData }) {
+  return (
+    <>
+      <TallyLive what="masters" onData={(parsed, label) => { const { inventory, ...masters } = parsed; onData({ masters, inventory }, label); }} />
+      <TallyLive what="vouchers" onData={(parsed, label) => onData({ vouchers: parsed }, label)} />
+    </>
   );
 }
 

@@ -1,6 +1,6 @@
 // Reading straight from Tally running on this computer (desktop app only), through Tally's XML gateway.
 // What comes back is the same XML as Tally's own exports, so the usual readers handle it.
-import { parseTallyXml, parseTallyVouchersXml, parseTallyTrialBalanceXml } from './importers.js';
+import { parseTallyXml, parseTallyVouchersXml, parseTallyTrialBalanceXml, parseTallyInventoryXml } from './importers.js';
 import { addDays } from './nepdate.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -37,7 +37,9 @@ export async function tallyCompanies(port) {
 
 /** Groups and ledgers with opening balances (and bills), like Export → Masters */
 export async function tallyMasters(port, company) {
-  return { ...parseTallyXml(check(await window.karobar.tally(port, exportData('List of Accounts', company, { ACCOUNTTYPE: 'All Masters' })))), source: 'Tally (live)' };
+  const text = check(await window.karobar.tally(port, exportData('List of Accounts', company, { ACCOUNTTYPE: 'All Masters' })));
+  // the same "All Masters" answer carries units, stock groups, godowns, items and cost centres
+  return { ...parseTallyXml(text), inventory: parseTallyInventoryXml(text), source: 'Tally (live)' };
 }
 
 /** Month by month, so a big company doesn't time out: [{from, to}] */

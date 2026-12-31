@@ -125,6 +125,47 @@ export function parseTallyXml(text) {
   return { source: 'Tally XML', groups, ledgers };
 }
 
+/** Tally quantities: " 10 pcs", "-2.5 kg", "10 pcs = 1 box" -> { qty (number, sign kept), unit } */
+function tallyQty(s) {
+  const m = String(s || '').trim().match(/^(-?[\d,]*\.?\d+)\s*([^\s=]*)/);
+  return m ? { qty: parseFloat(m[1].replace(/,/g, '')), unit: m[2] || '' } : { qty: 0, unit: '' };
+}
+/** Tally rates: "500.00/pcs" -> 500 */
+const tallyRate = (s) => { const n = parseFloat(String(s || '').replace(/,/g, '').split('/')[0]); return Number.isFinite(n) ? Math.abs(n) : 0; };
+
+/**
+ * Tally "All Masters" XML -> the inventory side and cost centres:
+ * { units, stockGroups, godowns, items (with opening stock per godown), costCentres }.
+ */
+export function parseTallyInventoryXml(text) {
+  if (!/<ENVELOPE/i.test(text)) throw new Error('This XML file is not a Tally export.');
+  const named = (obj) => [...text.matchAll(new RegExp(`<${obj}\\s+NAME="([^"]*)"([^>]*)>([\\s\\S]*?)</${obj}>`, 'gi'))]
+    .map((m) => ({ name: unescapeXml(m[1]), attrs: m[2], body: m[3] }));
+  const units = named('UNIT').map(({ name, body }) => ({
+    symbol: name, name: tag(own(body), 'ORIGINALNAME') || name, decimals: Number(tag(own(body), 'DECIMALPLACES')) || 0,
+    simple: !/^no$/i.test(tag(own(body), 'ISSIMPLEUNIT')),
+  })).filter((u) => u.simple && u.symbol);
+  const stockGroups = named('STOCKGROUP').map(({ name, body }) => ({ name, parent: tag(own(body), 'PARENT') }));
+  const godowns = named('GODOWN').map(({ name, body }) => ({ name, parent: tag(own(body), 'PARENT') }))
+    .filter((g) => g.name && !/^main location$/i.test(g.name));
+  const items = named('STOCKITEM').map(({ name, body }) => {
+    const mine = own(body);
+    const alias = tags(body, 'NAME').map((x) => x.trim()).filter((x) => x && x !== name)[0] || '';
+    const q = tallyQty(tag(mine, 'OPENINGBALANCE'));
+    // the opening stock in each godown (Tally keeps it in BATCHALLOCATIONS)
+    const byGodown = [...body.matchAll(/<BATCHALLOCATIONS\.LIST>([\s\S]*?)<\/BATCHALLOCATIONS\.LIST>/gi)].map((b) => ({
+      godown: tag(b[1], 'GODOWNNAME'), qty: Math.abs(tallyQty(tag(b[1], 'OPENINGBALANCE')).qty), value: Math.abs(tallyAmount(tag(b[1], 'OPENINGVALUE'))),
+    })).filter((b) => b.qty);
+    return {
+      name, alias, group: tag(mine, 'PARENT'), unit: tag(mine, 'BASEUNITS') || q.unit,
+      openingQty: Math.abs(q.qty), openingValue: Math.abs(tallyAmount(tag(mine, 'OPENINGVALUE'))), openingRate: tallyRate(tag(mine, 'OPENINGRATE')),
+      byGodown,
+    };
+  });
+  const costCentres = named('COSTCENTRE').map(({ name, body }) => ({ name, parent: tag(own(body), 'PARENT') }));
+  return { source: 'Tally XML', units, stockGroups, godowns, items, costCentres };
+}
+
 // ---------------- CSV ----------------
 
 export function parseCsv(text) {
@@ -150,8 +191,11 @@ export function parseCsv(text) {
 // ---------------- Excel ----------------
 
 /** .xlsx -> rows of the sheet that looks most like an account list */
-export async function parseXlsx(arrayBuffer) {
+export async function parseXlsx(arrayBuffer, prefer = null) {
   const sheets = await readXlsx(arrayBuffer);
+  // a workbook Karobar Khata exported: its sheet for this import, by name
+  const named = prefer && sheets.find((s) => String(s.sheet || s.name || '').toLowerCase() === prefer.toLowerCase() && s.data.length > 1);
+  if (named) return named.data.map((r) => r.map((c) => (c == null ? '' : c instanceof Date ? c.toISOString().slice(0, 10) : c)));
   let best = sheets[0];
   let bestScore = -1;
   for (const s of sheets) {
@@ -242,7 +286,7 @@ export function tableToLedgers(rows, sourceName = 'Excel') {
 export async function readMastersFile(name, bytes) {
   const kind = sniff(name, bytes);
   if (kind === 'xml') return parseTallyXml(decodeText(bytes));
-  if (kind === 'xlsx') return tableToLedgers(await parseXlsx(bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer), 'Excel');
+  if (kind === 'xlsx') return tableToLedgers(await parseXlsx(bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer, 'Ledgers'), 'Excel');
   if (kind === 'csv') return tableToLedgers(parseCsv(decodeText(bytes)), 'CSV');
   if (kind === 'xls') throw new Error('This is an old .xls file. Open it in Excel and “Save As” .xlsx or CSV, then import that.');
   throw new Error('Use a Tally XML export, an Excel .xlsx file or a CSV file.');
@@ -313,6 +357,17 @@ export function matchGroup(name, ourNames) {
 export function mapVoucherType(name) {
   const n = norm(name);
   if (!n) return null;
+  // stock and order vouchers first: "Sales Order" is not a sale, "Receipt Note" is not a receipt
+  if (/salesorder/.test(n)) return 'sales_order';
+  if (/purchaseorder/.test(n)) return 'purchase_order';
+  if (/stockjournal|manufacturing/.test(n)) return 'stock_journal';
+  if (/physicalstock/.test(n)) return 'physical_stock';
+  if (/deliverynote|deliverychallan/.test(n)) return 'delivery_note';
+  if (/receiptnote|goodsreceipt|^grn$/.test(n)) return 'receipt_note';
+  if (/rejectionsin|rejectionin/.test(n)) return 'rejections_in';
+  if (/rejectionsout|rejectionout/.test(n)) return 'rejections_out';
+  if (/materialin/.test(n)) return 'material_in';
+  if (/materialout/.test(n)) return 'material_out';
   if (/creditnote|salesreturn|^cn$/.test(n)) return 'credit_note';
   if (/debitnote|purchasereturn|^dn$/.test(n)) return 'debit_note';
   if (/contra/.test(n)) return 'contra';
@@ -362,8 +417,19 @@ export function parseTallyVouchersXml(text) {
     const date = parseDateCell(tag(own(body), 'DATE'));
     // ledger lines, plus the sales/purchase lines Tally keeps inside item entries (ACCOUNTINGALLOCATIONS)
     const lists = [...body.matchAll(/<(ALLLEDGERENTRIES|LEDGERENTRIES|ACCOUNTINGALLOCATIONS)\.LIST>([\s\S]*?)<\/\1\.LIST>/gi)];
-    const entries = lists.map((e) => ({ ledger: tag(own(e[2]), 'LEDGERNAME'), amount: tallyAmount(tag(own(e[2]), 'AMOUNT')), bills: tallyBills(e[2], 'AMOUNT', date) }))
+    const entries = lists.map((e) => ({ ledger: tag(own(e[2]), 'LEDGERNAME'), amount: tallyAmount(tag(own(e[2]), 'AMOUNT')), bills: tallyBills(e[2], 'AMOUNT', date),
+      costCentre: unescapeXml(e[2].match(/<COSTCENTREALLOCATIONS\.LIST>[\s\S]*?<NAME>([^<]*)<\/NAME>/i)?.[1] || '') }))
       .filter((e) => e.ledger && e.amount);
+    // stock lines: in (deemed positive) or out, with the godown of the first batch
+    const items = [...body.matchAll(/<(ALLINVENTORYENTRIES|INVENTORYENTRIES|INVENTORYENTRIESIN|INVENTORYENTRIESOUT)\.LIST>([\s\S]*?)<\/\1\.LIST>/gi)].map((e) => {
+      const mine = own(e[2]);
+      const q = tallyQty(tag(mine, 'ACTUALQTY') || tag(mine, 'BILLEDQTY'));
+      const inward = /^yes$/i.test(tag(mine, 'ISDEEMEDPOSITIVE')) || (e[1].toUpperCase() === 'INVENTORYENTRIESIN');
+      return { item: tag(mine, 'STOCKITEMNAME'), qty: Math.abs(q.qty) * (inward ? 1 : -1), rate: tallyRate(tag(mine, 'RATE')),
+        amount: Math.abs(tallyAmount(tag(mine, 'AMOUNT'))), godown: tag(e[2], 'GODOWNNAME'),
+        // a sale or purchase against a delivery/receipt note: Tally names the note, and the goods moved with it
+        tracked: tags(e[2], 'TRACKINGNUMBER').some((t) => t && !/^not applicable$/i.test(t)) };
+    }).filter((x) => x.item && x.qty);
     out.push({
       typeName: unescapeXml(typeName),
       number: tag(body, 'VOUCHERNUMBER'),
@@ -375,6 +441,7 @@ export function parseTallyVouchersXml(text) {
       cancelled: /^yes$/i.test(tag(body, 'ISCANCELLED')),
       optional: /^yes$/i.test(tag(body, 'ISOPTIONAL')),
       entries,
+      items,
     });
   }
   if (!out.length) throw new Error('No vouchers found. In Tally use Export → Transactions (Day Book) in XML.');
@@ -494,7 +561,7 @@ export async function readVouchersFile(name, bytes) {
   const kind = sniff(name, bytes);
   if (kind === 'xml') return parseTallyVouchersXml(decodeText(bytes));
   const named = (parsed, src) => ({ ...parsed, source: parsed.wide ? `${src} (Dr/Cr columns)` : src });
-  if (kind === 'xlsx') return named(tableToVoucherRows(await parseXlsx(bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer)), 'Excel');
+  if (kind === 'xlsx') return named(tableToVoucherRows(await parseXlsx(bytes instanceof ArrayBuffer ? bytes : new Uint8Array(bytes).buffer, 'Vouchers')), 'Excel');
   if (kind === 'csv') return named(tableToVoucherRows(parseCsv(decodeText(bytes))), 'CSV');
   if (kind === 'xls') throw new Error('This is an old .xls file. Open it in Excel and “Save As” .xlsx or CSV, then import that.');
   throw new Error('Use a Tally XML export, an Excel .xlsx file or a CSV file.');

@@ -32,10 +32,14 @@ export function attachBooksMoney(book, cid) {
   (book.auditHooks ||= new Set()).add(onAudit);
 }
 
+// a voucher brought in from Tally has a cloud copy whatever its type (0026): altering or cancelling it here updates that
+const imported = (v) => /^(tally|sheet):/.test(String(v?.import_key || ''));
+
 function onAudit(action, entity, id, before, after) {
   if (entity !== 'voucher' || !id) return;
+  if (cur.book?._bulk) return; // an import: sent together afterwards (booksHistory.js)
   const kind = after?.type || before?.type;
-  if (!KINDS.has(kind)) return;
+  if (!KINDS.has(kind) && !imported(after) && !imported(before)) return;
   if (String(after?.import_key || before?.import_key || '').startsWith(CLOUD_KEY)) return; // a cloud voucher shown here
   dirty.add(id);
   clearTimeout(timer);
@@ -43,12 +47,27 @@ function onAudit(action, entity, id, before, after) {
   timer = setTimeout(flush, 800);
 }
 
-function payload(b, v) {
+// the cloud's voucher kinds for the books' inventory ones it doesn't have
+const CLOUD_BASE = { rejections_in: 'receipt_note', material_in: 'receipt_note', rejections_out: 'delivery_note', material_out: 'delivery_note' };
+const GOES = new Set(['sales', 'purchase', 'receipt', 'payment', 'contra', 'journal', 'credit_note', 'debit_note', 'delivery_note', 'receipt_note', 'stock_journal']);
+
+/** what the cloud is sent for one books voucher (null: this kind doesn't go up) */
+export function payload(b, v) {
+  const base = CLOUD_BASE[v.type] || v.type;
+  if (!GOES.has(base)) return null;
   const name = (id) => b.ledger(id)?.name || '';
+  const items = new Map(), godowns = new Map();
+  const item = (id) => { if (!items.has(id)) items.set(id, b.stockItem(id)); return items.get(id); };
+  const godown = (id) => { if (!godowns.has(id)) godowns.set(id, b.godown(id)); return godowns.get(id); };
   return {
-    base: v.type, date: v.date, no: b.voucherNo(v), narration: v.narration || '', party: v.party_id ? name(v.party_id) : '',
-    entries: v.entries.filter((e) => e.amount).map((e) => ({ name: name(e.ledger_id), amount: e.amount })),
+    base, date: v.date, no: b.voucherNo(v), narration: v.narration || '', party: v.party_id ? name(v.party_id) : '',
+    entries: v.entries.filter((e) => e.amount).map((e) => ({ name: name(e.ledger_id), amount: e.amount, role: e.role })),
     bills: (v.bills || []).map((a) => ({ name: name(a.ledger_id), kind: a.kind, bill: a.bill || '', amount: a.amount, due: a.due || null })),
+    // goods that moved with this voucher (not a sale against a delivery note: those moved with the note)
+    moves: (v.moves || []).filter((m) => !m.tracked && m.counted == null && m.qty).map((m) => {
+      const it = item(m.item_id), g = godown(m.godown_id);
+      return { part_no: it?.alias || '', description: it?.name || '', godown: g?.system ? '' : g?.name || '', qty: m.qty, rate: m.rate, amount: m.amount };
+    }),
   };
 }
 
@@ -63,7 +82,7 @@ export async function flush() {
   for (const id of ids) {
     try {
       const v = b.voucher(id);
-      const voucher = v && !v.cancelled && KINDS.has(v.type) ? payload(b, v) : null;
+      const voucher = v && !v.cancelled && (KINDS.has(v.type) || imported(v)) ? payload(b, v) : null;
       must(await sb().rpc('books_money_sync', { p: { company: cid, ref: `${bookKey(b)}:${id}`, voucher } }));
     } catch (e) { failed.push([id, e.message]); }
   }

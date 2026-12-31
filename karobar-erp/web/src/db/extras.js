@@ -64,6 +64,83 @@ export const ExtraMethods = {
 
   // ---------- cost centres ----------
   costCentres() { return this.all('SELECT * FROM cost_centres ORDER BY name'); },
+  /**
+   * Tally's inventory masters and cost centres -> this book. Names already here are kept as they are,
+   * so the same file can be brought in again. Returns counts, and a note for anything it had to change.
+   */
+  importTallyInventory({ units = [], stockGroups = [], godowns = [], items = [], costCentres = [] }) {
+    const k = (x) => String(x || '').trim().toLowerCase();
+    const made = { units: 0, stockGroups: 0, godowns: 0, items: 0, costCentres: 0 };
+    const notes = [];
+    const errors = [];
+    const tryIt = (what, fn) => { try { return fn(); } catch (e) { errors.push(`${what}: ${e.message}`); return null; } };
+    // units
+    const unitBy = new Map(this.units().map((u) => [k(u.symbol), u]));
+    for (const u of units) {
+      if (unitBy.has(k(u.symbol))) continue;
+      const id = tryIt(`Unit ${u.symbol}`, () => this.saveUnit({ symbol: u.symbol.slice(0, 12), name: u.name === u.symbol ? '' : u.name, decimals: Math.min(3, u.decimals) }));
+      if (id) { made.units++; unitBy.set(k(u.symbol), this.unit(id)); }
+    }
+    // stock groups, parents first (a few passes, since Tally lists them in any order)
+    const groupBy = new Map(this.stockGroups().map((g) => [k(g.name), g]));
+    let left = stockGroups.filter((g) => g.name && !groupBy.has(k(g.name)));
+    for (let pass = 0; left.length && pass < 12; pass++) {
+      left = left.filter((g) => {
+        const top = !g.parent || /^primary$/i.test(g.parent);
+        if (!top && !groupBy.has(k(g.parent)) && left.some((o) => k(o.name) === k(g.parent))) return true; // its parent comes later
+        const id = tryIt(`Stock group ${g.name}`, () => this.saveStockGroup({ name: g.name, parent_id: top ? null : groupBy.get(k(g.parent))?.id || null }));
+        if (id) { made.stockGroups++; groupBy.set(k(g.name), this.stockGroup(id)); }
+        return false;
+      });
+    }
+    // godowns (this book has no godown under godown: they come in side by side)
+    const godownBy = new Map(this.godowns().map((g) => [k(g.name), g]));
+    const main = this.mainGodown();
+    for (const g of godowns) {
+      if (godownBy.has(k(g.name))) continue;
+      const id = tryIt(`Godown ${g.name}`, () => this.saveGodown({ name: g.name }));
+      if (id) { made.godowns++; godownBy.set(k(g.name), this.godown(id)); }
+    }
+    if (godowns.some((g) => g.parent && !/^primary$/i.test(g.parent))) notes.push('Godowns inside other godowns came in side by side.');
+    // items
+    const itemBy = new Map(this.stockItems().map((it) => [k(it.name), it]));
+    const fallbackUnit = () => unitBy.get('pcs') || unitBy.get('nos') || this.units()[0];
+    for (const it of items) {
+      if (!it.name || itemBy.has(k(it.name))) continue;
+      let unit = unitBy.get(k(it.unit));
+      if (!unit && it.unit) { const id = tryIt(`Unit ${it.unit}`, () => this.saveUnit({ symbol: it.unit.slice(0, 12), decimals: 0 })); if (id) { unit = this.unit(id); unitBy.set(k(it.unit), unit); made.units++; } }
+      unit ||= fallbackUnit();
+      const step = 10 ** (3 - unit.decimals);
+      let qty = Math.round(it.openingQty * 1000);
+      if (qty % step) { qty = Math.round(qty / step) * step; notes.push(`${it.name}: opening quantity rounded to ${unit.decimals} decimal places for ${unit.symbol}.`); }
+      let value = Math.round(it.openingValue);
+      if (!value && qty && it.openingRate) value = Math.round((qty / 1000) * it.openingRate * 100);
+      if (!qty) value = 0;
+      // one opening godown per item here: the one holding most of it
+      const where = [...(it.byGodown || [])].sort((a, b) => b.qty - a.qty);
+      const godown = where.length ? godownBy.get(k(where[0].godown)) || main : main;
+      if (where.length > 1) notes.push(`${it.name}: opening stock was in ${where.length} godowns; all of it is in ${godown.name} here. Move the rest with a Stock Journal.`);
+      const id = tryIt(`Item ${it.name}`, () => this.saveStockItem({
+        name: it.name, alias: it.alias && !itemBy.has(k(it.alias)) ? it.alias : '',
+        group_id: groupBy.get(k(it.group))?.id || null, unit_id: unit.id, opening_qty: qty, opening_value: value, opening_godown_id: godown.id,
+      }));
+      if (id) { made.items++; itemBy.set(k(it.name), this.stockItem(id)); }
+    }
+    // cost centres
+    const ccBy = new Map(this.costCentres().map((c) => [k(c.name), c]));
+    let ccLeft = costCentres.filter((c) => c.name && !ccBy.has(k(c.name)));
+    for (let pass = 0; ccLeft.length && pass < 12; pass++) {
+      ccLeft = ccLeft.filter((c) => {
+        const top = !c.parent || /^primary$/i.test(c.parent);
+        if (!top && !ccBy.has(k(c.parent)) && ccLeft.some((o) => k(o.name) === k(c.parent))) return true;
+        const id = tryIt(`Cost centre ${c.name}`, () => this.saveCostCentre({ name: c.name, parent_id: top ? null : ccBy.get(k(c.parent))?.id || null }));
+        if (id) { made.costCentres++; ccBy.set(k(c.name), { id, name: c.name }); }
+        return false;
+      });
+    }
+    return { made, notes, errors };
+  },
+
   saveCostCentre({ id, name, parent_id = null }) {
     this.require(id ? 'ledger.alter' : 'ledger.create');
     name = String(name || '').trim();

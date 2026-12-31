@@ -1040,8 +1040,9 @@ export class Book {
   importVouchers(items) {
     this.require('voucher.create');
     const keys = this.importedKeys();
-    const done = { created: 0, duplicates: 0, billsKept: 0, billsRematched: 0 };
-    this.tx(() => {
+    const done = { created: 0, duplicates: 0, billsKept: 0, billsRematched: 0, ids: [] };
+    this._bulk = true; // the cloud copies go up together afterwards (sync/booksHistory.js), not one by one
+    try { this.tx(() => {
       for (const it of items) {
         if (it.key && keys.has(it.key)) { done.duplicates++; continue; }
         const id = it.raw ? this.insertRawVoucher(it.raw) : this.saveVoucher(it.input);
@@ -1049,22 +1050,24 @@ export class Book {
         if (it.raw && this._billsKept === false) done.billsRematched++;
         if (it.key) { this.run('UPDATE vouchers SET import_key = ? WHERE id = ?', [it.key, id]); keys.add(it.key); }
         done.created++;
+        done.ids.push(id);
       }
       this.audit('create', 'import', null, null, { vouchers: done.created, duplicates: done.duplicates });
-    });
+    }); } finally { this._bulk = false; }
     return done;
   }
 
-  insertRawVoucher({ type, vtypeId = null, date, partyId = null, narration = '', refNo = '', entries, bills = null }) {
+  insertRawVoucher({ type, vtypeId = null, date, partyId = null, narration = '', refNo = '', entries, bills = null, moves = null, costCentres = null }) {
     if (!VOUCHER_TYPES[type]) throw new BookError('Unknown voucher type.');
     const vt = this.resolveVtype(type, vtypeId);
     if (!date || date < this.company().books_from) throw new BookError('Date is before the books begin.');
     this.refuseLocked(date);
     const lines = entries.filter((e) => e.amount);
-    if (lines.length < 2) throw new BookError('A voucher needs at least two entries.');
+    const stockOnly = !lines.length && moves?.length && VOUCHER_TYPES[type].stockOnly; // a stock journal / note: goods only
+    if (lines.length < 2 && !stockOnly) throw new BookError('A voucher needs at least two entries.');
     if (lines.reduce((s, e) => s + e.amount, 0) !== 0) throw new BookError('Debit and credit do not match.');
     for (const e of lines) if (!this.ledger(e.ledgerId)) throw new BookError('A ledger is missing.');
-    const { party, role, vat, taxable } = this.rawMeta(type, lines, partyId);
+    const { party, role, vat, taxable } = stockOnly ? { party: partyId, role: () => 'line', vat: 0, taxable: 0 } : this.rawMeta(type, lines, partyId);
     const total = lines.filter((e) => e.amount > 0).reduce((s, e) => s + e.amount, 0);
     const fy = fyOf(date);
     return this.tx(() => {
@@ -1074,7 +1077,9 @@ export class Book {
         [type, vt.id, fy, this.nextNumber(vt.id, fy), date, String(narration || '').trim(), type === 'journal' ? null : party, String(refNo || '').trim(), taxable, vat, total],
       );
       const entries = lines.map((e, i) => ({ ledger_id: e.ledgerId, amount: e.amount, line: i, role: role(e) }));
-      this.insertEntries(id, entries);
+      this._cc = costCentres || null;
+      try { this.insertEntries(id, entries); } finally { this._cc = null; }
+      if (moves?.length) this.writeMoves(id, moves.map((m, i) => ({ line: i, ...m })));
       // Tally's own bill references (New Ref / Agst Ref / Advance) when they fit; otherwise the usual oldest-first
       this._billsKept = null;
       if (bills && Object.keys(bills).length) {

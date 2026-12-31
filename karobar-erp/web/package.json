@@ -11,7 +11,7 @@
     "build": "vite build",
     "build:web": "vite build --mode demo",
     "start": "node server/index.js",
-    "test": "node --test tests/core.test.mjs tests/tally-gateway.test.mjs tests/extras.test.mjs"
+    "test": "node --test tests/core.test.mjs tests/tally-gateway.test.mjs tests/extras.test.mjs tests/tally-all.test.mjs"
   },
   "devDependencies": {
     "@fontsource/inter": "^5.3.2",

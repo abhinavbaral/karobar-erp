@@ -9,6 +9,7 @@ import * as cloud from '../sync/cloud.js';
 import { attachItems } from '../sync/items.js';
 import { attachLedgers } from '../sync/ledgers.js';
 import { attachBooksMoney } from '../sync/booksMoney.js';
+import { attachHistory } from '../sync/booksHistory.js';
 import { loadCloudBooks } from '../sync/booksMirror.js';
 import { packFull, unpackFull, freshIds } from '../sync/fullBackup.js';
 
@@ -162,6 +163,7 @@ export function AppProvider({ children }) {
     attachItems(id ? book : null, id, { reconcile: itemsCid.current !== id });
     attachLedgers(id ? book : null, id, { reconcile: itemsCid.current !== id });
     attachBooksMoney(id ? book : null, id); // F5 / F6 vouchers go to the cloud too
+    attachHistory(id ? book : null, id); // imported vouchers still to go up carry on
     itemsCid.current = id;
   }, [book, meta?.id]);
 
