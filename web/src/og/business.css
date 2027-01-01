@@ -42,7 +42,7 @@ option { background: #fff; color: #111 }
 .hits.inline { position: static; box-shadow: none; margin-top: 6px }
 .hits button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 6px; cursor: pointer }
 .hits button:hover { background: var(--hi) } .hits i { font-style: normal; font-size: 11px; color: var(--mute); margin-right: 8px } .hits small { display: block; color: var(--mute) }
-main { padding: 24px; max-width: 1360px; width: 100% }
+main { padding: 24px; max-width: 1800px; width: 100%; margin-inline: auto }
 .scrim { display: none }
 
 /* page parts */

@@ -21,7 +21,9 @@
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
       ]
     },
     "ios": {
@@ -38,6 +40,11 @@
           "locationWhenInUsePermission": "Karobar Khata records where you check in, so the office can see your visits on the map."
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "d294f5ba-c619-448d-8a67-c9355c052ded"
+      }
+    }
   }
 }
