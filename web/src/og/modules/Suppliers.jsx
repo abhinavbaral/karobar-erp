@@ -1,3 +1,4 @@
+import { openIntel } from '../../inventory/open.js'
 import ListSelect, { beneficiaries } from '../components/ListSelect.jsx'
 import { useMemo, useState } from 'react'
 import { WhatsAppPanel, lastReminder, ago } from '../components/WhatsApp.jsx'
@@ -38,7 +39,7 @@ export default function Vendors() {
         <td className="r">{rs(bought)}</td><td className="r">{open.length || '—'}</td>
         <td className={'r ' + (bal < 0 ? 'green' : '')}>{bal < 0 ? rs(-bal) + ' adv.' : rs(bal)}</td>
         <td>{(() => { const l = lastReminder(s, p.id, 'confirm'); return l ? <small>{ago(l.at)} · {l.by}</small> : <span className="muted">—</span> })()}</td>
-        <td className="r nowrap">{p.active === false && <Badge tone="mute">Inactive</Badge>} <Btn className="sm" onClick={e => { e.stopPropagation(); setWa(p.id) }}>WhatsApp</Btn></td></tr>)}</tbody>
+        <td className="r nowrap">{p.active === false && <Badge tone="mute">Inactive</Badge>} <Btn className="sm" onClick={e => { e.stopPropagation(); setWa(p.id) }}>WhatsApp</Btn> <Btn className="sm" title="What to order from this vendor, and when" onClick={e => { e.stopPropagation(); openIntel({ vendor: p.name }) }}>Reorder</Btn></td></tr>)}</tbody>
     </table></div>
     {!rows.length && <Empty>No vendors match.</Empty>}
     {wa && <Drawer wide title={'WhatsApp · ' + s.partners.find(x => x.id === wa)?.name} sub="Ask the vendor to confirm the balance in their books" onClose={() => setWa(null)}><WhatsAppPanel partner={s.partners.find(x => x.id === wa)} kinds={['confirm']} /></Drawer>}

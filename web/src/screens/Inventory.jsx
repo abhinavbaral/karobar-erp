@@ -1,3 +1,4 @@
+import { openIntel } from '../inventory/open.js';
 // Inventory Info (Tally's Stock Items, Stock Groups, Units of Measure, Godowns) and the Stock Summary.
 import { useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -456,7 +457,7 @@ export function StockSummary() {
   let idx = -1;
   return (
     <div className="screen">
-      <div className="screen-head"><h1>Stock Summary</h1><PeriodLine /></div>
+      <div className="screen-head"><h1>Stock Summary</h1><PeriodLine /><button className="ghost small" title="Reorder points, what to order today, ageing" onClick={() => openIntel({ view: 'rop' })}>Inventory Intelligence</button></div>
       <div className="toolbar">
         <label className="inline">Godown
           <select value={godownId} onChange={(e) => setGodownId(Number(e.target.value))}>
@@ -520,7 +521,7 @@ export function ItemVouchers({ params }) {
   const u = r.unit.symbol;
   return (
     <div className="screen">
-      <div className="screen-head"><h1>{r.item.name}</h1><PeriodLine /></div>
+      <div className="screen-head"><h1>{r.item.name}</h1><PeriodLine /><button className="ghost small" title="This part's vendor in Inventory Intelligence" onClick={() => { const v = [...r.rows].reverse().find((m) => m.qty > 0 && m.party)?.party; openIntel(v ? { vendor: v } : { filter: 'Today' }); }}>Reorder view</button></div>
       <p className="muted">{r.item.alias && <>Part no. {r.item.alias} · </>}Opening {qtyText(r.opening.qty)} {u} ({money(r.opening.value)}) · Closing {qtyText(r.closing.qty)} {u} ({money(r.closing.value)})</p>
       {r.rows.length === 0 ? <Empty>No movement in this period.</Empty> : (
         <table className="grid">

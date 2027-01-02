@@ -37,7 +37,7 @@ const BY_INTENT = {
   'transactions:payment': ['voucher', { type: 'payment' }],
   'imports:new-expense': ['voucher', { type: 'payment' }], // an office expense is a payment voucher
   'inventory:new-item': ['inventory', { tab: 'items' }],
-  'inventory:low-stock': ['stocksummary'],
+  'inventory:low-stock': ['og-intel', { filter: 'Today' }], // "Reorder": what to order today, and why
 };
 
 function useGo() {

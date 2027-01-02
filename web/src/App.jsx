@@ -14,6 +14,8 @@ import Voucher from './screens/Voucher.jsx';
 import { DayBook, LedgerStatement, TrialBalance, ProfitLoss, BalanceSheet } from './screens/Reports.jsx';
 import { Ledgers, LedgerEdit, Groups, Stock, Company } from './screens/Masters.jsx';
 import Import from './screens/Import.jsx';
+import InventoryScreen from './inventory/InventoryScreen.jsx';
+import { INTEL_EVENT } from './inventory/open.js';
 import { GroupSummary, GroupVouchers, FsnAnalysis, Fatbari, Annex13, ConfirmationLetter } from './screens/NepalReports.jsx';
 import { CashBankBook, MonthlySummary, RatioAnalysis, Registers, Outstandings, MultiPrint, OrdersOutstanding } from './screens/MoreReports.jsx';
 import { printScreen } from './print/printer.js';
@@ -27,7 +29,7 @@ import { useStore } from '@shared/store/store.jsx';
 import { fyOf, fyRange, todayIso, toBS, toBSLong, toBSDay, bsMonthRange, addDays } from './lib/nepdate.js';
 
 const SCREENS = {
-  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation, 'og-hit': OgHit, 'og-foc': OgFoc,
+  home: OgCockpit, 'og-sales': OgSales, 'og-purchase': OgPurchase, 'og-salesmen': OgSalesmen, 'og-salesman-new': OgSalesmanNew, 'og-field': OgField, 'og-reports': OgReports, 'og-stockcreate': OgStockCreation, 'og-hit': OgHit, 'og-foc': OgFoc, 'og-intel': InventoryScreen,
   voucher: Voucher, daybook: DayBook, ledger: LedgerStatement,
   tb: TrialBalance, pl: ProfitLoss, bs: BalanceSheet,
   ledgers: Ledgers, 'ledger-edit': LedgerEdit, groups: Groups, stock: Stock, company: Company, import: Import, cashbank: CashBankBook, monthly: MonthlySummary, ratios: RatioAnalysis, registers: Registers, outstandings: Outstandings, multiprint: MultiPrint, vtypes: VoucherTypes, multiledgers: MultiLedgers, multigroups: MultiGroups, inventory: InventoryMasters, stocksummary: StockSummary, godownsummary: GodownSummary, itemvouchers: ItemVouchers, currencies: Currencies, orders: OrdersOutstanding, multiitems: MultiItems, copyalloc: CopyAllocation, bankreco: BankReco, vatreturn: VatReturn, tds: TdsRegister, costcentres: CostCentres, interest: InterestCalc, groupsummary: GroupSummary, groupvouchers: GroupVouchers, fsn: FsnAnalysis, fatbari: Fatbari, annex13: Annex13, confirmation: ConfirmationLetter,
@@ -39,6 +41,7 @@ const SCREENS = {
 const NAV = [
   { key: 'home', id: 'home', label: 'Cockpit', hotkey: 'Alt+H' },
   { key: 'purchase', label: 'Purchase', children: [
+    { key: 'og-intel', id: 'og-intel', label: 'Inventory Intelligence' },
     { key: 'og-vendors', id: 'og-purchase', params: { start: 'suppliers' }, label: 'Vendors' },
     { key: 'og-orders', id: 'og-purchase', params: { start: 'orders' }, label: 'Import Purchase' },
     { key: 'og-local', id: 'og-purchase', params: { start: 'local' }, label: 'Local Purchase' },
@@ -193,7 +196,15 @@ function Shell() {
   // salesmen work on the business screens. Cash sales' receipts, purchase entries and the rest show there for them.
   const { user: ogUser } = useStore();
   const accountsOk = !ogUser || ['Owner', 'Supervisor', 'Accountant'].includes(ogUser.role);
-  const allowed = (screen) => (accountsOk || !ACCOUNTS_SCREENS.has(screen)) && (!SCREEN_NEEDS[screen] || book.can(SCREEN_NEEDS[screen]));
+  // Inventory Intelligence is for the owner and the supervisor (the cloud refuses anyone else as well)
+  const intelOk = !ogUser || ['Owner', 'Supervisor'].includes(ogUser.role);
+  const allowed = (screen) => (accountsOk || !ACCOUNTS_SCREENS.has(screen)) && (screen !== 'og-intel' || intelOk) && (!SCREEN_NEEDS[screen] || book.can(SCREEN_NEEDS[screen]));
+  // "open Inventory Intelligence" from a vendor, a part, the stock or the cockpit (inventory/open.js)
+  useEffect(() => {
+    const h = (e) => { if (intelOk) nav.go('og-intel', { ...(e.detail || {}), v: Date.now() }); };
+    window.addEventListener(INTEL_EVENT, h);
+    return () => window.removeEventListener(INTEL_EVENT, h);
+  }, [intelOk, nav]);
   const [palette, setPalette] = useState(false);
   // Gateway-style menu: folders open and close; on the dashboard, arrows walk what is open,
   // → / ← open and close a folder, Enter opens a screen or toggles a folder.

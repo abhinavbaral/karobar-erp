@@ -193,8 +193,10 @@ app.whenReady().then(() => {
     if (!file.startsWith(DIST)) return new Response('Not found', { status: 404 });
     const res = await net.fetch(pathToFileURL(file).toString());
     const headers = new Headers(res.headers);
+    // the one inline script the Inventory Intelligence page has (its data loader), allowed by its hash, so the page
+    // stays exactly as the module ships it. If that script ever changes, put the new hash here (the page shows DEMO then).
     headers.set('Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'");
+      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-PemV4yukHgY4q9HnXRb+YhO73+D0r098vb9DmO7mZKc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'");
     if (file.endsWith('.wasm')) headers.set('Content-Type', 'application/wasm');
     return new Response(res.body, { status: res.status, headers });
   });
